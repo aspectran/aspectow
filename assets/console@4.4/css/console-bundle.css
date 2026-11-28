@@ -38,6 +38,10 @@ body {
 body:has(#sidebar) {
     display: flex;
 }
+.logo-img {
+    height: 24px;
+    font-weight: 700;
+}
 
 /* Sidebar */
 #sidebar {
@@ -157,13 +161,6 @@ body:has(#sidebar) {
     border: none;
     background: transparent;
     color: var(--bs-body-color);
-}
-.logo-img {
-    height: 24px;
-    filter: grayscale(1) invert(1);
-}
-[data-bs-theme="light"] .logo-img {
-    filter: none;
 }
 
 /* APON Syntax Highlighting */

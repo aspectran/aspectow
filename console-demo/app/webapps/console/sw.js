@@ -7,7 +7,7 @@
  * - Dynamic APIs, Commands, and WebSockets: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v14';
+const CACHE_NAME = 'aspectow-console-v15';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -25,7 +25,7 @@ const PRECACHE_URLS = [
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/localizedFormat.js',
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/js/theme-toggler.js',
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/countries/countries.js',
-    'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-logo.svg'
+    'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg'
 ];
 
 self.addEventListener('install', (event) => {
