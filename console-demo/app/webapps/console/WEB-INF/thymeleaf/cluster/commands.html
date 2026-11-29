@@ -118,11 +118,12 @@
                     </div>
                     <button type="button" class="btn-close d-md-none ms-2" onclick="window.close()" aria-label="Close" title="Close" th:if="${page.layout == 'popup'}"></button>
                 </div>
-                <div class="d-flex justify-content-end align-items-center gap-1 gap-md-2">
+                <div class="d-flex justify-content-end align-items-center gap-2">
                     <div class="d-flex flex-nowrap align-items-center gap-2">
                         <span class="text-muted text-nowrap small">Cluster Mode:</span>
                         <span class="fw-bold text-primary" th:text="${page.clusterMode.toUpperCase()}">GATEWAY</span>
                     </div>
+                    <button th:if="${page.layout == 'popup'}" type="button" class="btn btn-close d-none d-md-block" onclick="window.close()"></button>
                 </div>
             </div>
 
