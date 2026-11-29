@@ -48,9 +48,27 @@
                 document.documentElement.classList.add('sidebar-collapsed');
             }
 
-            // Ensure any new popup window opened from the console instantly adopts dark background
+            const isStandalonePWA = () => {
+                return window.matchMedia('(display-mode: standalone)').matches ||
+                       window.matchMedia('(display-mode: fullscreen)').matches ||
+                       window.matchMedia('(display-mode: minimal-ui)').matches ||
+                       window.navigator.standalone === true;
+            };
+
+            // Smart window.open: in PWA mode or mobile screens, navigate in-app instead of opening an external blank tab
             const origOpen = window.open;
-            window.open = function() {
+            window.open = function(url, target, features) {
+                const isPWA = isStandalonePWA();
+                const isMobile = window.innerWidth < 768;
+
+                if ((isPWA || isMobile) && url && typeof url === 'string') {
+                    const isInternal = url.startsWith('/') || url.startsWith('.') || url.startsWith(window.location.origin);
+                    if (isInternal) {
+                        window.location.href = url;
+                        return window;
+                    }
+                }
+
                 const popup = origOpen.apply(this, arguments);
                 if (popup) {
                     try {
@@ -65,6 +83,22 @@
                     } catch (e) {}
                 }
                 return popup;
+            };
+
+            // Smart window.close: in PWA mode or when navigated in-app, go back in history instead of closing window/app
+            const origClose = window.close;
+            window.close = function() {
+                const isPWA = isStandalonePWA();
+                if (isPWA || !window.opener) {
+                    if (window.history.length > 1) {
+                        window.history.back();
+                        return;
+                    } else if (isPWA) {
+                        window.location.href = (typeof CONTEXT_PATH !== 'undefined' ? CONTEXT_PATH : '/console') + '/';
+                        return;
+                    }
+                }
+                origClose.apply(this, arguments);
             };
         })();
     </script>
