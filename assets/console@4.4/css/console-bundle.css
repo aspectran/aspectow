@@ -16,7 +16,7 @@
 
 /*
  * @version 4.4
- * @last-modified 2026-10-09
+ * @last-modified 2026-11-29
  */
 
 :root {
@@ -25,8 +25,17 @@
     --top-bar-height: 60px;
     --accent-color: #3ecf8e;
 }
+html {
+    background-color: var(--bs-body-bg);
+}
 [data-bs-theme="light"] {
+    color-scheme: light;
+    background-color: #ffffff;
     --sidebar-bg: #f8f9fa;
+}
+[data-bs-theme="dark"] {
+    color-scheme: dark;
+    background-color: #212529;
 }
 body {
     margin: 0;
