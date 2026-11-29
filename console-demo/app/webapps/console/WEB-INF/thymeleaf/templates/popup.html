@@ -8,13 +8,12 @@
     <title th:text="${page.title != null ? page.title + ' - Aspectow Console' : 'Aspectow Console'}">Aspectow Console</title>
     <th:block th:replace="~{templates/fragments/base-head :: common-assets}"></th:block>
 </head>
-<body th:class="popup" th:classappend="${page.style}">
+<body class="popup" th:classappend="${page.style}">
     <main id="content-area">
         <div class="container-fluid py-3">
             <th:block layout:fragment="content"/>
         </div>
     </main>
-
     <th:block layout:fragment="script"></th:block>
 </body>
 </html>

@@ -28,6 +28,7 @@
                     ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
                     : theme;
                 document.documentElement.setAttribute('data-bs-theme', newTheme);
+                document.documentElement.style.backgroundColor = (newTheme === 'dark') ? '#212529' : '#ffffff';
                 updateThemeColor(newTheme);
             };
             setTheme(getPreferredTheme());
@@ -46,8 +47,37 @@
             if (localStorage.getItem('aspectow.console.sidebar.collapsed') === 'true') {
                 document.documentElement.classList.add('sidebar-collapsed');
             }
+
+            // Ensure any new popup window opened from the console instantly adopts dark background
+            const origOpen = window.open;
+            window.open = function() {
+                const popup = origOpen.apply(this, arguments);
+                if (popup) {
+                    try {
+                        const isDark = document.documentElement.getAttribute('data-bs-theme') === 'dark' ||
+                            (document.documentElement.getAttribute('data-bs-theme') === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                        if (isDark) {
+                            popup.document.documentElement.style.backgroundColor = '#212529';
+                            if (popup.document.body) {
+                                popup.document.body.style.backgroundColor = '#212529';
+                            }
+                        }
+                    } catch (e) {}
+                }
+                return popup;
+            };
         })();
     </script>
+    <style>
+        html[data-bs-theme="dark"], html[data-bs-theme="dark"] body {
+            background-color: #212529 !important;
+            color-scheme: dark;
+        }
+        html[data-bs-theme="light"], html[data-bs-theme="light"] body {
+            background-color: #ffffff !important;
+            color-scheme: light;
+        }
+    </style>
 </th:block>
 
 <!-- Common external assets -->
@@ -95,8 +125,8 @@
         <script th:src="|https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/console@4.4/js/console-bundle.min.js|"></script>
     </th:block>
     <th:block th:if="${#{currentEnvironment}.matchesProfiles('(!cdn-assets, !dev)')}">
-        <link rel="stylesheet" th:href="@{/assets/css/console-bundle.min.css?v=20261121}"/>
-        <script th:src="@{/assets/js/console-bundle.min.js?v=20261121}"></script>
+        <link rel="stylesheet" th:href="@{/assets/css/console-bundle.min.css?v=20261129}"/>
+        <script th:src="@{/assets/js/console-bundle.min.js?v=20261129}"></script>
     </th:block>
     <th:block th:if="${#{currentEnvironment}.matchesProfiles('dev')}">
         <link rel="stylesheet" th:href="@{/assets/css/console.css}"/>
