@@ -12,7 +12,8 @@
     <aside id="sidebar">
         <div class="logo-container">
             <a th:href="@{/}" style="display: flex; align-items: center; text-decoration: none; color: inherit;">
-                <img src="https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg" class="logo-img me-2" alt="Aspectow"/>
+                <span class="aspectran-symbol me-2" role="img" aria-label="Aspectow"></span>
+                <span class="visually-hidden">Aspectow</span>
                 <span class="fw-bold" style="font-size: 1.1rem;">Console</span>
             </a>
             <button class="btn d-lg-none ms-auto" id="sidebar-close">
@@ -179,13 +180,14 @@
                 <button id="sidebar-toggle" title="Toggle Sidebar">
                     <i class="bi bi-layout-sidebar-inset"></i>
                 </button>
-                <a th:href="@{/}" class="d-sm-none"><img src="https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg" class="logo-img" alt="Aspectran"/></a>
+                <a th:href="@{/}" class="d-sm-none d-flex align-items-center"><span class="aspectran-symbol" role="img" aria-label="Aspectran"></span></a>
                 <nav aria-label="breadcrumb" class="d-none d-sm-block">
                     <ol class="breadcrumb mb-0">
                         <li class="breadcrumb-item">
-                            <a th:href="@{/}">
-                                <img src="https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg" class="logo-img d-lg-none" alt="🏠"/>
+                            <a th:href="@{/}" title="Home" class="d-flex align-items-center">
+                                <span class="aspectran-symbol d-lg-none" role="img" aria-label="Home"></span>
                                 <i class="bi bi-house-door me-1 d-none d-lg-block"></i>
+                                <span class="visually-hidden">Home</span>
                             </a>
                         </li>
                         <li th:if="${page.group == 'cluster-menu'}" class="breadcrumb-item">Cluster</li>
@@ -193,6 +195,7 @@
                         <li th:if="${page.group == 'framework-menu'}" class="breadcrumb-item">Framework</li>
                         <li th:if="${page.group == 'tools-menu'}" class="breadcrumb-item">Developer Tools</li>
                         <li th:if="${page.group == 'accounts-menu'}" class="breadcrumb-item">Accounts</li>
+                        <li th:if="${page.group == 'admin-menu'}" class="breadcrumb-item">System Settings</li>
                         <li class="breadcrumb-item active" aria-current="page" th:text="${page.title}">Dashboard</li>
                     </ol>
                 </nav>
@@ -208,9 +211,7 @@
                 <th:block th:if="${#{currentEnvironment}.getProperty('aspectow.console.notification.enabled')}">
                 <button class="btn border-0 bg-transparent text-body position-relative px-2" id="notif-btn" type="button" data-bs-toggle="modal" data-bs-target="#notificationModal" title="Notifications">
                     <i class="bi bi-bell fs-5"></i>
-                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none" id="notif-badge" style="font-size: 0.65rem; transform: translate(-45%, 25%) !important;">
-                        0
-                    </span>
+                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none" id="notif-badge" style="font-size: 0.65rem; transform: translate(-45%, 25%) !important;">0</span>
                 </button>
                 </th:block>
 
