@@ -16,7 +16,7 @@
 
 /*
  * @version 4.4
- * @last-modified 2026-11-29
+ * @last-modified 2026-11-30
  */
 
 :root {
@@ -225,6 +225,16 @@ body:has(#sidebar) {
     font-weight: 600;
 }
 
+/* PWA Standalone Mode Utilities */
+@media all and (display-mode: standalone), all and (display-mode: fullscreen), all and (display-mode: minimal-ui) {
+    .pwa-d-none {
+        display: none !important;
+    }
+}
+html.is-pwa .pwa-d-none {
+    display: none !important;
+}
+
 /* Main Content Area */
 #main-container {
     flex: 1;
@@ -281,14 +291,4 @@ pre#details-content {
     height: 12px;
     border-radius: 50%;
     display: inline-block;
-}
-
-/* PWA Standalone Mode Utilities */
-@media all and (display-mode: standalone), all and (display-mode: fullscreen), all and (display-mode: minimal-ui) {
-    .pwa-d-none {
-        display: none !important;
-    }
-}
-html.is-pwa .pwa-d-none {
-    display: none !important;
 }

@@ -4875,7 +4875,7 @@ class DashboardBuilder {
                 }
                 if (xhr.status === 403) {
                     alert("Authentication has expired. You will be redirected to the main page.");
-                    location.href = baseUrl;
+                    window.location.href = baseUrl;
                 }
             }
         });

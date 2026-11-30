@@ -636,7 +636,7 @@ const NotificationClient = (function () {
             if (targetUrl) {
                 const resolved = resolveTargetUrl(targetUrl);
                 if (resolved) {
-                    location.href = resolved;
+                    window.location.href = resolved;
                     return;
                 }
             }

@@ -101,7 +101,7 @@
     <th:block layout:fragment="content">
         <th:block th:if="${session.USER_INFO.hasPermission('BUILD_VIEW') || session.USER_INFO.hasPermission('BUILD_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}">
             <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3 mb-3">
-                <div class="d-flex align-items-start gap-2">
+                <div class="d-flex justify-content-between align-items-start gap-2">
                     <button th:if="${page.layout == 'popup'}" type="button" class="btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
                         <i class="bi bi-arrow-left fs-5"></i>
                     </button>
@@ -405,7 +405,7 @@
                     }
                 }
                 if (isPwaOrMobile()) {
-                    window.location.href = url;
+                    window.location.replace(url);
                     return false;
                 }
                 window.open(url, '_blank');

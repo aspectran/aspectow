@@ -16,13 +16,12 @@
 
 /*
  * @version 4.4
- * @last-modified 2026-11-21
+ * @last-modified 2026-11-20
  */
 
 /**
  * Parses various date value representations (ISO string, epochSecond object,
  * timestamp number, or Dayjs/Date) into a Day.js instance in the client's local time zone.
- *
  * @param {*} dateVal - The date value to parse.
  * @returns {object|null} The parsed Day.js instance, or null if invalid/empty.
  */
@@ -52,7 +51,6 @@ function parseToDayjs(dateVal) {
 
 /**
  * Formats a date value into the client's local time zone.
- *
  * @param {*} dateVal - The date value to format.
  * @param {string} [format='YYYY-MM-DD HH:mm:ss'] - The Day.js format string.
  * @returns {string} The formatted local date/time string, or '-' if invalid/empty.
@@ -67,7 +65,6 @@ function formatDateTime(dateVal, format = 'YYYY-MM-DD HH:mm:ss') {
 
 /**
  * Calculates relative time difference and returns detailed time metadata.
- *
  * @param {*} dateVal - The date value to inspect.
  * @param {object} [options] - Formatting options.
  * @param {string} [options.lang='auto'] - Language ('ko', 'en', or 'auto').
@@ -118,7 +115,6 @@ function getRelativeTimeInfo(dateVal, options = {}) {
 
 /**
  * Returns a human-readable relative time string (e.g. '방금 전', 'Just now', '5m ago', '3h ago', '2d ago', '45d ago').
- *
  * @param {*} dateVal - The date value to format.
  * @param {object} [options] - Formatting options.
  * @returns {string} The relative time string, or '-' if invalid.
@@ -130,7 +126,6 @@ function formatRelativeTime(dateVal, options = {}) {
 /**
  * Scans elements with the '.format-local-time' class within a container
  * and converts their 'data-utc' attribute value to the client's local time.
- *
  * @param {Element|jQuery|string} [container=document] - The root container to scan.
  */
 function formatLocalTime(container) {
@@ -194,22 +189,6 @@ if (document.readyState === 'loading') {
 }
 
 /**
- * Sets a cookie with Lax same-site attribute.
- * @param {string} name - Cookie name
- * @param {string} value - Cookie value
- * @param {number} [days] - Number of days to expire
- */
-function setCookie(name, value, days) {
-    let expires = "";
-    if (days) {
-        const date = new Date();
-        date.setTime(date.getTime() + (days * 24 * 60 * 60 * 1000));
-        expires = "; expires=" + date.toUTCString();
-    }
-    document.cookie = name + "=" + (value || "") + expires + "; path=/; SameSite=Lax";
-}
-
-/**
  * Gets a cookie value by name.
  * @param {string} name - Cookie name
  * @returns {string|null} Cookie value or null
@@ -223,6 +202,22 @@ function getCookie(name) {
         if (c.indexOf(nameEQ) === 0) return c.substring(nameEQ.length, c.length);
     }
     return null;
+}
+
+/**
+ * Sets a cookie with Lax same-site attribute.
+ * @param {string} name - Cookie name
+ * @param {string} value - Cookie value
+ * @param {number} [days] - Number of days to expire
+ */
+function setCookie(name, value, days) {
+    let expires = "";
+    if (days) {
+        const date = new Date();
+        date.setTime(date.getTime() + (days * 24 * 60 * 60 * 1000));
+        expires = "; expires=" + date.toUTCString();
+    }
+    document.cookie = name + "=" + (value || "") + expires + "; path=/; SameSite=Lax";
 }
 
 /**
