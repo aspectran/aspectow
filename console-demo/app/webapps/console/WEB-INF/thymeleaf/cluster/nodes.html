@@ -38,20 +38,22 @@
     <th:block layout:fragment="content">
         <th:block th:if="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('ADMIN') || session.USER_INFO.hasRole('DEMO')}">
             <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
-                <div class="d-flex justify-content-between align-items-start">
+                <div class="d-flex align-items-start gap-2">
+                    <button th:if="${page.layout == 'popup'}" type="button" class="btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
+                        <i class="bi bi-arrow-left fs-5"></i>
+                    </button>
                     <div>
                         <div class="d-flex align-items-center gap-2 mb-1">
                             <h3 class="fw-bold mb-0">Cluster Nodes</h3>
                         </div>
                         <p class="text-muted mb-0 small">Monitor and manage all active instances in the cluster.</p>
                     </div>
-                    <button type="button" class="btn-close d-md-none ms-2" onclick="window.close()" aria-label="Close" title="Close" th:if="${page.layout == 'popup'}"></button>
                 </div>
                 <div class="d-flex flex-column align-items-end justify-content-end gap-2">
                     <div class="d-flex flex-nowrap align-items-center gap-2">
                         <span class="text-muted text-nowrap small">Cluster Mode:</span>
                         <span class="fw-bold text-primary" th:text="${page.clusterMode.toUpperCase()}">GATEWAY</span>
-                        <button th:if="${page.layout == 'popup'}" type="button" class="btn-close d-none d-md-block" onclick="window.close()"></button>
+                        <button th:if="${page.layout == 'popup'}" type="button" class="btn-close popup-close-x d-none d-md-block" onclick="closePopup()" aria-label="Close" title="Close window"></button>
                     </div>
                     <div class="d-flex flex-wrap flex-sm-nowrap justify-content-end align-items-center gap-2">
                         <div class="input-group input-group-sm" style="max-width: 260px;">
@@ -307,8 +309,8 @@
                 </div>
             </div>
 
-            <div th:if="${page.layout == 'popup'}" class="d-flex justify-content-end mt-3 pt-3 border-top d-print-none">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="window.close()">Close</button>
+            <div th:if="${page.layout == 'popup'}" class="d-flex justify-content-end mt-3 pt-3 border-top d-print-none popup-footer-close">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closePopup()">Close</button>
             </div>
         </th:block>
         <div th:unless="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('ADMIN') || session.USER_INFO.hasRole('DEMO')}" class="alert alert-danger my-4">
@@ -342,25 +344,13 @@
             function openCommands(nodeId) {
                 const url = contextPath + "/cluster/commands/popup/?nodeId=" + nodeId;
                 const name = "cluster_commands_popup_" + nodeId.replace(/[^a-zA-Z0-9]/g, '_');
-                const features = "width=1500,height=1045,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes";
-                const popup = window.open(url, name, features);
-                if (popup) {
-                    popup.focus();
-                } else {
-                    alert("Please allow popups for this site.");
-                }
+                openConsolePopup(url, name);
             }
 
             function openAudit(nodeId) {
                 const url = contextPath + "/cluster/build/audit/?nodeId=" + encodeURIComponent(nodeId) + "&layout=popup";
                 const name = "cluster_audit_popup_" + nodeId.replace(/[^a-zA-Z0-9]/g, '_');
-                const features = "width=1500,height=1045,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes";
-                const popup = window.open(url, name, features);
-                if (popup) {
-                    popup.focus();
-                } else {
-                    alert("Please allow popups for this site.");
-                }
+                openConsolePopup(url, name);
             }
 
             function restartNode(nodeId) {

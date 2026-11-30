@@ -7,10 +7,54 @@
     <th:block th:replace="~{templates/fragments/base-head :: theme-script}"></th:block>
     <title th:text="${page.title != null ? page.title + ' - Aspectow Console' : 'Aspectow Console'}">Aspectow Console</title>
     <th:block th:replace="~{templates/fragments/base-head :: common-assets}"></th:block>
+    <script>
+        if (!window.opener || window.opener.closed || (typeof isStandalonePWA === 'function' && isStandalonePWA()) || (typeof isPwaOrMobile === 'function' && isPwaOrMobile())) {
+            document.documentElement.classList.add('in-app-popup');
+        }
+    </script>
+    <style>
+        body.popup .btn-popup-back {
+            display: none !important;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border-radius: 50%;
+            color: var(--bs-body-color);
+            background: transparent;
+            border: 1px solid transparent;
+            text-decoration: none;
+            transition: all 0.15s ease-in-out;
+        }
+        body.popup .btn-popup-back:hover,
+        body.popup .btn-popup-back:active {
+            background-color: var(--bs-secondary-bg);
+            border-color: var(--bs-border-color);
+            color: var(--bs-primary);
+        }
+        body.popup .popup-close-x {
+            display: block;
+        }
+        body.popup .popup-footer-close {
+            display: flex;
+        }
+
+        /* PWA or mobile environment */
+        html.in-app-popup body.popup .btn-popup-back {
+            display: inline-flex !important;
+        }
+        html.in-app-popup body.popup .popup-close-x {
+            display: none !important;
+        }
+        html.in-app-popup body.popup .popup-footer-close {
+            display: none !important;
+        }
+    </style>
 </head>
 <body class="popup" th:classappend="${page.style}">
     <main id="content-area">
-        <div class="container-fluid py-3">
+        <div class="container-fluid py-4 py-lg-3">
             <th:block layout:fragment="content"/>
         </div>
     </main>

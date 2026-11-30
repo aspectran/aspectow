@@ -282,3 +282,13 @@ pre#details-content {
     border-radius: 50%;
     display: inline-block;
 }
+
+/* PWA Standalone Mode Utilities */
+@media all and (display-mode: standalone), all and (display-mode: fullscreen), all and (display-mode: minimal-ui) {
+    .pwa-d-none {
+        display: none !important;
+    }
+}
+html.is-pwa .pwa-d-none {
+    display: none !important;
+}

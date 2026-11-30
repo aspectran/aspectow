@@ -315,8 +315,59 @@ function initPageSizeControl(options) {
 }
 
 /**
+ * Checks whether the current environment is PWA standalone mode or mobile screen.
+ * @returns {boolean}
+ */
+function isPwaOrMobile() {
+    return window.matchMedia('(display-mode: standalone)').matches
+        || window.matchMedia('(display-mode: fullscreen)').matches
+        || window.matchMedia('(display-mode: minimal-ui)').matches
+        || window.navigator.standalone === true
+        || window.innerWidth <= 768;
+}
+
+/**
+ * Common console popup opener.
+ * Delegates to smart window.open configured in base-head.html.
+ *
+ * @param {string} url - Target URL
+ * @param {string} [name='consolePopup'] - Window name
+ * @param {string} [features] - Window features
+ * @returns {Window|null}
+ */
+function openConsolePopup(url, name = 'consolePopup', features) {
+    if (!features) {
+        const width = Math.min(1450, window.screen.width * 0.9);
+        const height = Math.min(950, window.screen.height * 0.85);
+        const left = (window.screen.width - width) / 2;
+        const top = (window.screen.height - height) / 2;
+        features = `width=${width},height=${height},top=${top},left=${left},scrollbars=yes,resizable=yes`;
+    }
+    return window.open(url, name, features);
+}
+
+/**
+ * Closes the current popup window or navigates back in PWA/mobile mode.
+ * Delegates to smart window.close configured in base-head.html.
+ */
+function closePopup() {
+    window.close();
+}
+
+/**
+ * Checks whether the current page is rendered inside a popup layout.
+ * @returns {boolean}
+ */
+function isPopupLayout() {
+    return document.body && document.body.classList.contains('popup')
+        || new URLSearchParams(window.location.search).get('layout') === 'popup';
+}
+
+/**
  * Navigates to a specific page number while preserving all existing query parameters
  * and ensuring timeZone is included.
+ * Uses location.replace in PWA/mobile mode to avoid polluting the browser history stack.
+ *
  * @param {number} page
  */
 function gotoPage(page) {
@@ -325,5 +376,38 @@ function gotoPage(page) {
         urlParams.set('timeZone', getClientTimeZone());
     }
     urlParams.set('page', page);
-    window.location.search = urlParams.toString();
+    const targetUrl = window.location.pathname + '?' + urlParams.toString();
+    if (isPwaOrMobile()) {
+        window.location.replace(targetUrl);
+    } else {
+        window.location.search = urlParams.toString();
+    }
 }
+
+// Enhance navigation behavior on DOM ready
+document.addEventListener('DOMContentLoaded', () => {
+    // Intercept GET filter/search form submissions in PWA or mobile mode to use location.replace
+    document.addEventListener('submit', (e) => {
+        if (e.defaultPrevented) return;
+        const form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+
+        // Only intercept forms that explicitly use GET and match filter/search criteria
+        const method = (form.getAttribute('method') || '').toLowerCase();
+        const isFilterForm = form.matches('.filter-panel form, .filter-form, .search-form, [data-filter-form]');
+        if (method === 'get' && isFilterForm && isPwaOrMobile()) {
+            e.preventDefault();
+            const url = new URL(form.action || window.location.href, window.location.origin);
+            const formData = new FormData(form);
+            for (const [key, val] of formData.entries()) {
+                if (val !== '') {
+                    url.searchParams.set(key, val);
+                } else {
+                    url.searchParams.delete(key);
+                }
+            }
+            url.searchParams.delete('page');
+            window.location.replace(url.href);
+        }
+    });
+});

@@ -55,15 +55,21 @@
                        window.navigator.standalone === true;
             };
 
+            const isPwaOrMobile = () => isStandalonePWA() || window.innerWidth <= 768;
+
+            if (isStandalonePWA()) {
+                document.documentElement.classList.add('is-pwa');
+            }
+
             // Smart window.open: in PWA mode or mobile screens, navigate in-app instead of opening an external blank tab
             const origOpen = window.open;
             window.open = function(url, target, features) {
-                const isPWA = isStandalonePWA();
-                const isMobile = window.innerWidth < 768;
-
-                if ((isPWA || isMobile) && url && typeof url === 'string') {
+                if (isPwaOrMobile() && url && typeof url === 'string') {
                     const isInternal = url.startsWith('/') || url.startsWith('.') || url.startsWith(window.location.origin);
                     if (isInternal) {
+                        try {
+                            sessionStorage.setItem('console_parent_url', window.location.href);
+                        } catch (e) {}
                         window.location.href = url;
                         return window;
                     }
@@ -81,22 +87,44 @@
                             }
                         }
                     } catch (e) {}
+                } else if (url && typeof url === 'string') {
+                    // Popup blocked by browser: fallback to in-app navigation
+                    try {
+                        sessionStorage.setItem('console_parent_url', window.location.href);
+                    } catch (e) {}
+                    window.location.href = url;
+                    return window;
                 }
                 return popup;
             };
 
-            // Smart window.close: in PWA mode or when navigated in-app, go back in history instead of closing window/app
+            // Smart window.close: in PWA mode or when navigated in-app, return to parent URL or fallback safely
             const origClose = window.close;
             window.close = function() {
-                const isPWA = isStandalonePWA();
-                if (isPWA || !window.opener) {
+                if (isPwaOrMobile() || !window.opener || window.opener.closed) {
+                    let parentUrl = null;
+                    try {
+                        parentUrl = sessionStorage.getItem('console_parent_url');
+                    } catch (e) {}
+
+                    if (parentUrl) {
+                        try {
+                            sessionStorage.removeItem('console_parent_url');
+                        } catch (e) {}
+                        window.location.replace(parentUrl);
+                        return;
+                    }
+                    if (document.referrer && document.referrer.startsWith(window.location.origin)) {
+                        window.location.replace(document.referrer);
+                        return;
+                    }
                     if (window.history.length > 1) {
                         window.history.back();
                         return;
-                    } else if (isPWA) {
-                        window.location.href = (typeof CONTEXT_PATH !== 'undefined' ? CONTEXT_PATH : '/console') + '/';
-                        return;
                     }
+                    const contextPath = typeof CONTEXT_PATH !== 'undefined' ? CONTEXT_PATH : '';
+                    window.location.replace(contextPath + '/');
+                    return;
                 }
                 origClose.apply(this, arguments);
             };

@@ -647,34 +647,12 @@
 
             function openNodesPopup(e) {
                 if (e) e.preventDefault();
-                const width = Math.min(1500, window.screen.width * 0.9);
-                const height = Math.min(950, window.screen.height * 0.85);
-                const left = (window.screen.width - width) / 2;
-                const top = (window.screen.height - height) / 2;
-                const popup = window.open(
-                    contextPath + '/cluster/nodes/popup/',
-                    'clusterNodesPopup',
-                    `width=${width},height=${height},top=${top},left=${left},scrollbars=yes,resizable=yes`
-                );
-                if (popup) {
-                    popup.focus();
-                }
+                openConsolePopup(contextPath + '/cluster/nodes/popup/', 'clusterNodesPopup');
             }
 
             function openAuditPopup(e) {
                 if (e) e.preventDefault();
-                const width = Math.min(1450, window.screen.width * 0.9);
-                const height = Math.min(950, window.screen.height * 0.85);
-                const left = (window.screen.width - width) / 2;
-                const top = (window.screen.height - height) / 2;
-                const popup = window.open(
-                    contextPath + '/cluster/build/audit/',
-                    'buildAuditTrailPopup',
-                    `width=${width},height=${height},top=${top},left=${left},scrollbars=yes,resizable=yes`
-                );
-                if (popup) {
-                    popup.focus();
-                }
+                openConsolePopup(contextPath + '/cluster/build/audit/', 'buildAuditTrailPopup');
             }
 
             const scriptPipelineMap = {

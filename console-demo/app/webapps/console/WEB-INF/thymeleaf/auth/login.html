@@ -11,8 +11,8 @@
             background: var(--bs-tertiary-bg);
         }
         @media screen and (max-width: 768px) {
-            body {
-                background: var(--bs-tertiary-bg);
+            html[data-bs-theme], html[data-bs-theme] body {
+                background-color: var(--bs-tertiary-bg) !important;
             }
             #content-area {
                 background: transparent;
@@ -34,7 +34,7 @@
             <div class="card-body px-4 p-md-5 text-center">
                 <a th:href="@{/}"><span class="aspectran-symbol symbol-lg mb-4" role="img" aria-label="Aspectow Console"></span></a>
 
-                <form id="login-form">
+                <form id="login-form" method="post">
                     <input type="hidden" id="referrer" name="referrer" th:value="${param.referrer != null ? param.referrer[0] : ''}">
                     <div class="form-floating mb-3 text-start">
                         <input type="text" class="form-control" id="username" name="username" placeholder="Username" required>
@@ -76,7 +76,7 @@
                     <div class="modal-header">
                         <h5 class="modal-title fw-bold" id="setupPasswordModalLabel">Setup Administrator Password</h5>
                     </div>
-                    <form id="setup-password-form">
+                    <form id="setup-password-form" method="post">
                         <div class="modal-body text-start p-4">
                             <p class="text-muted mb-4">For security, you must set a new password for the administrator account within 1 hour of installation.</p>
                             <input type="hidden" id="setup-username" name="username">
@@ -151,7 +151,7 @@
                                 const redirectUrl = (response.data && response.data.redirectUrl)
                                     ? response.data.redirectUrl
                                     : [[@{/}]];
-                                location.replace(redirectUrl);
+                                window.location.replace(redirectUrl);
                             } else {
                                 if (response.error && response.error.code === 'setup_required') {
                                     $('#setup-username').val($('#username').val());
