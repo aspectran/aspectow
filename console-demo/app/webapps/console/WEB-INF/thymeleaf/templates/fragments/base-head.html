@@ -61,15 +61,35 @@
                 document.documentElement.classList.add('is-pwa');
             }
 
+            const pushParentUrl = (url) => {
+                try {
+                    const stack = JSON.parse(sessionStorage.getItem('console_parent_stack') || '[]');
+                    stack.push(url);
+                    sessionStorage.setItem('console_parent_stack', JSON.stringify(stack));
+                } catch (e) {}
+            };
+
+            const popParentUrl = () => {
+                try {
+                    const stack = JSON.parse(sessionStorage.getItem('console_parent_stack') || '[]');
+                    while (stack.length > 0) {
+                        const parentUrl = stack.pop();
+                        sessionStorage.setItem('console_parent_stack', JSON.stringify(stack));
+                        if (parentUrl && parentUrl !== window.location.href) {
+                            return parentUrl;
+                        }
+                    }
+                } catch (e) {}
+                return null;
+            };
+
             // Smart window.open: in PWA mode or mobile screens, navigate in-app instead of opening an external blank tab
             const origOpen = window.open;
             window.open = function(url, target, features) {
                 if (isPwaOrMobile() && url && typeof url === 'string') {
                     const isInternal = url.startsWith('/') || url.startsWith('.') || url.startsWith(window.location.origin);
                     if (isInternal) {
-                        try {
-                            sessionStorage.setItem('console_parent_url', window.location.href);
-                        } catch (e) {}
+                        pushParentUrl(window.location.href);
                         window.location.href = url;
                         return window;
                     }
@@ -89,9 +109,7 @@
                     } catch (e) {}
                 } else if (url && typeof url === 'string') {
                     // Popup blocked by browser: fallback to in-app navigation
-                    try {
-                        sessionStorage.setItem('console_parent_url', window.location.href);
-                    } catch (e) {}
+                    pushParentUrl(window.location.href);
                     window.location.href = url;
                     return window;
                 }
@@ -102,20 +120,9 @@
             const origClose = window.close;
             window.close = function() {
                 if (isPwaOrMobile() || !window.opener || window.opener.closed) {
-                    let parentUrl = null;
-                    try {
-                        parentUrl = sessionStorage.getItem('console_parent_url');
-                    } catch (e) {}
-
+                    const parentUrl = popParentUrl();
                     if (parentUrl) {
-                        try {
-                            sessionStorage.removeItem('console_parent_url');
-                        } catch (e) {}
                         window.location.replace(parentUrl);
-                        return;
-                    }
-                    if (document.referrer && document.referrer.startsWith(window.location.origin)) {
-                        window.location.replace(document.referrer);
                         return;
                     }
                     if (window.history.length > 1) {
