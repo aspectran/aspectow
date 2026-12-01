@@ -157,7 +157,7 @@
                 </div>
             </div>
         </nav>
-        <div class="p-3 border-top">
+        <div class="user-container">
             <div class="d-flex align-items-center gap-2 mb-2">
                 <div class="avatar bg-primary text-white rounded-circle d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
                     <span th:text="${#strings.substring(session.USER_INFO.nickname ?: session.USER_INFO.username, 0, 1).toUpperCase()}">U</span>

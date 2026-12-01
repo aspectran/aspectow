@@ -16,7 +16,7 @@
 
 /*
  * @version 4.4
- * @last-modified 2026-11-30
+ * @last-modified 2026-12-01
  */
 
 :root {
@@ -27,7 +27,6 @@
 }
 html {
     background-color: var(--bs-body-bg);
-    scrollbar-width: thin;
 }
 [data-bs-theme="light"] {
     color-scheme: light;
@@ -66,6 +65,11 @@ body:has(#sidebar) {
     align-items: center;
     padding: 0 0.3rem 0 1.2rem;
     border-bottom: 1px solid var(--bs-border-color);
+    background-color:  var(--bs-body-bg);
+}
+#sidebar .user-container {
+    padding: 1rem;
+    border-top: 1px solid var(--bs-border-color);
 }
 #sidebar .nav-links {
     flex: 1;
