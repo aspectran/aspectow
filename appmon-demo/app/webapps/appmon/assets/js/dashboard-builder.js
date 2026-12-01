@@ -503,15 +503,33 @@ class DashboardBuilder {
         }
     }
 
+    scrollTabIntoView($tab) {
+        if (!$tab || !$tab.length) return;
+        const tabEl = $tab[0];
+        const container = tabEl.closest('.tabs');
+        if (!container || container.scrollWidth <= container.clientWidth) return;
+        const tabRect = tabEl.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        if (tabRect.left < containerRect.left) {
+            container.scrollTo({
+                left: container.scrollLeft + (tabRect.left - containerRect.left),
+                behavior: 'smooth'
+            });
+        } else if (tabRect.right > containerRect.right) {
+            container.scrollTo({
+                left: container.scrollLeft + (tabRect.right - containerRect.right),
+                behavior: 'smooth'
+            });
+        }
+    }
+
     updateNodeTabs() {
         const availableTabs = $(`.node.tabs .tabs-title[data-group-id=${this.currentGroupId}]`);
         availableTabs.removeClass("active");
         this.nodes.filter(d => d.active && d.group === this.currentGroupId).forEach(d => {
             const $tab = $(".node.tabs .tabs-title[data-node-index=" + d.index + "]");
             $tab.addClass("active");
-            if ($tab.length && $tab[0].scrollIntoView) {
-                $tab[0].scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-            }
+            this.scrollTabIntoView($tab);
         });
     }
 
@@ -664,9 +682,7 @@ class DashboardBuilder {
             if (group.id === groupId) {
                 group.active = true;
                 $tabTitle.addClass("active");
-                if ($tabTitle.length && $tabTitle[0].scrollIntoView) {
-                    $tabTitle[0].scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-                }
+                this.scrollTabIntoView($tabTitle);
             } else {
                 group.active = false;
                 $tabTitle.removeClass("active");
@@ -716,9 +732,7 @@ class DashboardBuilder {
                 this.showNodeApp(appId);
                 this.resetDateOffsetOptions(appId);
                 $tabTitle.addClass("active");
-                if ($tabTitle.length && $tabTitle[0].scrollIntoView) {
-                    $tabTitle[0].scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-                }
+                this.scrollTabIntoView($tabTitle);
                 exists = true;
                 const activeNode = this.nodes.find(n => n.primary) || this.nodes.find(n => n.subscribed);
                 if (activeNode) {

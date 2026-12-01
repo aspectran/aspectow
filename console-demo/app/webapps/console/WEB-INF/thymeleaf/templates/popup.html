@@ -14,7 +14,48 @@
     </script>
     <style>
         body.popup {
-            padding-bottom: 0.3rem;
+            --popup-header-height: 50px;
+            padding-top: calc(var(--popup-header-height) + env(safe-area-inset-top, 0px));
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
+        #popup-safe-area-cover {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: env(safe-area-inset-top, 0px);
+            background-color: var(--bs-body-bg);
+            z-index: 1031;
+            pointer-events: none;
+        }
+        #popup-header {
+            position: fixed;
+            top: env(safe-area-inset-top, 0px);
+            left: 0;
+            right: 0;
+            z-index: 1030;
+            height: var(--popup-header-height);
+            padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+            padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+            background-color: var(--bs-body-bg);
+            border-bottom: 1px solid var(--bs-border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            transition: transform 0.3s ease;
+        }
+        #popup-header.header-hidden {
+            transform: translateY(calc(-100% - env(safe-area-inset-top, 0px)));
+        }
+        #popup-header .popup-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            margin: 0;
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
         body.popup .btn-popup-back {
             display: none !important;
@@ -39,9 +80,6 @@
         body.popup .popup-close-x {
             display: block;
         }
-        body.popup .popup-footer-close {
-            display: flex;
-        }
 
         /* PWA or mobile environment */
         html.in-app-popup body.popup .btn-popup-back {
@@ -50,17 +88,70 @@
         html.in-app-popup body.popup .popup-close-x {
             display: none !important;
         }
-        html.in-app-popup body.popup .popup-footer-close {
-            display: none !important;
+
+        @media print {
+            body.popup {
+                padding-top: 0 !important;
+                padding-bottom: 0 !important;
+            }
+            #popup-safe-area-cover {
+                display: none !important;
+            }
+            #popup-header {
+                position: static;
+                height: auto;
+                padding-top: 0;
+                padding-bottom: 0.5rem;
+                margin-bottom: 0.5rem;
+                transform: none !important;
+            }
+            #popup-header .btn-popup-back,
+            #popup-header .popup-close-x {
+                display: none !important;
+            }
         }
     </style>
 </head>
 <body class="popup" th:classappend="${page.style}">
+    <div id="popup-safe-area-cover" aria-hidden="true"></div>
+    <header id="popup-header">
+        <div class="d-flex align-items-center gap-2 overflow-hidden">
+            <button type="button" class="btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
+                <i class="bi bi-arrow-left fs-5"></i>
+            </button>
+            <h1 class="popup-title" th:text="${page.title != null ? page.title : 'Aspectow Console'}">Aspectow Console</h1>
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-shrink-0">
+            <th:block layout:fragment="popup-actions"/>
+            <button type="button" class="btn-close popup-close-x" onclick="closePopup()" aria-label="Close" title="Close window"></button>
+        </div>
+    </header>
     <main id="content-area">
         <div class="container-fluid py-3">
             <th:block layout:fragment="content"/>
         </div>
     </main>
     <th:block layout:fragment="script"></th:block>
+    <script>
+        $(function() {
+            const $header = $('#popup-header');
+            let lastScrollTop = 0;
+            const delta = 20;
+
+            $(window).on('scroll', function() {
+                const currentScrollTop = $(this).scrollTop();
+                const headerHeight = $header.outerHeight() || 50;
+                if (currentScrollTop < 0) return;
+                if (document.body.classList.contains('modal-open')) return;
+                if (Math.abs(lastScrollTop - currentScrollTop) <= delta) return;
+                if (currentScrollTop > lastScrollTop && currentScrollTop > headerHeight) {
+                    $header.addClass('header-hidden');
+                } else {
+                    $header.removeClass('header-hidden');
+                }
+                lastScrollTop = currentScrollTop;
+            });
+        });
+    </script>
 </body>
 </html>

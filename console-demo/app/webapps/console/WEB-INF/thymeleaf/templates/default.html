@@ -175,6 +175,7 @@
     <div id="sidebar-overlay"></div>
 
     <div id="main-container">
+        <div id="safe-area-cover" aria-hidden="true"></div>
         <header id="header-bar" class="px-3 px-lg-4">
             <div class="d-flex align-items-center gap-2 gap-lg-3">
                 <button id="sidebar-toggle" title="Toggle Sidebar">
@@ -238,7 +239,7 @@
             <th:block th:if="${page.headinclude != null}">
                 <div th:insert="~{${page.headinclude}}"></div>
             </th:block>
-            <div class="container-fluid g-lg-5 pt-3 pb-4 border-bottom">
+            <div class="container-fluid g-lg-5 pt-3 pb-4">
                 <th:block layout:fragment="content"/>
             </div>
         </main>

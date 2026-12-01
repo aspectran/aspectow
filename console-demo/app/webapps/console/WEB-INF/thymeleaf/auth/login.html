@@ -1,13 +1,18 @@
 <!DOCTYPE html>
-<html lang="en"
-      xmlns:th="https://www.thymeleaf.org"
-      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
-      layout:decorate="~{templates/__${page.layout}__}">
+<html lang="en" xmlns:th="https://www.thymeleaf.org">
 <head>
+    <meta charset="utf-8"/>
+    <th:block th:replace="~{templates/fragments/base-head :: theme-script}"></th:block>
+    <title th:text="${page.title != null ? page.title + ' - Aspectow Console' : 'Aspectow Console'}">Login - Aspectow Console</title>
+    <th:block th:replace="~{templates/fragments/base-head :: common-assets}"></th:block>
     <style>
+        body {
+            padding-top: env(safe-area-inset-top, 0px);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
         .login-card {
             max-width: 400px;
-            margin: 100px auto;
+            margin: 100px auto 0;
             background: var(--bs-tertiary-bg);
         }
         @media screen and (max-width: 768px) {
@@ -15,9 +20,6 @@
                 background-color: var(--bs-tertiary-bg) !important;
             }
             #content-area {
-                background: transparent;
-            }
-            #content-area > .container-fluid {
                 padding: 0;
                 background: transparent;
             }
@@ -28,8 +30,8 @@
         }
     </style>
 </head>
-<body>
-    <th:block layout:fragment="content">
+<body th:class="${page.style}">
+    <main id="content-area" class="container-fluid py-3">
         <div class="card login-card shadow px-3 p-md-0">
             <div class="card-body px-4 p-md-5 text-center">
                 <a th:href="@{/}"><span class="aspectran-symbol symbol-lg mb-4" role="img" aria-label="Aspectow Console"></span></a>
@@ -99,111 +101,108 @@
                 </div>
             </div>
         </div>
-    </th:block>
+    </main>
+    <script th:inline="javascript">
+        window.addEventListener('pageshow', function(event) {
+            if (event.persisted) {
+                window.location.reload();
+            }
+        });
 
-    <th:block layout:fragment="script">
-        <script th:inline="javascript">
-            window.addEventListener('pageshow', function(event) {
-                if (event.persisted) {
-                    window.location.reload();
-                }
-            });
+        $(function() {
+            const STORAGE_KEY = 'saved_username';
+            const $username = $('#username');
+            const $password = $('#password');
+            const $rememberMe = $('#remember-me');
 
-            $(function() {
-                const STORAGE_KEY = 'saved_username';
-                const $username = $('#username');
-                const $password = $('#password');
-                const $rememberMe = $('#remember-me');
+            const savedUsername = localStorage.getItem(STORAGE_KEY);
+            if (savedUsername) {
+                $username.val(savedUsername);
+                $rememberMe.prop('checked', true);
+                $password.focus();
+            } else {
+                $username.focus();
+            }
 
-                const savedUsername = localStorage.getItem(STORAGE_KEY);
-                if (savedUsername) {
-                    $username.val(savedUsername);
-                    $rememberMe.prop('checked', true);
-                    $password.focus();
-                } else {
-                    $username.focus();
-                }
+            const urlParams = new URLSearchParams(window.location.search);
+            const referrerParam = urlParams.get('referrer');
+            if (referrerParam && !$('#referrer').val()) {
+                $('#referrer').val(referrerParam);
+            }
 
-                const urlParams = new URLSearchParams(window.location.search);
-                const referrerParam = urlParams.get('referrer');
-                if (referrerParam && !$('#referrer').val()) {
-                    $('#referrer').val(referrerParam);
-                }
+            $('#login-form').on('submit', function(e) {
+                e.preventDefault();
+                const $error = $('#error-message');
+                $error.addClass('d-none');
 
-                $('#login-form').on('submit', function(e) {
-                    e.preventDefault();
-                    const $error = $('#error-message');
-                    $error.addClass('d-none');
-
-                    $.ajax({
-                        url: [[@{/auth/login}]],
-                        type: 'POST',
-                        data: $(this).serialize(),
-                        dataType: 'json',
-                        success: function(response) {
-                            console.log('Login Response:', response);
-                            if (response.success) {
-                                if ($rememberMe.is(':checked')) {
-                                    localStorage.setItem(STORAGE_KEY, $username.val().trim());
-                                } else {
-                                    localStorage.removeItem(STORAGE_KEY);
-                                }
-                                const redirectUrl = (response.data && response.data.redirectUrl)
-                                    ? response.data.redirectUrl
-                                    : [[@{/}]];
-                                window.location.replace(redirectUrl);
+                $.ajax({
+                    url: [[@{/auth/login}]],
+                    type: 'POST',
+                    data: $(this).serialize(),
+                    dataType: 'json',
+                    success: function(response) {
+                        console.log('Login Response:', response);
+                        if (response.success) {
+                            if ($rememberMe.is(':checked')) {
+                                localStorage.setItem(STORAGE_KEY, $username.val().trim());
                             } else {
-                                if (response.error && response.error.code === 'setup_required') {
-                                    $('#setup-username').val($('#username').val());
-                                    $('#setup-current-password').val($('#password').val());
-                                    const modal = new bootstrap.Modal(document.getElementById('setup-password-modal'));
-                                    modal.show();
-                                } else {
-                                    let message = (response.error ? response.error.message : 'Login failed');
-                                    $error.text(message).removeClass('d-none');
-                                }
+                                localStorage.removeItem(STORAGE_KEY);
                             }
-                        },
-                        error: function() {
-                            $error.text('An error occurred. Please try again.').removeClass('d-none');
+                            const redirectUrl = (response.data && response.data.redirectUrl)
+                                ? response.data.redirectUrl
+                                : [[@{/}]];
+                            window.location.replace(redirectUrl);
+                        } else {
+                            if (response.error && response.error.code === 'setup_required') {
+                                $('#setup-username').val($('#username').val());
+                                $('#setup-current-password').val($('#password').val());
+                                const modal = new bootstrap.Modal(document.getElementById('setup-password-modal'));
+                                modal.show();
+                            } else {
+                                let message = (response.error ? response.error.message : 'Login failed');
+                                $error.text(message).removeClass('d-none');
+                            }
                         }
-                    });
-                });
-
-                $('#setup-password-form').on('submit', function(e) {
-                    e.preventDefault();
-                    const $setupError = $('#setup-error-message');
-                    $setupError.addClass('d-none');
-
-                    const newPassword = $('#new-password').val();
-                    const confirmPassword = $('#confirm-password').val();
-
-                    if (newPassword !== confirmPassword) {
-                        $setupError.text('Passwords do not match.').removeClass('d-none');
-                        return;
+                    },
+                    error: function() {
+                        $error.text('An error occurred. Please try again.').removeClass('d-none');
                     }
-
-                    $.ajax({
-                        url: [[@{/auth/setup-password}]],
-                        type: 'POST',
-                        data: $(this).serialize(),
-                        dataType: 'json',
-                        success: function(response) {
-                            if (response.success) {
-                                $('#password').val(newPassword);
-                                $('#login-form').submit();
-                            } else {
-                                let message = (response.error ? response.error.message : 'Failed to update password');
-                                $setupError.text(message).removeClass('d-none');
-                            }
-                        },
-                        error: function() {
-                            $setupError.text('An error occurred. Please try again.').removeClass('d-none');
-                        }
-                    });
                 });
             });
-        </script>
-    </th:block>
+
+            $('#setup-password-form').on('submit', function(e) {
+                e.preventDefault();
+                const $setupError = $('#setup-error-message');
+                $setupError.addClass('d-none');
+
+                const newPassword = $('#new-password').val();
+                const confirmPassword = $('#confirm-password').val();
+
+                if (newPassword !== confirmPassword) {
+                    $setupError.text('Passwords do not match.').removeClass('d-none');
+                    return;
+                }
+
+                $.ajax({
+                    url: [[@{/auth/setup-password}]],
+                    type: 'POST',
+                    data: $(this).serialize(),
+                    dataType: 'json',
+                    success: function(response) {
+                        if (response.success) {
+                            $('#password').val(newPassword);
+                            $('#login-form').submit();
+                        } else {
+                            let message = (response.error ? response.error.message : 'Failed to update password');
+                            $setupError.text(message).removeClass('d-none');
+                        }
+                    },
+                    error: function() {
+                        $setupError.text('An error occurred. Please try again.').removeClass('d-none');
+                    }
+                });
+            });
+        });
+    </script>
 </body>
 </html>

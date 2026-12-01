@@ -108,25 +108,16 @@
 <body>
     <th:block layout:fragment="content">
         <th:block th:if="${session.USER_INFO.hasPermission('COMMAND_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}">
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
-                <div class="d-flex align-items-start gap-2">
-                    <div>
-                        <div class="d-flex align-items-center gap-2 mb-1">
-                            <button th:if="${page.layout == 'popup'}" type="button" class="btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
-                                <i class="bi bi-arrow-left fs-5"></i>
-                            </button>
-                            <h3 class="fw-bold mb-0">Remote Commands</h3>
-                        </div>
-                        <p class="text-muted mb-0 small">Execute remote commands and inspect real-time outputs across cluster nodes.</p>
-                    </div>
-                    <button th:if="${page.layout == 'popup'}" type="button" class="btn-close popup-close-x d-md-none ms-2" onclick="closePopup()" aria-label="Close" title="Close window"></button>
+            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+                <div>
+                    <h3 th:if="${page.layout != 'popup'}" class="fw-bold mb-1">Remote Commands</h3>
+                    <p class="text-muted mb-0 small">Execute remote commands and inspect real-time outputs across cluster nodes.</p>
                 </div>
                 <div class="d-flex justify-content-end align-items-center gap-2">
                     <div class="d-flex flex-nowrap align-items-center gap-2">
                         <span class="text-muted text-nowrap small">Cluster Mode:</span>
                         <span class="fw-bold text-primary" th:text="${page.clusterMode.toUpperCase()}">GATEWAY</span>
                     </div>
-                    <button th:if="${page.layout == 'popup'}" type="button" class="btn-close popup-close-x d-none d-md-block" onclick="closePopup()" aria-label="Close" title="Close window"></button>
                 </div>
             </div>
 
@@ -203,10 +194,6 @@ arguments: {
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <div th:if="${page.layout == 'popup'}" class="d-flex justify-content-end mt-3 pt-3 border-top d-print-none popup-footer-close">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="closePopup()">Close</button>
             </div>
         </th:block>
         <div th:unless="${session.USER_INFO.hasPermission('COMMAND_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}" class="alert alert-danger my-4">
