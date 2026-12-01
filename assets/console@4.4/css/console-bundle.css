@@ -27,6 +27,7 @@
 }
 html {
     background-color: var(--bs-body-bg);
+    scrollbar-width: thin;
 }
 [data-bs-theme="light"] {
     color-scheme: light;
@@ -166,38 +167,6 @@ body:has(#sidebar) {
     border: none;
     background: transparent;
     color: var(--bs-body-color);
-}
-
-/* Aspectran Symbol */
-.aspectran-symbol {
-    display: inline-block;
-    width: 24px;
-    height: 24px;
-    background-color: #4B555A;
-    -webkit-mask-image: url('https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg');
-    -webkit-mask-repeat: no-repeat;
-    -webkit-mask-position: center;
-    -webkit-mask-size: contain;
-    mask-image: url('https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg');
-    mask-repeat: no-repeat;
-    mask-position: center;
-    mask-size: contain;
-    vertical-align: middle;
-}
-.aspectran-symbol.symbol-md {
-    width: 48px;
-    height: 48px;
-}
-.aspectran-symbol.symbol-lg {
-    width: 96px;
-    height: 96px;
-}
-.aspectran-symbol.symbol-xl {
-    width: 192px;
-    height: 192px;
-}
-[data-bs-theme="dark"] .aspectran-symbol {
-    background-color: #CDD7E0;
 }
 
 /* APON Syntax Highlighting */

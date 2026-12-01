@@ -27,7 +27,10 @@
 </head>
 <body>
     <th:block layout:fragment="content">
-        <button type="button" class="btn-close popup-close-btn" onclick="window.close()" aria-label="Close" title="Close" th:if="${page.layout == 'popup'}"></button>
+        <button th:if="${page.layout == 'popup'}" type="button" class="btn popup-close-btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
+            <i class="bi bi-arrow-left fs-5"></i>
+        </button>
+        <button th:if="${page.layout == 'popup'}" type="button" class="btn-close popup-close-x" onclick="closePopup()" aria-label="Close" title="Close window"></button>
         <div class="group-bar">
             <ul class="group tabs flat nav nav-tabs">
                 <li class="tabs-title nav-item">
