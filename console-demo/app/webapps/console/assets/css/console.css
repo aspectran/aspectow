@@ -68,7 +68,7 @@ body:has(#sidebar) {
     background-color:  var(--bs-body-bg);
 }
 #sidebar .user-container {
-    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+    padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--bs-border-color);
 }
 #sidebar .nav-links {

@@ -158,7 +158,7 @@
             </div>
         </nav>
         <div class="user-container">
-            <div class="d-flex align-items-center gap-2 mb-2">
+            <div class="d-flex align-items-center gap-2">
                 <div class="avatar bg-primary text-white rounded-circle d-flex align-items-center justify-content-center" style="width: 32px; height: 32px;">
                     <span th:text="${#strings.substring(session.USER_INFO.nickname ?: session.USER_INFO.username, 0, 1).toUpperCase()}">U</span>
                 </div>
@@ -278,14 +278,9 @@
 
             // Smart Header (Hide on scroll down, show on scroll up)
             let lastScrollTop = $(window).scrollTop() || 0;
-            let ignoreScrollUntil = 0;
             const delta = 20;
             $(window).on('scroll', function() {
                 const currentScrollTop = $(this).scrollTop();
-                if (Date.now() < ignoreScrollUntil) {
-                    lastScrollTop = currentScrollTop;
-                    return;
-                }
                 const headerHeight = $header.outerHeight() || 50;
                 if (currentScrollTop < 0) return;
                 if ($sidebar.hasClass('show')) return;
@@ -296,14 +291,6 @@
                     $header.removeClass('header-hidden');
                 }
                 lastScrollTop = currentScrollTop;
-            });
-
-            window.addEventListener('pageshow', function(e) {
-                if (e.persisted) {
-                    ignoreScrollUntil = Date.now() + 200;
-                    $header.removeClass('header-hidden');
-                    lastScrollTop = $(window).scrollTop();
-                }
             });
 
             // PWA Install prompt handling
