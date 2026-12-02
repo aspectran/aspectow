@@ -278,9 +278,35 @@
 
             // Smart Header (Hide on scroll down, show on scroll up)
             let lastScrollTop = $(window).scrollTop() || 0;
+            let ignoreScroll = false;
+            let ignoreScrollTimer = null;
             const delta = 20;
+
+            const allowSmartHeaderScroll = () => {
+                ignoreScroll = false;
+                if (ignoreScrollTimer) {
+                    clearTimeout(ignoreScrollTimer);
+                    ignoreScrollTimer = null;
+                }
+            };
+            const suppressSmartHeaderScroll = () => {
+                ignoreScroll = true;
+                if (ignoreScrollTimer) {
+                    clearTimeout(ignoreScrollTimer);
+                }
+                ignoreScrollTimer = setTimeout(allowSmartHeaderScroll, 800);
+            };
+
+            suppressSmartHeaderScroll();
+            window.addEventListener('touchstart', allowSmartHeaderScroll, { passive: true });
+            window.addEventListener('wheel', allowSmartHeaderScroll, { passive: true });
+
             $(window).on('scroll', function() {
                 const currentScrollTop = $(this).scrollTop();
+                if (ignoreScroll) {
+                    lastScrollTop = currentScrollTop;
+                    return;
+                }
                 const headerHeight = $header.outerHeight() || 50;
                 if (currentScrollTop < 0) return;
                 if ($sidebar.hasClass('show')) return;
@@ -291,6 +317,12 @@
                     $header.removeClass('header-hidden');
                 }
                 lastScrollTop = currentScrollTop;
+            });
+
+            window.addEventListener('pageshow', function() {
+                suppressSmartHeaderScroll();
+                $header.removeClass('header-hidden');
+                lastScrollTop = $(window).scrollTop() || 0;
             });
 
             // PWA Install prompt handling
