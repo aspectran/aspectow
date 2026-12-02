@@ -46,7 +46,8 @@
             color: #d4d4d4;
             background: #181818;
             white-space: pre-wrap;
-            word-break: break-all;
+            word-break: normal;
+            overflow-wrap: anywhere;
             line-height: 1.45;
         }
         .terminal-body .text-muted {
@@ -56,7 +57,8 @@
             display: flex;
             align-items: baseline;
             white-space: pre-wrap;
-            word-break: break-all;
+            word-break: normal;
+            overflow-wrap: anywhere;
             margin-bottom: 2px;
         }
         .terminal-line .line-number {
@@ -75,7 +77,22 @@
             flex: 1 1 0;
             min-width: 0;
             white-space: pre-wrap;
-            word-break: break-all;
+            word-break: normal;
+            overflow-wrap: anywhere;
+        }
+        .terminal-body.no-wrap {
+            overflow-x: auto;
+            white-space: pre;
+        }
+        .no-wrap .terminal-line {
+            width: max-content;
+            min-width: 100%;
+            white-space: pre;
+        }
+        .no-wrap .terminal-line .line-content {
+            flex: 0 0 auto;
+            white-space: pre;
+            overflow-wrap: normal;
         }
         .hide-line-numbers .terminal-line .line-number {
             display: none !important;
@@ -425,6 +442,10 @@
                             <div class="form-check form-switch form-check-inline m-0 text-white small d-flex align-items-center gap-1 ps-2 pe-1">
                                 <input class="form-check-input ms-0 me-1" type="checkbox" id="show-line-numbers" checked title="Toggle Line Numbers" onchange="toggleLineNumbers()">
                                 <label class="form-check-label d-none d-md-inline" for="show-line-numbers">Line Nos</label>
+                            </div>
+                            <div class="form-check form-switch form-check-inline m-0 text-white small d-flex align-items-center gap-1 ps-2 pe-1">
+                                <input class="form-check-input ms-0 me-1" type="checkbox" id="toggle-word-wrap" checked title="Toggle Word Wrap" onchange="toggleWordWrap()">
+                                <label class="form-check-label d-none d-md-inline" for="toggle-word-wrap">Wrap</label>
                             </div>
                             <button class="btn btn-xs btn-outline-secondary text-white-50" onclick="clearTerminal()" title="Clear Current Tab Terminal">
                                 <i class="bi bi-trash"></i>
@@ -1406,6 +1427,14 @@
                 } catch (e) {}
             }
 
+            function toggleWordWrap() {
+                const wrap = $('#toggle-word-wrap').is(':checked');
+                $('#terminal-body').toggleClass('no-wrap', !wrap);
+                try {
+                    localStorage.setItem('buildConsole_wordWrap', wrap ? 'true' : 'false');
+                } catch (e) {}
+            }
+
             function downloadLogs() {
                 let textLogs = [];
                 if (activeTab === '__all__') {
@@ -1643,6 +1672,12 @@
                         const show = (savedShowLineNumbers === 'true');
                         $('#show-line-numbers').prop('checked', show);
                         $('#terminal-body').toggleClass('hide-line-numbers', !show);
+                    }
+                    const savedWordWrap = localStorage.getItem('buildConsole_wordWrap');
+                    if (savedWordWrap !== null) {
+                        const wrap = (savedWordWrap === 'true');
+                        $('#toggle-word-wrap').prop('checked', wrap);
+                        $('#terminal-body').toggleClass('no-wrap', !wrap);
                     }
                 } catch (e) {}
 

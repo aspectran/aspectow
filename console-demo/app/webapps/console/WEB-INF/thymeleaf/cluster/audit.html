@@ -25,22 +25,21 @@
         }
         .terminal-modal-body {
             padding: 0.6rem;
-            border-radius: 8px;
             font-family: var(--bs-font-monospace);
             font-size: 0.8rem;
             color: #d4d4d4;
             background: #181818;
             white-space: pre-wrap;
-            word-break: break-all;
+            word-break: normal;
+            overflow-wrap: anywhere;
             line-height: 1.45;
-            max-height: 500px;
-            overflow-y: auto;
         }
         .terminal-line {
             display: flex;
             align-items: baseline;
             white-space: pre-wrap;
-            word-break: break-all;
+            word-break: normal;
+            overflow-wrap: anywhere;
             margin-bottom: 1px;
         }
         .terminal-line .line-number {
@@ -59,7 +58,22 @@
             flex: 1 1 0;
             min-width: 0;
             white-space: pre-wrap;
-            word-break: break-all;
+            word-break: normal;
+            overflow-wrap: anywhere;
+        }
+        .terminal-modal-body.no-wrap {
+            overflow-x: auto;
+            white-space: pre;
+        }
+        .no-wrap .terminal-line {
+            width: max-content;
+            min-width: 100%;
+            white-space: pre;
+        }
+        .no-wrap .terminal-line .line-content {
+            flex: 0 0 auto;
+            white-space: pre;
+            overflow-wrap: normal;
         }
         .hide-line-numbers .terminal-line .line-number {
             display: none !important;
@@ -105,7 +119,7 @@
 <body>
     <th:block layout:fragment="content">
         <th:block th:if="${session.USER_INFO.hasPermission('BUILD_VIEW') || session.USER_INFO.hasPermission('BUILD_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}">
-            <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-2 mb-3">
+            <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3 mb-3">
                 <div>
                     <h3 th:if="${page.layout != 'popup'}" class="fw-bold mb-1">Build &amp; Deployment Audit Trail</h3>
                     <p class="text-muted mb-0 small">Immutable compliance execution logs, Git commit track records, and SHA-256 integrity proofs</p>
@@ -297,19 +311,23 @@
 
             <!-- Log Viewer Modal -->
             <div class="modal fade" id="logModal" tabindex="-1" aria-hidden="true">
-                <div class="modal-dialog modal-xl">
+                <div class="modal-dialog modal-xl modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header bg-dark text-white">
                             <h5 class="modal-title fw-bold"><i class="bi bi-terminal me-2"></i>Console Output Stream</h5>
                             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
-                        <div class="modal-body">
-                            <div id="modal-log-content" class="terminal-modal-body" style="min-height: 400px;">Loading logs...</div>
-                        </div>
+                        <div class="modal-body terminal-modal-body" id="modal-log-content" style="min-height: 300px;">Loading logs...</div>
                         <div class="modal-footer d-flex justify-content-between align-items-center">
-                            <div class="form-check form-switch m-0 small d-flex align-items-center gap-1 ps-2">
-                                <input class="form-check-input ms-0 me-1" type="checkbox" id="show-modal-line-numbers" checked title="Toggle Line Numbers" onchange="toggleModalLineNumbers()">
-                                <label class="form-check-label text-body-secondary small" for="show-modal-line-numbers">Line Nos</label>
+                            <div class="d-flex align-items-center gap-3 ps-2">
+                                <div class="form-check form-switch m-0 small d-flex align-items-center gap-1">
+                                    <input class="form-check-input ms-0 me-1" type="checkbox" id="show-modal-line-numbers" checked title="Toggle Line Numbers" onchange="toggleModalLineNumbers()">
+                                    <label class="form-check-label text-body-secondary small" for="show-modal-line-numbers">Line Nos</label>
+                                </div>
+                                <div class="form-check form-switch m-0 small d-flex align-items-center gap-1">
+                                    <input class="form-check-input ms-0 me-1" type="checkbox" id="toggle-modal-word-wrap" checked title="Toggle Word Wrap" onchange="toggleModalWordWrap()">
+                                    <label class="form-check-label text-body-secondary small" for="toggle-modal-word-wrap">Word Wrap</label>
+                                </div>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <a id="btn-download-modal-log" class="btn btn-sm btn-outline-primary" href="javascript:void(0)" download>
@@ -609,6 +627,14 @@
                 } catch (e) {}
             }
 
+            function toggleModalWordWrap() {
+                const wrap = $('#toggle-modal-word-wrap').is(':checked');
+                $('#modal-log-content').toggleClass('no-wrap', !wrap);
+                try {
+                    localStorage.setItem('buildConsole_wordWrap', wrap ? 'true' : 'false');
+                } catch (e) {}
+            }
+
             $(function() {
                 $('.filter-panel form').on('submit', function() {
                     $('#filter-time-zone').val(getClientTimeZone());
@@ -628,6 +654,12 @@
                         const show = (savedShowLineNumbers === 'true');
                         $('#show-modal-line-numbers').prop('checked', show);
                         $('#modal-log-content').toggleClass('hide-line-numbers', !show);
+                    }
+                    const savedWordWrap = localStorage.getItem('buildConsole_wordWrap');
+                    if (savedWordWrap !== null) {
+                        const wrap = (savedWordWrap === 'true');
+                        $('#toggle-modal-word-wrap').prop('checked', wrap);
+                        $('#modal-log-content').toggleClass('no-wrap', !wrap);
                     }
                 } catch (e) {}
             });

@@ -108,7 +108,7 @@
 <body>
     <th:block layout:fragment="content">
         <th:block th:if="${session.USER_INFO.hasPermission('COMMAND_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}">
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
                 <div>
                     <h3 th:if="${page.layout != 'popup'}" class="fw-bold mb-1">Remote Commands</h3>
                     <p class="text-muted mb-0 small">Execute remote commands and inspect real-time outputs across cluster nodes.</p>
