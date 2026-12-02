@@ -143,6 +143,45 @@ body:has(#sidebar) {
     #sidebar-overlay.show {
         display: block;
     }
+    #sidebar-edge-handle {
+        position: fixed;
+        left: env(safe-area-inset-left, 0px);
+        top: 55%;
+        transform: translateY(-50%);
+        width: 24px;
+        height: 64px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        z-index: 1039;
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        touch-action: pan-y;
+        transition: opacity 0.2s ease;
+    }
+    #sidebar-edge-handle::before {
+        content: '';
+        display: block;
+        width: 4px;
+        height: 44px;
+        margin-left: 3px;
+        border-radius: 999px;
+        background-color: var(--bs-body-color);
+        opacity: 0.22;
+        transition: opacity 0.2s ease, transform 0.2s ease, background-color 0.2s ease;
+    }
+    #sidebar-edge-handle:active::before,
+    #sidebar-edge-handle.active::before {
+        opacity: 0.7;
+        background-color: var(--accent-color);
+        transform: scaleY(1.1);
+    }
+    #sidebar.show ~ #sidebar-edge-handle,
+    body.modal-open #sidebar-edge-handle {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 
 /* Sidebar Toggle Button */
@@ -230,7 +269,8 @@ body:has(#sidebar) {
     }
 }
 @media print {
-    #safe-area-cover {
+    #safe-area-cover,
+    #sidebar-edge-handle {
         display: none !important;
     }
 }
