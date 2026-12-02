@@ -64,6 +64,11 @@
         .hide-line-numbers .terminal-line .line-number {
             display: none !important;
         }
+        @media (min-width: 576px) {
+            #logModal .modal-dialog {
+                --bs-modal-width: min(1140px, calc(100% - 2rem));
+            }
+        }
         .table-detail-container {
             border-radius: 8px;
             overflow: hidden;
