@@ -173,41 +173,6 @@ body:has(#sidebar) {
     color: var(--bs-body-color);
 }
 
-/* APON Syntax Highlighting */
-.apon-comment {
-    color: var(--bs-secondary-color);
-    font-style: italic;
-}
-.apon-key {
-    color: var(--bs-link-color);
-    font-weight: 600;
-}
-.apon-string {
-    color: var(--bs-success);
-}
-.apon-keyword {
-    color: var(--bs-danger);
-    font-weight: bold;
-}
-.apon-bracket {
-    color: var(--bs-body-color);
-    font-weight: bold;
-}
-.apon-number {
-    color: var(--bs-warning);
-    font-weight: 600;
-}
-
-/* PWA Standalone Mode Utilities */
-@media all and (display-mode: standalone), all and (display-mode: fullscreen), all and (display-mode: minimal-ui) {
-    .pwa-d-none {
-        display: none !important;
-    }
-}
-html.is-pwa .pwa-d-none {
-    display: none !important;
-}
-
 /* Main Content Area */
 #main-container {
     flex: 1;
@@ -245,6 +210,17 @@ html.is-pwa .pwa-d-none {
 #header-bar.header-hidden {
     transform: translateY(calc(-100% - env(safe-area-inset-top, 0px)));
 }
+@media (max-width: 992px) {
+    #main-container {
+        padding-top: calc(var(--top-bar-height) + env(safe-area-inset-top, 0px));
+    }
+    #header-bar {
+        position: fixed;
+        top: env(safe-area-inset-top, 0px);
+        left: 0;
+        right: 0;
+    }
+}
 @media print {
     #safe-area-cover {
         display: none !important;
@@ -281,4 +257,47 @@ pre#details-content {
     height: 12px;
     border-radius: 50%;
     display: inline-block;
+}
+
+/* APON Syntax Highlighting */
+.apon-comment {
+    color: var(--bs-secondary-color);
+    font-style: italic;
+}
+.apon-key {
+    color: var(--bs-link-color);
+    font-weight: 600;
+}
+.apon-string {
+    color: var(--bs-success);
+}
+.apon-keyword {
+    color: var(--bs-danger);
+    font-weight: bold;
+}
+.apon-bracket {
+    color: var(--bs-body-color);
+    font-weight: bold;
+}
+.apon-number {
+    color: var(--bs-warning);
+    font-weight: 600;
+}
+
+/* PWA Standalone Mode Utilities */
+@media all and (display-mode: standalone), all and (display-mode: fullscreen), all and (display-mode: minimal-ui) {
+    .pwa-d-none {
+        display: none !important;
+    }
+}
+html.is-pwa .pwa-d-none {
+    display: none !important;
+}
+
+/* Bootstrap Modal Safe Area */
+.modal {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
 }

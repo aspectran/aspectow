@@ -293,11 +293,18 @@
                 lastScrollTop = currentScrollTop;
             });
 
+            window.addEventListener('pageshow', function(e) {
+                if (e.persisted) {
+                    $header.removeClass('header-hidden');
+                    lastScrollTop = $(window).scrollTop();
+                }
+            });
+
             // PWA Install prompt handling
             let deferredInstallPrompt = null;
             const $pwaInstallBtn = $('#pwa-install-btn');
 
-            window.addEventListener('beforeinstallprompt', (e) => {
+            window.addEventListener('beforeinstallprompt', function(e) {
                 e.preventDefault();
                 deferredInstallPrompt = e;
                 $pwaInstallBtn.removeClass('d-none').addClass('d-inline-flex');
@@ -313,7 +320,7 @@
                 deferredInstallPrompt = null;
             });
 
-            window.addEventListener('appinstalled', () => {
+            window.addEventListener('appinstalled', function() {
                 $pwaInstallBtn.addClass('d-none').removeClass('d-inline-flex');
                 deferredInstallPrompt = null;
             });
