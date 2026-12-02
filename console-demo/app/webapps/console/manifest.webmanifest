@@ -4,7 +4,7 @@
   "short_name": "Aspectow",
   "description": "Aspectow Cluster Management & Application Monitoring Console",
   "id": "/console/",
-  "start_url": "./?v=9",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "display_override": [

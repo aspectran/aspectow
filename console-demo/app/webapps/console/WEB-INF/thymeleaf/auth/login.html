@@ -2,7 +2,7 @@
 <html lang="en" xmlns:th="https://www.thymeleaf.org">
 <head>
     <meta charset="utf-8"/>
-    <th:block th:replace="~{templates/fragments/base-head :: theme-script}"></th:block>
+    <th:block th:replace="~{templates/fragments/base-head :: init-script}"></th:block>
     <title th:text="${page.title != null ? page.title + ' - Aspectow Console' : 'Aspectow Console'}">Login - Aspectow Console</title>
     <th:block th:replace="~{templates/fragments/base-head :: common-assets}"></th:block>
     <style>

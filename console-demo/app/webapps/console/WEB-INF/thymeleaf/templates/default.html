@@ -4,7 +4,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout">
 <head>
     <meta charset="utf-8"/>
-    <th:block th:replace="~{templates/fragments/base-head :: theme-script}"></th:block>
+    <th:block th:replace="~{templates/fragments/base-head :: init-script}"></th:block>
     <title th:text="${page.title != null && page.title != 'Aspectow Console' ? page.title + ' - Aspectow Console' : 'Aspectow Console'}">Aspectow Console</title>
     <th:block th:replace="~{templates/fragments/base-head :: common-assets}"></th:block>
 </head>
@@ -256,7 +256,6 @@
         $(function() {
             const $sidebar = $('#sidebar');
             const $overlay = $('#sidebar-overlay');
-            const $header = $('#header-bar');
             const STORAGE_KEY = 'aspectow.console.sidebar.collapsed';
             const isDesktop = () => window.innerWidth > 992;
 
@@ -314,55 +313,6 @@
                 }, { passive: true });
             }
 
-            // Smart Header (Hide on scroll down, show on scroll up)
-            let lastScrollTop = $(window).scrollTop() || 0;
-            let ignoreScroll = false;
-            let ignoreScrollTimer = null;
-            const delta = 20;
-
-            const allowSmartHeaderScroll = () => {
-                ignoreScroll = false;
-                if (ignoreScrollTimer) {
-                    clearTimeout(ignoreScrollTimer);
-                    ignoreScrollTimer = null;
-                }
-            };
-            const suppressSmartHeaderScroll = () => {
-                ignoreScroll = true;
-                if (ignoreScrollTimer) {
-                    clearTimeout(ignoreScrollTimer);
-                }
-                ignoreScrollTimer = setTimeout(allowSmartHeaderScroll, 800);
-            };
-
-            suppressSmartHeaderScroll();
-            window.addEventListener('touchstart', allowSmartHeaderScroll, { passive: true });
-            window.addEventListener('wheel', allowSmartHeaderScroll, { passive: true });
-
-            $(window).on('scroll', function() {
-                const currentScrollTop = $(this).scrollTop();
-                if (ignoreScroll) {
-                    lastScrollTop = currentScrollTop;
-                    return;
-                }
-                const headerHeight = $header.outerHeight() || 50;
-                if (currentScrollTop < 0) return;
-                if ($sidebar.hasClass('show')) return;
-                if (Math.abs(lastScrollTop - currentScrollTop) <= delta) return;
-                if (currentScrollTop > lastScrollTop && currentScrollTop > headerHeight) {
-                    $header.addClass('header-hidden');
-                } else {
-                    $header.removeClass('header-hidden');
-                }
-                lastScrollTop = currentScrollTop;
-            });
-
-            window.addEventListener('pageshow', function() {
-                suppressSmartHeaderScroll();
-                $header.removeClass('header-hidden');
-                lastScrollTop = $(window).scrollTop() || 0;
-            });
-
             // PWA Install prompt handling
             let deferredInstallPrompt = null;
             const $pwaInstallBtn = $('#pwa-install-btn');
@@ -389,5 +339,6 @@
             });
         });
     </script>
+    <th:block th:replace="~{templates/fragments/base-head :: smart-header-script('#header-bar', '#sidebar.show')}"></th:block>
 </body>
 </html>
