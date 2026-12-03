@@ -90,6 +90,9 @@
         html.in-app-popup body.popup .popup-close-x {
             display: none !important;
         }
+        html.in-app-popup #popup-header .aspectran-symbol {
+            cursor: pointer;
+        }
 
         @media print {
             body.popup {
@@ -120,7 +123,7 @@
             <button type="button" class="btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
                 <i class="bi bi-chevron-left fs-5"></i>
             </button>
-            <span class="aspectran-symbol" role="img" aria-label="Aspectow"></span>
+            <a class="aspectran-symbol" role="img" aria-label="Aspectow"></a>
             <h1 class="popup-title" th:text="${page.title != null ? page.title : 'Aspectow Console'}">Aspectow Console</h1>
         </div>
         <div class="d-flex align-items-center gap-2 flex-shrink-0">
@@ -135,5 +138,18 @@
     </main>
     <th:block layout:fragment="script"></th:block>
     <th:block th:replace="~{templates/fragments/base-head :: smart-header-script('#popup-header', 'body.modal-open')}"></th:block>
+    <script th:inline="javascript">
+        $(function() {
+            $('#popup-header .aspectran-symbol').on('click', function(e) {
+                e.preventDefault();
+                if ((!window.opener || window.opener.closed) && isPwaOrMobile()) {
+                    try {
+                        sessionStorage.removeItem('console_parent_stack');
+                    } catch (err) {}
+                    window.location.href = [[@{/}]];
+                }
+            });
+        });
+    </script>
 </body>
 </html>

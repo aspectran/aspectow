@@ -61,11 +61,19 @@
                 document.documentElement.classList.add('is-pwa');
             }
 
+            const MAX_PARENT_STACK_SIZE = 20;
+
             const pushParentUrl = (url) => {
+                if (!url) return;
                 try {
                     const stack = JSON.parse(sessionStorage.getItem('console_parent_stack') || '[]');
-                    stack.push(url);
-                    sessionStorage.setItem('console_parent_stack', JSON.stringify(stack));
+                    if (stack.length === 0 || stack[stack.length - 1] !== url) {
+                        stack.push(url);
+                        if (stack.length > MAX_PARENT_STACK_SIZE) {
+                            stack.splice(0, stack.length - MAX_PARENT_STACK_SIZE);
+                        }
+                        sessionStorage.setItem('console_parent_stack', JSON.stringify(stack));
+                    }
                 } catch (e) {}
             };
 
