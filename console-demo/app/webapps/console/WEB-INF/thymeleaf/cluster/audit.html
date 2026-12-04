@@ -415,7 +415,7 @@
                     }
                 }
                 if (isPwaOrMobile()) {
-                    window.location.replace(url);
+                    window.location.href = url;
                     return false;
                 }
                 window.open(url, '_blank');
