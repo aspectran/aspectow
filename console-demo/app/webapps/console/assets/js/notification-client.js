@@ -16,6 +16,9 @@
 
 /**
  * Aspectow Console Notification & Web Push Client
+ *
+ * @version 4.5
+ * @last-modified 2026-12-06
  */
 const NotificationClient = (function () {
     let vapidPublicKey = null;

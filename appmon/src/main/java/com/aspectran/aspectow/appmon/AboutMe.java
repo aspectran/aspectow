@@ -20,7 +20,7 @@ import org.jspecify.annotations.NonNull;
 /**
  * Provides information about the AppMon build.
  * <p>This class retrieves the version of AppMon from the manifest file
- * of the JAR in which it is packaged.</p>
+ * of the JAR in which it is packaged.
  */
 public class AboutMe {
 
@@ -35,7 +35,7 @@ public class AboutMe {
         if (pkg != null && pkg.getImplementationVersion() != null) {
             VERSION = pkg.getImplementationVersion();
         } else {
-            VERSION = System.getProperty("aspectow.version", "4.4.x");
+            VERSION = System.getProperty("aspectow.version", "4.5.x");
         }
 
         // Show warning when RC# or M# or -SNAPSHOT is in version string

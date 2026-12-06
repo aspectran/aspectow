@@ -15,7 +15,7 @@
  */
 
 /*
- * @version 4.4
+ * @version 4.5
  * @last-modified 2026-11-20
  */
 
@@ -1140,7 +1140,7 @@ function highlightApon(text) {
  * ConsoleClient provides a unified interface for real-time communication with Console activities,
  * automatically falling back to HTTP long-polling if WebSockets are unavailable.
  *
- * @version 4.4
+ * @version 4.5
  * @last-modified 2026-11-21
  */
 class ConsoleClient {
@@ -1686,6 +1686,9 @@ class ConsoleClient {
 
 /**
  * Aspectow Console Notification & Web Push Client
+ *
+ * @version 4.5
+ * @last-modified 2026-12-06
  */
 const NotificationClient = (function () {
     let vapidPublicKey = null;
