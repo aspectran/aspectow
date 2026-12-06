@@ -12,7 +12,7 @@
         }
         @media (min-width: 768px) {
             .left-panel, .right-panel {
-                height: calc(100vh - 240px);
+                height: calc(100vh - 310px);
                 min-height: 480px;
             }
         }
@@ -133,6 +133,17 @@
 </head>
 <body>
     <th:block layout:fragment="content">
+        <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="d-flex align-items-center gap-2 mb-1">
+                        <h3 class="fw-bold mb-0"><i class="bi bi-layers me-2"></i> Framework Components</h3>
+                    </div>
+                    <p class="text-muted mb-0 small">Inspect runtime components, environments, and bean specifications across contexts</p>
+                </div>
+            </div>
+        </div>
+
         <div class="card target-selector" th:if="${page.groups != null && page.groups.size() > 0}">
             <div class="row align-items-center g-2">
                 <div class="col-12 col-sm-auto">
