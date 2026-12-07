@@ -16,8 +16,8 @@
 package com.aspectran.aspectow.console.notification;
 
 import com.aspectran.aspectow.console.common.db.mapper.NotificationMapper;
-import com.aspectran.aspectow.console.common.db.model.PushSubscription;
-import com.aspectran.aspectow.console.common.db.model.VapidKey;
+import com.aspectran.aspectow.console.common.model.PushSubscription;
+import com.aspectran.aspectow.console.common.model.VapidKey;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Initialize;
 import org.jspecify.annotations.NonNull;

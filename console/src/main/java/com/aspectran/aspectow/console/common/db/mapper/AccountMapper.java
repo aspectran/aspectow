@@ -15,13 +15,13 @@
  */
 package com.aspectran.aspectow.console.common.db.mapper;
 
-import com.aspectran.aspectow.console.common.db.model.AuditLog;
-import com.aspectran.aspectow.console.common.db.model.LoginHistory;
-import com.aspectran.aspectow.console.common.db.model.Permission;
-import com.aspectran.aspectow.console.common.db.model.PersistentLogin;
-import com.aspectran.aspectow.console.common.db.model.Role;
-import com.aspectran.aspectow.console.common.db.model.User;
 import com.aspectran.aspectow.console.common.db.tx.ConsoleSqlMapperProvider;
+import com.aspectran.aspectow.console.common.model.AuditLog;
+import com.aspectran.aspectow.console.common.model.LoginHistory;
+import com.aspectran.aspectow.console.common.model.Permission;
+import com.aspectran.aspectow.console.common.model.PersistentLogin;
+import com.aspectran.aspectow.console.common.model.Role;
+import com.aspectran.aspectow.console.common.model.User;
 import com.aspectran.aspectow.console.common.pagination.PageInfo;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Bean;

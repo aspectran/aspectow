@@ -16,10 +16,10 @@
 package com.aspectran.aspectow.console.auth;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
-import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
-import com.aspectran.aspectow.console.common.db.model.Permission;
-import com.aspectran.aspectow.console.common.db.model.Role;
-import com.aspectran.aspectow.console.common.db.model.User;
+import com.aspectran.aspectow.console.common.model.IpBindingMode;
+import com.aspectran.aspectow.console.common.model.Permission;
+import com.aspectran.aspectow.console.common.model.Role;
+import com.aspectran.aspectow.console.common.model.User;
 import com.aspectran.aspectow.console.common.service.UserService;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.adapter.SessionAdapter;

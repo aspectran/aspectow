@@ -16,9 +16,9 @@
 package com.aspectran.aspectow.console.notification;
 
 import com.aspectran.aspectow.console.common.db.mapper.NotificationMapper;
-import com.aspectran.aspectow.console.common.db.model.NotificationHistory;
-import com.aspectran.aspectow.console.common.db.model.PushSubscription;
-import com.aspectran.aspectow.console.common.db.model.UserNotificationSetting;
+import com.aspectran.aspectow.console.common.model.NotificationHistory;
+import com.aspectran.aspectow.console.common.model.PushSubscription;
+import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Destroy;
 import org.jspecify.annotations.NonNull;

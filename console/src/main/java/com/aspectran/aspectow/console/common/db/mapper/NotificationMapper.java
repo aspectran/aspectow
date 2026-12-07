@@ -15,11 +15,11 @@
  */
 package com.aspectran.aspectow.console.common.db.mapper;
 
-import com.aspectran.aspectow.console.common.db.model.NotificationHistory;
-import com.aspectran.aspectow.console.common.db.model.PushSubscription;
-import com.aspectran.aspectow.console.common.db.model.UserNotificationSetting;
-import com.aspectran.aspectow.console.common.db.model.VapidKey;
 import com.aspectran.aspectow.console.common.db.tx.ConsoleSqlMapperProvider;
+import com.aspectran.aspectow.console.common.model.NotificationHistory;
+import com.aspectran.aspectow.console.common.model.PushSubscription;
+import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
+import com.aspectran.aspectow.console.common.model.VapidKey;
 import com.aspectran.aspectow.console.notification.alert.ResourceThresholds;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Bean;

@@ -15,9 +15,9 @@
  */
 package com.aspectran.aspectow.console.notification;
 
-import com.aspectran.aspectow.console.common.db.model.NotificationHistory;
-import com.aspectran.aspectow.console.common.db.model.PushSubscription;
-import com.aspectran.aspectow.console.common.db.model.UserNotificationSetting;
+import com.aspectran.aspectow.console.common.model.NotificationHistory;
+import com.aspectran.aspectow.console.common.model.PushSubscription;
+import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 
 import java.util.List;
 

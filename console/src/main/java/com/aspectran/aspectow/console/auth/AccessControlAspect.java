@@ -16,7 +16,7 @@
 package com.aspectran.aspectow.console.auth;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
-import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
+import com.aspectran.aspectow.console.common.model.IpBindingMode;
 import com.aspectran.core.activity.HintParameters;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.adapter.SessionAdapter;

@@ -4,7 +4,7 @@
 
 <mapper namespace="com.aspectran.aspectow.console.common.db.mapper.AccountMapper">
 
-    <resultMap id="UserResultMap" type="com.aspectran.aspectow.console.common.db.model.User">
+    <resultMap id="UserResultMap" type="com.aspectran.aspectow.console.common.model.User">
         <id property="userId" column="user_id" />
         <result property="username" column="username" />
         <result property="password" column="password" />
@@ -17,19 +17,19 @@
         <result property="lastLoginAt" column="last_login_at" />
         <result property="createdAt" column="created_at" />
         <result property="updatedAt" column="updated_at" />
-        <collection property="roles" ofType="com.aspectran.aspectow.console.common.db.model.Role"
+        <collection property="roles" ofType="com.aspectran.aspectow.console.common.model.Role"
                     select="getRolesByUserId" column="user_id" />
     </resultMap>
 
-    <resultMap id="RoleResultMap" type="com.aspectran.aspectow.console.common.db.model.Role">
+    <resultMap id="RoleResultMap" type="com.aspectran.aspectow.console.common.model.Role">
         <id property="roleId" column="role_id" />
         <result property="roleName" column="role_name" />
         <result property="description" column="description" />
-        <collection property="permissions" ofType="com.aspectran.aspectow.console.common.db.model.Permission"
+        <collection property="permissions" ofType="com.aspectran.aspectow.console.common.model.Permission"
                     select="getPermissionsByRoleId" column="role_id" />
     </resultMap>
 
-    <resultMap id="AuditLogResultMap" type="com.aspectran.aspectow.console.common.db.model.AuditLog">
+    <resultMap id="AuditLogResultMap" type="com.aspectran.aspectow.console.common.model.AuditLog">
         <id property="auditId" column="audit_id" />
         <result property="username" column="username" />
         <result property="eventType" column="event_type" />
@@ -39,7 +39,7 @@
         <result property="createdAt" column="created_at" />
     </resultMap>
 
-    <resultMap id="PersistentLoginResultMap" type="com.aspectran.aspectow.console.common.db.model.PersistentLogin">
+    <resultMap id="PersistentLoginResultMap" type="com.aspectran.aspectow.console.common.model.PersistentLogin">
         <id property="series" column="series" />
         <result property="username" column="username" />
         <result property="token" column="token" />
@@ -82,12 +82,12 @@
         </where>
     </select>
 
-    <insert id="insertUser" parameterType="com.aspectran.aspectow.console.common.db.model.User" useGeneratedKeys="true" keyProperty="userId">
+    <insert id="insertUser" parameterType="com.aspectran.aspectow.console.common.model.User" useGeneratedKeys="true" keyProperty="userId">
         insert into asc_user (username, password, nickname, email, status, allowed_ips, ip_binding_mode, failed_attempts, created_at, updated_at)
         values (#{username}, #{password}, #{nickname}, #{email}, #{status}, #{allowedIps}, #{ipBindingMode}, #{failedAttempts}, #{createdAt}, #{updatedAt})
     </insert>
 
-    <update id="updateUser" parameterType="com.aspectran.aspectow.console.common.db.model.User">
+    <update id="updateUser" parameterType="com.aspectran.aspectow.console.common.model.User">
         update asc_user
         set
         <if test="password != null and password != ''">
@@ -134,14 +134,14 @@
         delete from asc_user_role where user_id = #{userId}
     </delete>
 
-    <select id="getPermissionsByRoleId" parameterType="long" resultType="com.aspectran.aspectow.console.common.db.model.Permission">
+    <select id="getPermissionsByRoleId" parameterType="long" resultType="com.aspectran.aspectow.console.common.model.Permission">
         select p.*
         from asc_permission p
         inner join asc_role_permission rp on p.perm_id = rp.perm_id
         where rp.role_id = #{roleId}
     </select>
 
-    <select id="getPermissionList" resultType="com.aspectran.aspectow.console.common.db.model.Permission">
+    <select id="getPermissionList" resultType="com.aspectran.aspectow.console.common.model.Permission">
         select * from asc_permission
     </select>
 
@@ -154,12 +154,12 @@
         delete from asc_role_permission where role_id = #{roleId}
     </delete>
 
-    <insert id="insertLoginHistory" parameterType="com.aspectran.aspectow.console.common.db.model.LoginHistory">
+    <insert id="insertLoginHistory" parameterType="com.aspectran.aspectow.console.common.model.LoginHistory">
         insert into asc_login_history (username, ip_address, country_code, user_agent, success_yn, auto_login_yn, login_at)
         values (#{username}, #{ipAddress}, #{countryCode}, #{userAgent}, #{successYn}, #{autoLoginYn}, #{loginAt})
     </insert>
 
-    <select id="getLoginHistoryList" resultType="com.aspectran.aspectow.console.common.db.model.LoginHistory">
+    <select id="getLoginHistoryList" resultType="com.aspectran.aspectow.console.common.model.LoginHistory">
         select * from asc_login_history
         <where>
             <if test="username != null and username != ''">
@@ -237,7 +237,7 @@
         </where>
     </select>
 
-    <insert id="insertAuditLog" parameterType="com.aspectran.aspectow.console.common.db.model.AuditLog" useGeneratedKeys="true" keyProperty="auditId">
+    <insert id="insertAuditLog" parameterType="com.aspectran.aspectow.console.common.model.AuditLog" useGeneratedKeys="true" keyProperty="auditId">
         insert into asc_audit_log (username, event_type, target, details, ip_address, created_at)
         values (#{username}, #{eventType}, #{target}, #{details}, #{ipAddress}, #{createdAt})
     </insert>
@@ -326,12 +326,12 @@
         select * from asc_persistent_login where series = #{series}
     </select>
 
-    <insert id="insertPersistentLogin" parameterType="com.aspectran.aspectow.console.common.db.model.PersistentLogin">
+    <insert id="insertPersistentLogin" parameterType="com.aspectran.aspectow.console.common.model.PersistentLogin">
         insert into asc_persistent_login (series, username, token, ip_address, user_agent, last_used)
         values (#{series}, #{username}, #{token}, #{ipAddress}, #{userAgent}, #{lastUsed})
     </insert>
 
-    <update id="updatePersistentLogin" parameterType="com.aspectran.aspectow.console.common.db.model.PersistentLogin">
+    <update id="updatePersistentLogin" parameterType="com.aspectran.aspectow.console.common.model.PersistentLogin">
         update asc_persistent_login
            set token = #{token},
                ip_address = #{ipAddress},

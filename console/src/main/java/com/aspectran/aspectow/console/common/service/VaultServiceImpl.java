@@ -16,7 +16,7 @@
 package com.aspectran.aspectow.console.common.service;
 
 import com.aspectran.aspectow.console.common.db.mapper.VaultMapper;
-import com.aspectran.aspectow.console.common.db.model.Vault;
+import com.aspectran.aspectow.console.common.model.Vault;
 import com.aspectran.aspectow.console.common.pagination.PageInfo;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Component;

@@ -4,7 +4,7 @@
 
 <mapper namespace="com.aspectran.aspectow.console.common.db.mapper.VaultMapper">
 
-    <resultMap id="VaultResultMap" type="com.aspectran.aspectow.console.common.db.model.Vault">
+    <resultMap id="VaultResultMap" type="com.aspectran.aspectow.console.common.model.Vault">
         <id property="vaultId" column="vault_id" />
         <result property="label" column="label" />
         <result property="tokenType" column="token_type" />
@@ -45,12 +45,12 @@
         </where>
     </select>
 
-    <insert id="insertVault" parameterType="com.aspectran.aspectow.console.common.db.model.Vault" useGeneratedKeys="true" keyProperty="vaultId">
+    <insert id="insertVault" parameterType="com.aspectran.aspectow.console.common.model.Vault" useGeneratedKeys="true" keyProperty="vaultId">
         insert into asc_vault (label, token_type, encrypted_value, description, valid_until, created_at, updated_at)
         values (#{label}, #{tokenType}, #{encryptedValue}, #{description}, #{validUntil}, #{createdAt}, #{updatedAt})
     </insert>
 
-    <update id="updateVault" parameterType="com.aspectran.aspectow.console.common.db.model.Vault">
+    <update id="updateVault" parameterType="com.aspectran.aspectow.console.common.model.Vault">
         update asc_vault
         set label = #{label},
             token_type = #{tokenType},

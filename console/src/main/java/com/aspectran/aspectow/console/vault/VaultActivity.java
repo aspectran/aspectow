@@ -16,7 +16,7 @@
 package com.aspectran.aspectow.console.vault;
 
 import com.aspectran.aspectow.console.auth.UserInfo;
-import com.aspectran.aspectow.console.common.db.model.Vault;
+import com.aspectran.aspectow.console.common.model.Vault;
 import com.aspectran.aspectow.console.common.pagination.PageInfo;
 import com.aspectran.aspectow.console.common.service.UserService;
 import com.aspectran.aspectow.console.common.service.VaultService;

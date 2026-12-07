@@ -16,9 +16,9 @@
 package com.aspectran.aspectow.console.admin;
 
 import com.aspectran.aspectow.console.auth.UserInfo;
-import com.aspectran.aspectow.console.common.db.model.PushSubscription;
-import com.aspectran.aspectow.console.common.db.model.User;
-import com.aspectran.aspectow.console.common.db.model.VapidKey;
+import com.aspectran.aspectow.console.common.model.PushSubscription;
+import com.aspectran.aspectow.console.common.model.User;
+import com.aspectran.aspectow.console.common.model.VapidKey;
 import com.aspectran.aspectow.console.common.service.UserService;
 import com.aspectran.aspectow.console.notification.NotificationService;
 import com.aspectran.aspectow.console.notification.WebPushManager;

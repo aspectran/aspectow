@@ -15,7 +15,7 @@
  */
 package com.aspectran.aspectow.console.common.service;
 
-import com.aspectran.aspectow.console.common.db.model.Vault;
+import com.aspectran.aspectow.console.common.model.Vault;
 import com.aspectran.aspectow.console.common.pagination.PageInfo;
 
 import java.util.List;

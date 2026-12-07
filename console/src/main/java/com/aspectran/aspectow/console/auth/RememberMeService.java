@@ -17,9 +17,9 @@ package com.aspectran.aspectow.console.auth;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
 import com.aspectran.aspectow.console.common.db.mapper.AccountMapper;
-import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
-import com.aspectran.aspectow.console.common.db.model.PersistentLogin;
-import com.aspectran.aspectow.console.common.db.model.User;
+import com.aspectran.aspectow.console.common.model.IpBindingMode;
+import com.aspectran.aspectow.console.common.model.PersistentLogin;
+import com.aspectran.aspectow.console.common.model.User;
 import com.aspectran.aspectow.console.common.service.UserService;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.component.bean.annotation.Autowired;

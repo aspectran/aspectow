@@ -4,7 +4,7 @@
 
 <mapper namespace="com.aspectran.aspectow.console.common.db.mapper.NotificationMapper">
 
-    <resultMap id="UserNotificationSettingResultMap" type="com.aspectran.aspectow.console.common.db.model.UserNotificationSetting">
+    <resultMap id="UserNotificationSettingResultMap" type="com.aspectran.aspectow.console.common.model.UserNotificationSetting">
         <id property="userId" column="user_id" />
         <result property="pushEnabled" column="push_enabled" />
         <result property="cpuThreshold" column="cpu_threshold" />
@@ -18,7 +18,7 @@
         <result property="updatedAt" column="updated_at" />
     </resultMap>
 
-    <resultMap id="PushSubscriptionResultMap" type="com.aspectran.aspectow.console.common.db.model.PushSubscription">
+    <resultMap id="PushSubscriptionResultMap" type="com.aspectran.aspectow.console.common.model.PushSubscription">
         <id property="subscriptionId" column="subscription_id" />
         <result property="userId" column="user_id" />
         <result property="endpoint" column="endpoint" />
@@ -31,7 +31,7 @@
         <result property="nickname" column="nickname" />
     </resultMap>
 
-    <resultMap id="NotificationHistoryResultMap" type="com.aspectran.aspectow.console.common.db.model.NotificationHistory">
+    <resultMap id="NotificationHistoryResultMap" type="com.aspectran.aspectow.console.common.model.NotificationHistory">
         <id property="notificationId" column="notification_id" />
         <result property="userId" column="user_id" />
         <result property="category" column="category" />
@@ -43,7 +43,7 @@
         <result property="createdAt" column="created_at" />
     </resultMap>
 
-    <resultMap id="VapidKeyResultMap" type="com.aspectran.aspectow.console.common.db.model.VapidKey">
+    <resultMap id="VapidKeyResultMap" type="com.aspectran.aspectow.console.common.model.VapidKey">
         <id property="keyId" column="key_id" />
         <result property="publicKey" column="public_key" />
         <result property="privateKey" column="private_key" />
@@ -55,7 +55,7 @@
         select * from asc_user_notification_setting where user_id = #{userId}
     </select>
 
-    <insert id="insertNotificationSetting" parameterType="com.aspectran.aspectow.console.common.db.model.UserNotificationSetting">
+    <insert id="insertNotificationSetting" parameterType="com.aspectran.aspectow.console.common.model.UserNotificationSetting">
         insert into asc_user_notification_setting (
             user_id, push_enabled, cpu_threshold, memory_threshold,
             notify_node_status, notify_scheduler_fail, notify_build_result,
@@ -67,7 +67,7 @@
         )
     </insert>
 
-    <update id="updateNotificationSetting" parameterType="com.aspectran.aspectow.console.common.db.model.UserNotificationSetting">
+    <update id="updateNotificationSetting" parameterType="com.aspectran.aspectow.console.common.model.UserNotificationSetting">
         update asc_user_notification_setting
         set push_enabled = #{pushEnabled},
             cpu_threshold = #{cpuThreshold},
@@ -105,7 +105,7 @@
         select * from asc_vapid_key where key_id = 1
     </select>
 
-    <insert id="insertVapidKey" parameterType="com.aspectran.aspectow.console.common.db.model.VapidKey">
+    <insert id="insertVapidKey" parameterType="com.aspectran.aspectow.console.common.model.VapidKey">
         insert into asc_vapid_key (
             key_id, public_key, private_key, created_at
         ) values (
@@ -113,7 +113,7 @@
         )
     </insert>
 
-    <update id="updateVapidKey" parameterType="com.aspectran.aspectow.console.common.db.model.VapidKey">
+    <update id="updateVapidKey" parameterType="com.aspectran.aspectow.console.common.model.VapidKey">
         update asc_vapid_key
         set public_key = #{publicKey},
             private_key = #{privateKey},
@@ -175,7 +175,7 @@
         where s.subscription_id = #{subscriptionId}
     </select>
 
-    <insert id="insertPushSubscription" parameterType="com.aspectran.aspectow.console.common.db.model.PushSubscription" useGeneratedKeys="true" keyProperty="subscriptionId">
+    <insert id="insertPushSubscription" parameterType="com.aspectran.aspectow.console.common.model.PushSubscription" useGeneratedKeys="true" keyProperty="subscriptionId">
         insert into asc_push_subscription (
             user_id, endpoint, p256dh_key, auth_key, user_agent, created_at, last_active_at
         ) values (
@@ -223,7 +223,7 @@
         where user_id = #{userId} and read_yn = 'N'
     </select>
 
-    <insert id="insertNotificationHistory" parameterType="com.aspectran.aspectow.console.common.db.model.NotificationHistory" useGeneratedKeys="true" keyProperty="notificationId">
+    <insert id="insertNotificationHistory" parameterType="com.aspectran.aspectow.console.common.model.NotificationHistory" useGeneratedKeys="true" keyProperty="notificationId">
         insert into asc_notification_history (
             user_id, category, severity, title, message, target_url, read_yn, created_at
         ) values (
