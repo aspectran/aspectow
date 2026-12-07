@@ -79,7 +79,7 @@
                         <td class="small text-muted format-local-time" data-relative="true" th:data-utc="${user.lastLoginAt}" th:text="${user.lastLoginAt ?: '-'}">-</td>
                         <td th:if="${session.USER_INFO.hasPermission('USER_MANAGE') || session.USER_INFO.hasRole('SUPER_ADMIN')}" class="text-end pe-3">
                             <button class="btn btn-sm btn-outline-secondary"
-                                    th:onclick="openUserModal([[${user.userId}]], [[${user.username}]], [[${user.nickname}]], [[${user.email}]], [[${user.status}]], [[${user.roles != null ? user.roles.![roleId] : null}]], [[${user.allowedIps}]], [[${user.failedAttempts}]])">
+                                    th:onclick="openUserModal([[${user.userId}]], [[${user.username}]], [[${user.nickname}]], [[${user.email}]], [[${user.status}]], [[${user.roles != null ? user.roles.![roleId] : null}]], [[${user.allowedIps}]], [[${user.failedAttempts}]], [[${user.ipBindingMode}]])">
                                 <i class="bi bi-pencil"></i>
                             </button>
                             <button class="btn btn-sm btn-outline-danger" th:onclick="deleteUser([[${user.userId}]])" th:disabled="${user.username == 'admin'}">
@@ -186,6 +186,15 @@
                             <label for="allowedIps" class="form-label">Allowed IPs</label>
                             <input type="text" class="form-control" id="allowedIps" name="allowedIps" placeholder="e.g. 192.168.1.*, 10.0.0.100 (leave blank for any IP)">
                             <div class="form-text">Comma or space-separated list of allowed IP patterns.</div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="ipBindingMode" class="form-label">Session IP Binding</label>
+                            <select class="form-select" id="ipBindingMode" name="ipBindingMode">
+                                <option value="STRICT">Strict (Exact IP Match)</option>
+                                <option value="RELAXED">Relaxed (User-Agent &amp; Country Match)</option>
+                                <option value="NONE">None (Disabled)</option>
+                            </select>
+                            <div class="form-text">Controls whether a session is invalidated when the client IP address changes.</div>
                         </div>
                         <div>
                             <label class="form-label">Roles</label>
@@ -311,7 +320,7 @@
             });
         });
 
-        function openUserModal(id, username, nickname, email, status, roleIds, allowedIps, failedAttempts) {
+        function openUserModal(id, username, nickname, email, status, roleIds, allowedIps, failedAttempts, ipBindingMode) {
             const $form = $('#userForm');
             $form[0].reset();
             
@@ -325,6 +334,7 @@
             $('#email').val(email || '');
             $('#status').val(status || 'NORMAL');
             $('#allowedIps').val(allowedIps || '');
+            $('#ipBindingMode').val(ipBindingMode || 'STRICT');
 
             if (failedAttempts && failedAttempts > 0) {
                 $('#failedAttemptsCount').text(failedAttempts);

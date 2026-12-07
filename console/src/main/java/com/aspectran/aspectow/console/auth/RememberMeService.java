@@ -17,6 +17,7 @@ package com.aspectran.aspectow.console.auth;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
 import com.aspectran.aspectow.console.common.db.mapper.AccountMapper;
+import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
 import com.aspectran.aspectow.console.common.db.model.PersistentLogin;
 import com.aspectran.aspectow.console.common.db.model.User;
 import com.aspectran.aspectow.console.common.service.UserService;
@@ -42,6 +43,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -251,13 +253,30 @@ public class RememberMeService implements EnvironmentAware {
         }
 
         // IP and User-Agent binding verification
-        if (persistentLogin.getIpAddress() != null && !persistentLogin.getIpAddress().equals(currentIp)) {
-            userService.recordAuditLog(username, "REMEMBER_ME_IP_MISMATCH", "User: " + username,
-                    "Remember-Me blocked due to IP mismatch. Registered: " + persistentLogin.getIpAddress() +
-                            ", Attempted: " + currentIp, currentIp);
-            removeRememberMeToken(translet);
-            recordAutoLoginFailure(translet, username);
-            return null;
+        IpBindingMode ipBindingMode = IpBindingMode.resolve(user.getIpBindingMode());
+        if (ipBindingMode != IpBindingMode.NONE &&
+                persistentLogin.getIpAddress() != null &&
+                !persistentLogin.getIpAddress().equals(currentIp)) {
+            if (ipBindingMode == IpBindingMode.STRICT) {
+                userService.recordAuditLog(username, "REMEMBER_ME_IP_MISMATCH", "User: " + username,
+                        "Remember-Me blocked due to IP mismatch. Registered: " + persistentLogin.getIpAddress() +
+                                ", Attempted: " + currentIp, currentIp);
+                removeRememberMeToken(translet);
+                recordAutoLoginFailure(translet, username);
+                return null;
+            } else if (ipBindingMode == IpBindingMode.RELAXED && ipCountryResolver != null) {
+                String registeredCountry = ipCountryResolver.resolveCountryCode(persistentLogin.getIpAddress());
+                String currentCountry = (currentIp != null ? ipCountryResolver.resolveCountryCode(currentIp) : null);
+                if (!Objects.equals(registeredCountry, currentCountry)) {
+                    userService.recordAuditLog(username, "REMEMBER_ME_IP_MISMATCH", "User: " + username,
+                            "Remember-Me blocked due to country mismatch. Registered: " + registeredCountry +
+                                    " (" + persistentLogin.getIpAddress() + "), Attempted: " + currentCountry +
+                                    " (" + currentIp + ")", currentIp);
+                    removeRememberMeToken(translet);
+                    recordAutoLoginFailure(translet, username);
+                    return null;
+                }
+            }
         }
         if (persistentLogin.getUserAgent() != null && !persistentLogin.getUserAgent().equals(currentUserAgent)) {
             userService.recordAuditLog(username, "REMEMBER_ME_DEVICE_MISMATCH", "User: " + username,

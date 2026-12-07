@@ -17,6 +17,7 @@ package com.aspectran.aspectow.console.user;
 
 import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.common.db.model.AuditLog;
+import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
 import com.aspectran.aspectow.console.common.db.model.LoginHistory;
 import com.aspectran.aspectow.console.common.db.model.Permission;
 import com.aspectran.aspectow.console.common.db.model.Role;
@@ -177,6 +178,7 @@ public class UserManagementActivity {
         }
 
         List<Long> roleIdList = (roleIds != null ? List.of(roleIds) : null);
+        user.setIpBindingMode(IpBindingMode.resolve(user.getIpBindingMode()).name());
         UserInfo actor = translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY);
         String actorName = (actor != null ? actor.getUsername() : "system");
         String remoteAddr = WebUtils.getRemoteAddr(translet);

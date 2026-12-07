@@ -15,19 +15,26 @@
  */
 package com.aspectran.aspectow.console.auth;
 
+import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
+import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
 import com.aspectran.core.activity.HintParameters;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.adapter.SessionAdapter;
 import com.aspectran.core.component.bean.annotation.Aspect;
+import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Before;
 import com.aspectran.core.component.bean.annotation.Component;
 import com.aspectran.core.component.bean.annotation.Joinpoint;
 import com.aspectran.core.component.bean.annotation.Profile;
 import com.aspectran.utils.StringUtils;
+import com.aspectran.web.support.http.HttpHeaders;
 import com.aspectran.web.support.http.MediaType;
 import com.aspectran.web.support.rest.response.FailureResponse;
 import com.aspectran.web.support.util.WebUtils;
 import org.jspecify.annotations.NonNull;
+
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Aspect that checks if a user has sufficient roles/permissions to access the requested resource.
@@ -51,6 +58,13 @@ import org.jspecify.annotations.NonNull;
 )
 public class AccessControlAspect {
 
+    private final IPCountryResolver ipCountryResolver;
+
+    @Autowired
+    public AccessControlAspect(Optional<IPCountryResolver> ipCountryResolver) {
+        this.ipCountryResolver = ipCountryResolver.orElse(null);
+    }
+
     @Before
     public void checkPermission(@NonNull Translet translet) {
         SessionAdapter sessionAdapter = translet.getSessionAdapter();
@@ -60,8 +74,7 @@ public class AccessControlAspect {
         }
 
         // Validate Session IP Binding (Session Hijacking Protection)
-        String currentIp = WebUtils.getRemoteAddr(translet);
-        if (StringUtils.hasText(userInfo.getLoginIp()) && !userInfo.getLoginIp().equals(currentIp)) {
+        if (!isIpBindingValid(translet, userInfo)) {
             sessionAdapter.removeAttribute(UserInfo.USERINFO_KEY);
             sessionAdapter.invalidate();
             accessDenied(translet);
@@ -134,6 +147,34 @@ public class AccessControlAspect {
         if (!hasAccess) {
             accessDenied(translet);
         }
+    }
+
+    private boolean isIpBindingValid(@NonNull Translet translet, @NonNull UserInfo userInfo) {
+        IpBindingMode mode = IpBindingMode.resolve(userInfo.getIpBindingMode());
+        if (mode == IpBindingMode.NONE) {
+            return true;
+        }
+
+        String currentIp = WebUtils.getRemoteAddr(translet);
+        if (!StringUtils.hasText(userInfo.getLoginIp()) || userInfo.getLoginIp().equals(currentIp)) {
+            return true;
+        }
+        if (mode == IpBindingMode.STRICT) {
+            return false;
+        }
+
+        // RELAXED mode: allow IP change if User-Agent and country code match
+        String currentUserAgent = translet.getRequestAdapter().getHeader(HttpHeaders.USER_AGENT);
+        if (!Objects.equals(userInfo.getUserAgent(), currentUserAgent)) {
+            return false;
+        }
+        if (ipCountryResolver != null) {
+            String currentCountryCode = (currentIp != null ? ipCountryResolver.resolveCountryCode(currentIp) : null);
+            if (!Objects.equals(userInfo.getCountryCode(), currentCountryCode)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void accessDenied(@NonNull Translet translet) {

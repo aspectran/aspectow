@@ -35,6 +35,7 @@ public class User implements Serializable {
     private String email;
     private String status;
     private String allowedIps;
+    private String ipBindingMode;
     private int failedAttempts;
     private Instant lastLoginAt;
     private Instant createdAt;
@@ -152,6 +153,22 @@ public class User implements Serializable {
      */
     public void setAllowedIps(String allowedIps) {
         this.allowedIps = allowedIps;
+    }
+
+    /**
+     * Gets the IP binding mode for the user.
+     * @return the IP binding mode
+     */
+    public String getIpBindingMode() {
+        return ipBindingMode;
+    }
+
+    /**
+     * Sets the IP binding mode for the user.
+     * @param ipBindingMode the IP binding mode
+     */
+    public void setIpBindingMode(String ipBindingMode) {
+        this.ipBindingMode = ipBindingMode;
     }
 
     /**

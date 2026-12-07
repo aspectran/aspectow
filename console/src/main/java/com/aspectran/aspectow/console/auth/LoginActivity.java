@@ -16,6 +16,7 @@
 package com.aspectran.aspectow.console.auth;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
+import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
 import com.aspectran.aspectow.console.common.db.model.Permission;
 import com.aspectran.aspectow.console.common.db.model.Role;
 import com.aspectran.aspectow.console.common.db.model.User;
@@ -144,11 +145,21 @@ public class LoginActivity {
         SessionAdapter sessionAdapter = translet.getSessionAdapter();
         sessionAdapter.invalidate();
 
+        String remoteAddr = WebUtils.getRemoteAddr(translet);
+        String countryCode = null;
+        if (ipCountryResolver != null && remoteAddr != null) {
+            countryCode = ipCountryResolver.resolveCountryCode(remoteAddr);
+        }
+        String userAgent = translet.getRequestAdapter().getHeader(HttpHeaders.USER_AGENT);
+
         UserInfo userInfo = new UserInfo();
         userInfo.setUserId(user.getUserId());
         userInfo.setUsername(user.getUsername());
         userInfo.setNickname(user.getNickname());
-        userInfo.setLoginIp(WebUtils.getRemoteAddr(translet));
+        userInfo.setLoginIp(remoteAddr);
+        userInfo.setIpBindingMode(IpBindingMode.resolve(user.getIpBindingMode()).name());
+        userInfo.setUserAgent(userAgent);
+        userInfo.setCountryCode(countryCode);
 
         Set<String> roles = new HashSet<>();
         Set<String> permissions = new HashSet<>();

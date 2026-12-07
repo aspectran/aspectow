@@ -12,6 +12,7 @@
         <result property="email" column="email" />
         <result property="status" column="status" />
         <result property="allowedIps" column="allowed_ips" />
+        <result property="ipBindingMode" column="ip_binding_mode" />
         <result property="failedAttempts" column="failed_attempts" />
         <result property="lastLoginAt" column="last_login_at" />
         <result property="createdAt" column="created_at" />
@@ -82,8 +83,8 @@
     </select>
 
     <insert id="insertUser" parameterType="com.aspectran.aspectow.console.common.db.model.User" useGeneratedKeys="true" keyProperty="userId">
-        insert into asc_user (username, password, nickname, email, status, allowed_ips, failed_attempts, created_at, updated_at)
-        values (#{username}, #{password}, #{nickname}, #{email}, #{status}, #{allowedIps}, #{failedAttempts}, #{createdAt}, #{updatedAt})
+        insert into asc_user (username, password, nickname, email, status, allowed_ips, ip_binding_mode, failed_attempts, created_at, updated_at)
+        values (#{username}, #{password}, #{nickname}, #{email}, #{status}, #{allowedIps}, #{ipBindingMode}, #{failedAttempts}, #{createdAt}, #{updatedAt})
     </insert>
 
     <update id="updateUser" parameterType="com.aspectran.aspectow.console.common.db.model.User">
@@ -96,6 +97,7 @@
             email = #{email},
             status = #{status},
             allowed_ips = #{allowedIps},
+            ip_binding_mode = #{ipBindingMode},
             failed_attempts = #{failedAttempts},
             updated_at = #{updatedAt}
         where user_id = #{userId}

@@ -92,6 +92,7 @@ CREATE TABLE asc_user (
     email VARCHAR2(100),
     status VARCHAR2(10) DEFAULT 'NORMAL' NOT NULL,
     allowed_ips VARCHAR2(500),
+    ip_binding_mode VARCHAR2(10) DEFAULT 'STRICT' NOT NULL,
     failed_attempts NUMBER(10) DEFAULT 0 NOT NULL,
     last_login_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,

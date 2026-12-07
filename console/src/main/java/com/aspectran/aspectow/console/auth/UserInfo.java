@@ -33,6 +33,9 @@ public class UserInfo implements Serializable {
     private String username;
     private String nickname;
     private String loginIp;
+    private String ipBindingMode;
+    private String userAgent;
+    private String countryCode;
     private Set<String> roles;
     private Set<String> permissions;
 
@@ -98,6 +101,54 @@ public class UserInfo implements Serializable {
      */
     public void setLoginIp(String loginIp) {
         this.loginIp = loginIp;
+    }
+
+    /**
+     * Gets the IP binding mode.
+     * @return the IP binding mode
+     */
+    public String getIpBindingMode() {
+        return ipBindingMode;
+    }
+
+    /**
+     * Sets the IP binding mode.
+     * @param ipBindingMode the IP binding mode to set
+     */
+    public void setIpBindingMode(String ipBindingMode) {
+        this.ipBindingMode = ipBindingMode;
+    }
+
+    /**
+     * Gets the user-agent string captured at login.
+     * @return the user-agent string
+     */
+    public String getUserAgent() {
+        return userAgent;
+    }
+
+    /**
+     * Sets the user-agent string captured at login.
+     * @param userAgent the user-agent string to set
+     */
+    public void setUserAgent(String userAgent) {
+        this.userAgent = userAgent;
+    }
+
+    /**
+     * Gets the country code resolved at login.
+     * @return the country code
+     */
+    public String getCountryCode() {
+        return countryCode;
+    }
+
+    /**
+     * Sets the country code resolved at login.
+     * @param countryCode the country code to set
+     */
+    public void setCountryCode(String countryCode) {
+        this.countryCode = countryCode;
     }
 
     /**

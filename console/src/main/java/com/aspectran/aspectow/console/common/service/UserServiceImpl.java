@@ -17,6 +17,7 @@ package com.aspectran.aspectow.console.common.service;
 
 import com.aspectran.aspectow.console.common.db.mapper.AccountMapper;
 import com.aspectran.aspectow.console.common.db.model.AuditLog;
+import com.aspectran.aspectow.console.common.db.model.IpBindingMode;
 import com.aspectran.aspectow.console.common.db.model.LoginHistory;
 import com.aspectran.aspectow.console.common.db.model.Permission;
 import com.aspectran.aspectow.console.common.db.model.Role;
@@ -183,6 +184,7 @@ public class UserServiceImpl implements UserService, EnvironmentAware {
         if (StringUtils.hasText(user.getPassword())) {
             user.setPassword(passwordEncryptor.encryptPassword(user.getPassword()));
         }
+        user.setIpBindingMode(IpBindingMode.resolve(user.getIpBindingMode()).name());
         Instant now = Instant.now();
         user.setCreatedAt(now);
         user.setUpdatedAt(now);
@@ -199,9 +201,11 @@ public class UserServiceImpl implements UserService, EnvironmentAware {
         if (StringUtils.hasText(user.getPassword())) {
             user.setPassword(passwordEncryptor.encryptPassword(user.getPassword()));
         }
+        user.setIpBindingMode(IpBindingMode.resolve(user.getIpBindingMode()).name());
         if ("NORMAL".equals(user.getStatus())) {
             user.setFailedAttempts(0);
         }
+        user.setIpBindingMode(IpBindingMode.resolve(user.getIpBindingMode()).name());
         user.setUpdatedAt(Instant.now());
         accountMapper.updateUser(user);
         if (roleIds != null) {
