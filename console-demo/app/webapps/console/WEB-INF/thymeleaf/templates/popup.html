@@ -20,14 +20,23 @@
             padding-bottom: env(safe-area-inset-bottom, 0px);
             padding-left: env(safe-area-inset-left, 0px);
         }
-        #popup-header {
+        #popup-safe-area-cover {
             position: fixed;
             top: 0;
             left: 0;
             right: 0;
+            height: env(safe-area-inset-top, 0px);
+            background-color: var(--bs-body-bg);
+            z-index: 1031;
+            pointer-events: none;
+        }
+        #popup-header {
+            position: fixed;
+            top: env(safe-area-inset-top, 0px);
+            left: 0;
+            right: 0;
             z-index: 1030;
-            height: calc(var(--popup-header-height) + env(safe-area-inset-top, 0px));
-            padding-top: env(safe-area-inset-top, 0px);
+            height: var(--popup-header-height);
             padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
             padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
             background-color: var(--bs-body-bg);
@@ -36,10 +45,10 @@
             align-items: center;
             justify-content: space-between;
             gap: 0.75rem;
-            transition: box-shadow 0.2s ease;
+            transition: transform 0.3s ease;
         }
-        #popup-header.header-scrolled {
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        #popup-header.header-hidden {
+            transform: translateY(calc(-100% - env(safe-area-inset-top, 0px)));
         }
         #popup-header .popup-title {
             font-size: 1.05rem;
@@ -89,14 +98,16 @@
             body.popup {
                 padding: 0 !important;
             }
+            #popup-safe-area-cover {
+                display: none !important;
+            }
             #popup-header {
                 position: static;
                 height: auto;
                 padding-top: 0;
                 padding-bottom: 0.5rem;
                 margin-bottom: 0.5rem;
-                background-color: var(--bs-body-bg) !important;
-                box-shadow: none !important;
+                transform: none !important;
             }
             #popup-header .btn-popup-back,
             #popup-header .popup-close-x {
@@ -106,6 +117,7 @@
     </style>
 </head>
 <body class="popup" th:classappend="${page.style}">
+    <div id="popup-safe-area-cover" aria-hidden="true"></div>
     <header id="popup-header">
         <div class="d-flex align-items-center gap-2 overflow-hidden">
             <button type="button" class="btn btn-popup-back flex-shrink-0" onclick="closePopup()" aria-label="Back" title="Back to previous page">
@@ -125,7 +137,7 @@
         </div>
     </main>
     <th:block layout:fragment="script"></th:block>
-    <th:block th:replace="~{templates/fragments/base-head :: header-scroll-script('#popup-header')}"></th:block>
+    <th:block th:replace="~{templates/fragments/base-head :: smart-header-script('#popup-header', 'body.modal-open')}"></th:block>
     <script th:inline="javascript">
         $(function() {
             $('#popup-header .aspectran-symbol').on('click', function(e) {
