@@ -129,12 +129,12 @@
             window.close = function() {
                 if ((!window.opener || window.opener.closed) && isPwaOrMobile()) {
                     const parentUrl = popParentUrl();
-                    if (window.history.length > 1) {
-                        window.history.back();
-                        return;
-                    }
                     if (parentUrl) {
                         window.location.replace(parentUrl);
+                        return;
+                    }
+                    if (window.history.length > 1) {
+                        window.history.back();
                         return;
                     }
                     const contextPath = typeof CONTEXT_PATH !== 'undefined' ? CONTEXT_PATH : '';
@@ -226,60 +226,21 @@
     </script>
 </th:block>
 
-<!-- Smart header (hide on scroll down, show on scroll up, suppress during scroll restoration) -->
-<th:block th:fragment="smart-header-script(headerSelector, guardSelector)">
+<!-- Header scroll effect (add translucent blur state when scrolled) -->
+<th:block th:fragment="header-scroll-script(headerSelector)">
     <script th:inline="javascript">
         $(function() {
             const $header = $(/*[[${headerSelector}]]*/ '#header-bar');
             if (!$header.length) return;
-            const guardSelector = /*[[${guardSelector}]]*/ '';
-            let lastScrollTop = $(window).scrollTop() || 0;
-            let ignoreScroll = false;
-            let ignoreScrollTimer = null;
-            const delta = 20;
 
-            const allowSmartHeaderScroll = () => {
-                ignoreScroll = false;
-                if (ignoreScrollTimer) {
-                    clearTimeout(ignoreScrollTimer);
-                    ignoreScrollTimer = null;
-                }
-            };
-            const suppressSmartHeaderScroll = () => {
-                ignoreScroll = true;
-                if (ignoreScrollTimer) {
-                    clearTimeout(ignoreScrollTimer);
-                }
-                ignoreScrollTimer = setTimeout(allowSmartHeaderScroll, 800);
+            const updateHeaderState = () => {
+                const scrollTop = $(window).scrollTop() || 0;
+                $header.toggleClass('header-scrolled', scrollTop > 10);
             };
 
-            suppressSmartHeaderScroll();
-            window.addEventListener('touchstart', allowSmartHeaderScroll, { passive: true });
-            window.addEventListener('wheel', allowSmartHeaderScroll, { passive: true });
-
-            $(window).on('scroll', function() {
-                const currentScrollTop = $(this).scrollTop();
-                if (ignoreScroll) {
-                    lastScrollTop = currentScrollTop;
-                    return;
-                }
-                const headerHeight = $header.outerHeight() || 50;
-                if (currentScrollTop < 0) return;
-                if (guardSelector && $(guardSelector).length) return;
-                if (Math.abs(lastScrollTop - currentScrollTop) <= delta) return;
-                if (currentScrollTop > lastScrollTop && currentScrollTop > headerHeight) {
-                    $header.addClass('header-hidden');
-                } else {
-                    $header.removeClass('header-hidden');
-                }
-                lastScrollTop = currentScrollTop;
-            });
-
-            window.addEventListener('pageshow', function() {
-                suppressSmartHeaderScroll();
-                $header.removeClass('header-hidden');
-                lastScrollTop = $(window).scrollTop() || 0;
-            });
+            updateHeaderState();
+            $(window).on('scroll', updateHeaderState);
+            window.addEventListener('pageshow', updateHeaderState);
         });
     </script>
 </th:block>

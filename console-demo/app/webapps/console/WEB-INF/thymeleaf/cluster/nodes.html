@@ -321,7 +321,7 @@
                 const url = contextPath + "/appmon/dashboard/popup/?nodeId=" + nodeId;
                 const name = "appmon_dashboard_popup_" + nodeId.replace(/[^a-zA-Z0-9]/g, '_');
                 const features = "width=1500,height=1045,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes";
-                const popup = window.open(url, name, features);
+                const popup = openConsolePopup(url, name, features);
                 if (popup) {
                     popup.focus();
                 } else {

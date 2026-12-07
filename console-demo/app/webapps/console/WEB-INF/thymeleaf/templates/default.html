@@ -176,7 +176,6 @@
     <button id="sidebar-edge-handle" type="button" class="d-lg-none" aria-label="Open Sidebar" title="Open Sidebar"></button>
 
     <div id="main-container">
-        <div id="safe-area-cover" aria-hidden="true"></div>
         <header id="header-bar" class="px-3 px-lg-4">
             <div class="d-flex align-items-center gap-2 gap-lg-3">
                 <button id="sidebar-toggle" title="Toggle Sidebar">
@@ -339,6 +338,6 @@
             });
         });
     </script>
-    <th:block th:replace="~{templates/fragments/base-head :: smart-header-script('#header-bar', '#sidebar.show')}"></th:block>
+    <th:block th:replace="~{templates/fragments/base-head :: header-scroll-script('#header-bar')}"></th:block>
 </body>
 </html>
