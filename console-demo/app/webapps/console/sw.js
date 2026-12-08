@@ -16,7 +16,7 @@ const PRECACHE_URLS = [
     './assets/icons/icon-512x512.png',
     'https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,700;1,400&display=swap',
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg',
-    'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/bootstrap@5.3.8/css/aspectran.css',
+    'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/bootstrap@5.3.9/css/aspectran.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css',
     'https://code.jquery.com/jquery-3.7.1.min.js',
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js',
