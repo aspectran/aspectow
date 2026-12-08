@@ -644,6 +644,57 @@ class SessionEventReaderTest {
         }
     }
 
+    @Test
+    void testMissingSessionManagerWhenServerStarted() throws Exception {
+        TestLifeCycleServer headlessServer = new TestLifeCycleServer(null);
+        headlessServer.start();
+
+        ExporterManager exporterManager = createExporterManager(headlessServer, "netty.server");
+
+        EventInfo eventInfo = new EventInfo();
+        eventInfo.putValue("id", "session");
+        eventInfo.putValue("target", "netty.server/console");
+
+        SessionEventReader reader = new SessionEventReader(exporterManager, eventInfo, new EventCount());
+        reader.init();
+        reader.start();
+
+        assertFalse(reader.isActive(), "Reader should be inactive when session manager is missing");
+        assertFalse(reader.hasChanges(), "Reader should not report changes when inactive");
+        assertNull(reader.read(), "Reader should return null when inactive");
+        assertEquals(0L, reader.countActiveUsers(), "Active users should be 0 when session manager is missing");
+
+        reader.stop();
+        reader.destroy();
+        headlessServer.stop();
+    }
+
+    @Test
+    void testMissingSessionManagerWhenServerStartsLater() throws Exception {
+        TestLifeCycleServer headlessServer = new TestLifeCycleServer(null);
+
+        ExporterManager exporterManager = createExporterManager(headlessServer, "netty.server");
+
+        EventInfo eventInfo = new EventInfo();
+        eventInfo.putValue("id", "session");
+        eventInfo.putValue("target", "netty.server/console");
+
+        SessionEventReader reader = new SessionEventReader(exporterManager, eventInfo, new EventCount());
+        reader.init();
+        reader.start();
+
+        headlessServer.start();
+
+        assertFalse(reader.isActive(), "Reader should become inactive when started server has no session manager");
+        assertFalse(reader.hasChanges(), "Reader should not report changes when inactive");
+        assertNull(reader.read(), "Reader should return null when inactive");
+        assertEquals(0L, reader.countActiveUsers(), "Active users should be 0 when session manager is missing");
+
+        reader.stop();
+        reader.destroy();
+        headlessServer.stop();
+    }
+
     private ExporterManager createExporterManager(
             SessionManagerProvider server,
             String serverId) {

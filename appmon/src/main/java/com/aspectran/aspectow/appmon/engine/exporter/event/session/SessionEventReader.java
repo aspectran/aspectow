@@ -133,11 +133,16 @@ public class SessionEventReader extends AbstractEventReader {
                     public void lifeCycleStarted(LifeCycle event) {
                         synchronized (SessionEventReader.this) {
                             setupSessionManager(server);
-                            if (sessionListener != null && sessionManager != null) {
-                                try {
-                                    sessionManager.addSessionListener(sessionListener);
-                                } catch (Exception e) {
-                                    logger.warn("Failed to register SessionEventReadingListener on server start", e);
+                            if (sessionListener != null) {
+                                if (sessionManager != null) {
+                                    try {
+                                        sessionManager.addSessionListener(sessionListener);
+                                    } catch (Exception e) {
+                                        logger.warn("Failed to register SessionEventReadingListener on server start", e);
+                                    }
+                                } else {
+                                    sessionListener = null;
+                                    changed = false;
                                 }
                             }
                         }
@@ -201,7 +206,8 @@ public class SessionEventReader extends AbstractEventReader {
                 this.sessionManager = sm;
                 registerUserTrackingListener(sm);
             } else {
-                logger.warn("Unable to obtain session manager from {}", getEventInfo().getTarget());
+                logger.warn("No session manager found for '{}'; session event monitoring is disabled",
+                        getEventInfo().getTarget());
             }
         } catch (Exception e) {
             logger.warn("Cannot resolve session manager with {}", getEventInfo().getTarget(), e);
@@ -253,12 +259,10 @@ public class SessionEventReader extends AbstractEventReader {
                 sessionManager.addSessionListener(sessionListener);
                 changed = true;
             }
-        } else {
-            if (serverLifeCycle != null && !serverLifeCycle.isStarted()) {
+        } else if (serverLifeCycle != null && !serverLifeCycle.isStarted()) {
+            if (sessionListener == null) {
                 sessionListener = new SessionEventReadingListener(this);
                 changed = true;
-            } else {
-                throw new RuntimeException("Cannot resolve session manager with " + getEventInfo().getTarget());
             }
         }
     }
@@ -324,8 +328,13 @@ public class SessionEventReader extends AbstractEventReader {
     }
 
     @Override
+    public boolean isActive() {
+        return (sessionListener != null);
+    }
+
+    @Override
     public String read() {
-        if (sessionListener == null) {
+        if (sessionManager == null || sessionListener == null) {
             return null;
         }
         try {
@@ -340,7 +349,7 @@ public class SessionEventReader extends AbstractEventReader {
 
     @Override
     public boolean hasChanges() {
-        return (sessionListener != null && changed);
+        return (sessionManager != null && sessionListener != null && changed);
     }
 
     void sessionCreated(@NonNull Session session) {

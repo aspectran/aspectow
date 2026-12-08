@@ -104,7 +104,7 @@ public class EventExporter extends AbstractExporter {
     @Override
     protected void doStart() throws Exception {
         eventReader.start();
-        if (sampleInterval > 0) {
+        if (sampleInterval > 0 && eventReader.isActive()) {
             if (timer == null) {
                 timer = new EventExportTimer(exporterManager, this, sampleInterval);
                 timer.schedule();

@@ -58,6 +58,14 @@ public interface EventReader {
     }
 
     /**
+     * Checks if this event reader is active and able to collect events.
+     * @return {@code true} if active, {@code false} otherwise
+     */
+    default boolean isActive() {
+        return true;
+    }
+
+    /**
      * Reads the current event data and returns it as a JSON string.
      * @return a JSON string representing the event data, or {@code null} if no data is available
      */
