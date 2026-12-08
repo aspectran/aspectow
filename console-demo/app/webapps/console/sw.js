@@ -20,7 +20,7 @@ const PRECACHE_URLS = [
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css',
     'https://code.jquery.com/jquery-3.7.1.min.js',
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js',
-    'https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js',
+    'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/utc.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/localizedFormat.js',
