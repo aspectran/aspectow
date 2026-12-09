@@ -134,9 +134,59 @@ const ROUTES = [
 let activeCleanup = null;
 let activeScrollRestoreCleanup = null;
 let navigationToken = 0;
+let isRedirectingToLogin = false;
 
 function getBasePath() {
     return typeof CONTEXT_PATH !== 'undefined' ? CONTEXT_PATH : '';
+}
+
+function redirectToLogin() {
+    if (isRedirectingToLogin) {
+        return;
+    }
+    isRedirectingToLogin = true;
+    const basePath = getBasePath();
+    const referrer = encodeURIComponent(window.location.pathname + window.location.search);
+    window.location.href = `${basePath}/auth/login?referrer=${referrer}`;
+}
+
+function isConsoleApiRequest(input) {
+    try {
+        const rawUrl = (typeof input === 'string') ? input : (input && input.url);
+        if (!rawUrl) return false;
+        const targetUrl = new URL(rawUrl, window.location.href);
+        if (targetUrl.origin !== window.location.origin) {
+            return false;
+        }
+        const basePath = getBasePath();
+        if (basePath && !targetUrl.pathname.startsWith(basePath)) {
+            return false;
+        }
+        const relativePath = stripBasePath(targetUrl.pathname);
+        if (relativePath.startsWith('/auth/') || /^\/nodes\/(?:.+\/)?(?:ping|polling(?:\/.*)?)$/.test(relativePath)) {
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function installAuthFetchInterceptor() {
+    if (window.__consoleAuthFetchInstalled || typeof window.fetch !== 'function') {
+        return;
+    }
+    window.__consoleAuthFetchInstalled = true;
+    const originalFetch = window.fetch.bind(window);
+
+    window.fetch = async function(input, init) {
+        const response = await originalFetch(input, init);
+        if (response.status === 401 && isConsoleApiRequest(input)) {
+            redirectToLogin();
+            return new Promise(() => {});
+        }
+        return response;
+    };
 }
 
 function stripBasePath(pathname) {
@@ -540,6 +590,8 @@ export function initConsoleShell() {
         navigateTo(window.location.href, { pushHistory: false, isInitialLoad: true });
     }
 }
+
+installAuthFetchInterceptor();
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initConsoleShell);
