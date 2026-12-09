@@ -5,7 +5,7 @@ export const meta = {
     title: 'Aspectow Console',
     group: '',
     groupLabel: '',
-    style: 'dashboard-page'
+    style: 'home-page'
 };
 
 export function mount(container, routeContext = {}) {
