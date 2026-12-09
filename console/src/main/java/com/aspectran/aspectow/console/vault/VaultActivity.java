@@ -57,12 +57,28 @@ public class VaultActivity {
         this.userService = userService;
     }
 
+    @Request("/init")
+    public RestResponse initList(@NonNull Translet translet, String searchKeyword) {
+        return new SuccessResponse(createListModel(translet, searchKeyword)).ok();
+    }
+
     @Request("/")
     @Dispatch("vault/list")
     @Action("page")
     public Map<String, Object> list(@NonNull Translet translet, String searchKeyword) {
+        return createListModel(translet, searchKeyword);
+    }
+
+    @NonNull
+    private Map<String, Object> createListModel(@NonNull Translet translet, String searchKeyword) {
         PageInfo pageInfo = PageInfo.of(translet, "vault_list_page_size");
         List<Vault> vaultList = vaultService.getVaultList(pageInfo, searchKeyword);
+
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY)
+                : null;
+        boolean isSuperAdmin = (userInfo != null && userInfo.hasRole("SUPER_ADMIN"));
+
         return Map.of(
             "title", "Vault",
             "style", "vault-page",
@@ -72,7 +88,8 @@ public class VaultActivity {
             "searchKeyword", (searchKeyword != null ? searchKeyword : ""),
             "encryptionAlgorithm", PBEncryptionUtils.getAlgorithm(),
             "encryptionSalt", StringUtils.nullToEmpty(PBEncryptionUtils.getSalt()),
-            "now", Instant.now()
+            "now", Instant.now(),
+            "permissions", Map.of("isSuperAdmin", isSuperAdmin)
         );
     }
 
@@ -92,10 +109,19 @@ public class VaultActivity {
         }
     }
 
+    @Request("/tool/init")
+    public RestResponse initTool() {
+        return new SuccessResponse(createToolModel()).ok();
+    }
+
     @Request("/tool")
     @Dispatch("vault/tool")
     @Action("page")
     public Map<String, Object> tool() {
+        return createToolModel();
+    }
+
+    private Map<String, Object> createToolModel() {
         List<String> algorithms = List.of(
             "PBEWITHHMACSHA256ANDAES_128",
             "PBEWITHHMACSHA512ANDAES_256",

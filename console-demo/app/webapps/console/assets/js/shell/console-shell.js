@@ -22,6 +22,12 @@
 
 const ROUTES = [
     {
+        id: 'home',
+        pattern: /^\/$/,
+        paramNames: [],
+        module: '@console/apps/home-app.js'
+    },
+    {
         id: 'cluster-nodes',
         pattern: /^\/cluster\/nodes(?:\/popup)?\/?$/,
         paramNames: [],
@@ -32,6 +38,12 @@ const ROUTES = [
         pattern: /^\/cluster\/build\/?$/,
         paramNames: [],
         module: '@console/apps/cluster-build-app.js'
+    },
+    {
+        id: 'cluster-audit',
+        pattern: /^\/cluster\/build\/audit\/?$/,
+        paramNames: [],
+        module: '@console/apps/cluster-audit-app.js'
     },
     {
         id: 'cluster-commands',
@@ -52,6 +64,42 @@ const ROUTES = [
         module: '@console/apps/appmon-dashboard-app.js'
     },
     {
+        id: 'vault-list',
+        pattern: /^\/vault\/?$/,
+        paramNames: [],
+        module: '@console/apps/vault-list-app.js'
+    },
+    {
+        id: 'vault-tool',
+        pattern: /^\/vault\/tool\/?$/,
+        paramNames: [],
+        module: '@console/apps/vault-tool-app.js'
+    },
+    {
+        id: 'user-list',
+        pattern: /^\/user\/?$/,
+        paramNames: [],
+        module: '@console/apps/user-list-app.js'
+    },
+    {
+        id: 'user-login-history',
+        pattern: /^\/user\/login-history\/?$/,
+        paramNames: [],
+        module: '@console/apps/user-login-history-app.js'
+    },
+    {
+        id: 'user-audit-log',
+        pattern: /^\/user\/audit-log\/?$/,
+        paramNames: [],
+        module: '@console/apps/user-audit-log-app.js'
+    },
+    {
+        id: 'admin-notification',
+        pattern: /^\/admin\/notification\/?$/,
+        paramNames: [],
+        module: '@console/apps/admin-notification-app.js'
+    },
+    {
         id: 'framework-anatomy',
         pattern: /^\/framework\/anatomy(?:\/([^/]*))?$/,
         paramNames: ['contextName'],
@@ -62,6 +110,24 @@ const ROUTES = [
         pattern: /^\/framework\/components(?:\/([^/]*))?$/,
         paramNames: ['contextName'],
         module: '@console/apps/framework-components-app.js'
+    },
+    {
+        id: 'framework-wildcard',
+        pattern: /^\/framework\/wildcard\/?$/,
+        paramNames: [],
+        module: '@console/apps/framework-wildcard-app.js'
+    },
+    {
+        id: 'framework-asel',
+        pattern: /^\/framework\/asel\/?$/,
+        paramNames: [],
+        module: '@console/apps/framework-asel-app.js'
+    },
+    {
+        id: 'framework-apon',
+        pattern: /^\/framework\/apon\/?$/,
+        paramNames: [],
+        module: '@console/apps/framework-apon-app.js'
     }
 ];
 

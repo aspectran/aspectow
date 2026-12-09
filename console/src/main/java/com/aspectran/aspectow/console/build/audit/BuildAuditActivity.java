@@ -15,6 +15,7 @@
  */
 package com.aspectran.aspectow.console.build.audit;
 
+import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.cluster.NodeConsoleHelper;
 import com.aspectran.aspectow.console.common.pagination.DateRange;
 import com.aspectran.aspectow.console.common.pagination.PageInfo;
@@ -74,6 +75,16 @@ public class BuildAuditActivity {
     }
 
     /**
+     * Initializes the build audit records model for the SPA view.
+     * @param translet the current translet
+     * @return REST response containing the initial model
+     */
+    @Request("/init")
+    public RestResponse initAudit(@NonNull Translet translet) {
+        return new SuccessResponse(createAuditModel(translet)).ok();
+    }
+
+    /**
      * Displays the build audit records page.
      * @param translet the current translet
      * @return model for rendering the view
@@ -83,6 +94,10 @@ public class BuildAuditActivity {
     @Action("page")
     @Hint(type = "layout", value = "layout: popup")
     public Map<String, Object> auditPage(@NonNull Translet translet) {
+        return createAuditModel(translet);
+    }
+
+    private Map<String, Object> createAuditModel(@NonNull Translet translet) {
         String clusterMode = nodeManager.getClusterConfig().getMode();
         List<Map<String, Object>> nodes = nodeConsoleHelper.getNodes(true);
 
@@ -109,6 +124,12 @@ public class BuildAuditActivity {
             layout = "popup";
         }
 
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY) : null;
+        boolean canViewAudit = (userInfo != null && (userInfo.hasPermission("BUILD_VIEW")
+                || userInfo.hasPermission("BUILD_EXECUTE")
+                || userInfo.hasRole("SUPER_ADMIN")));
+
         Map<String, Object> model = new HashMap<>();
         model.put("title", "Build & Deployment Audit Trail");
         model.put("style", "audit-page");
@@ -122,6 +143,7 @@ public class BuildAuditActivity {
         model.put("status", status);
         model.put("searchKeyword", searchKeyword);
         model.put("dateRange", dateRange);
+        model.put("permissions", Map.of("canViewAudit", canViewAudit));
         return model;
     }
 
@@ -157,6 +179,7 @@ public class BuildAuditActivity {
 
             Map<String, Object> result = new HashMap<>();
             result.put("list", list);
+            result.put("pageInfo", pageInfo);
             result.put("total", totalCount);
             result.put("page", pageInfo.getNumber());
             result.put("size", pageInfo.getSize());

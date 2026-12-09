@@ -85,7 +85,7 @@ public class AccessControlAspect {
         boolean hasAccess = true;
 
         if (requestName.startsWith("/user")) {
-            if (requestName.equals("/user/login-history")) {
+            if (requestName.equals("/user/login-history") || requestName.equals("/user/login-history/init")) {
                 hasAccess = true;
             } else if (userInfo.hasRole("DEMO")) {
                 if (requestName.equals("/user/save") ||

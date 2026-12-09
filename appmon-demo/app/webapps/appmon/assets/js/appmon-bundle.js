@@ -4135,6 +4135,26 @@ class DashboardViewer {
         }
         return result;
     }
+
+    destroy() {
+        this.enable = false;
+        this.visible = false;
+        Object.values(this.painters).forEach((painter) => {
+            if (painter && typeof painter.destroy === "function") {
+                painter.destroy();
+            }
+        });
+        this.painters = {};
+        Object.values(this.charts).forEach((chart) => {
+            if (chart && typeof chart.destroy === "function") {
+                chart.destroy();
+            }
+        });
+        this.charts = {};
+        this.displays = {};
+        this.consoles = {};
+        this.indicators = {};
+    }
 }
 
 /**
@@ -4710,6 +4730,7 @@ class DashboardBuilder {
         this.currentPeriod = "live";
         this.currentBaseDate = dayjs();
         this.consoleWideMode = false;
+        this.observers = [];
     }
 
     build(baseUrl, appsToSubscribe, nodeToSubscribe) {
@@ -6406,6 +6427,7 @@ class DashboardBuilder {
                     }
                 });
                 observer.observe(sessionsEl, { childList: true });
+                this.observers.push(observer);
             }
         }
 
@@ -6498,5 +6520,37 @@ class DashboardBuilder {
                 });
         }
         return $newBox.insertAfter($console.last());
+    }
+
+    destroy() {
+        if (this.currentAjax) {
+            this.currentAjax.abort();
+            this.currentAjax = null;
+        }
+        if (this.uptimeTimer) {
+            clearInterval(this.uptimeTimer);
+            this.uptimeTimer = null;
+        }
+        this.suspendMonitoring();
+        this.viewers.forEach((viewer) => {
+            if (viewer && typeof viewer.destroy === "function") {
+                viewer.destroy();
+            }
+        });
+        this.viewers = [];
+        Object.values(this.groupViewers).forEach((viewer) => {
+            if (viewer && typeof viewer.destroy === "function") {
+                viewer.destroy();
+            }
+        });
+        this.groupViewers = {};
+        if (Array.isArray(this.observers)) {
+            this.observers.forEach((observer) => observer.disconnect());
+            this.observers = [];
+        }
+        if (this.metricsViewer && typeof this.metricsViewer.clear === "function") {
+            this.metricsViewer.clear();
+        }
+        this.clearView();
     }
 }

@@ -1179,3 +1179,219 @@ html.in-app-popup #popup-header .aspectran-symbol {
         font-size: 0.72rem;
     }
 }
+
+/* Vault Management */
+@media (min-width: 768px) {
+    .vault-page .border-start-md {
+        border-left: var(--bs-border-width) var(--bs-border-style) var(--bs-border-color) !important;
+    }
+}
+@media (max-width: 768px) {
+    .vault-page .border-bottom-sm {
+        border-bottom: var(--bs-border-width) var(--bs-border-style) var(--bs-border-color) !important;
+        padding-bottom: .5rem;
+    }
+}
+.vault-page .decryption-result {
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+/* APON Converter */
+.apon-page .converter-textarea {
+    height: 700px !important;
+    font-family: var(--bs-font-monospace);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    white-space: pre;
+    overflow-x: auto;
+    background-color: var(--bs-body-bg);
+}
+.apon-page .action-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.5rem;
+    color: var(--bs-secondary-color);
+}
+
+/* AsEL Tester */
+.asel-page .java-code .hl-keyword { color: #d73a49; font-weight: bold; }
+.asel-page .java-code .hl-annotation { color: #953b02; }
+.asel-page .java-code .hl-class { color: #6f42c1; }
+.asel-page .java-code .hl-method { color: #005cc5; }
+.asel-page .java-code .hl-string { color: #032f62; }
+.asel-page .java-code .hl-number { color: #005cc5; }
+.asel-page .java-code .hl-type { color: #e36209; }
+
+[data-bs-theme="dark"] .asel-page .java-code .hl-keyword { color: #ff7b72; font-weight: bold; }
+[data-bs-theme="dark"] .asel-page .java-code .hl-annotation { color: #d2a8ff; }
+[data-bs-theme="dark"] .asel-page .java-code .hl-class { color: #d2a8ff; }
+[data-bs-theme="dark"] .asel-page .java-code .hl-method { color: #d2a8ff; }
+[data-bs-theme="dark"] .asel-page .java-code .hl-string { color: #a5d6ff; }
+[data-bs-theme="dark"] .asel-page .java-code .hl-number { color: #79c0ff; }
+[data-bs-theme="dark"] .asel-page .java-code .hl-type { color: #ff7b72; }
+
+@media (min-width: 992px) {
+    .asel-page .border-start-lg {
+        border-left: var(--bs-border-width) var(--bs-border-style) var(--bs-border-color) !important;
+    }
+}
+
+/* Build & Deployment Audit Trail */
+.audit-page .table-audit th {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    color: var(--bs-secondary-color);
+    font-weight: 600;
+}
+.audit-page .table-audit td {
+    font-size: 0.85rem;
+    vertical-align: middle;
+}
+.audit-page .hash-code {
+    font-family: var(--bs-font-monospace);
+    font-size: 0.75rem;
+    background: rgba(125, 125, 125, 0.1);
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: var(--bs-body-color);
+}
+.audit-page .terminal-modal-body {
+    padding: 0.6rem;
+    font-family: var(--bs-font-monospace);
+    font-size: 0.8rem;
+    color: #d4d4d4;
+    background: #181818;
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+}
+.audit-page .terminal-line {
+    display: flex;
+    align-items: baseline;
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    margin-bottom: 1px;
+}
+.audit-page .terminal-line .line-number {
+    display: inline-block;
+    width: 36px;
+    min-width: 36px;
+    text-align: right;
+    padding-right: 10px;
+    color: #555555;
+    user-select: none;
+    -webkit-user-select: none;
+    font-size: 0.72rem;
+    flex-shrink: 0;
+}
+.audit-page .terminal-line .line-content {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: anywhere;
+}
+.audit-page .terminal-modal-body.no-wrap {
+    overflow-x: auto;
+    white-space: pre;
+}
+.audit-page .no-wrap .terminal-line {
+    width: max-content;
+    min-width: 100%;
+    white-space: pre;
+}
+.audit-page .no-wrap .terminal-line .line-content {
+    flex: 0 0 auto;
+    white-space: pre;
+    overflow-wrap: normal;
+}
+.audit-page .hide-line-numbers .terminal-line .line-number {
+    display: none !important;
+}
+@media (min-width: 576px) {
+    .audit-page #logModal .modal-dialog {
+        --bs-modal-width: min(1140px, calc(100% - 2rem));
+    }
+}
+.audit-page .table-detail-container {
+    border-radius: 8px;
+    overflow: hidden;
+}
+.audit-page .table-detail-container .table {
+    margin-bottom: 0;
+    border: none;
+}
+.audit-page .table-detail-container th {
+    background-color: var(--bs-tertiary-bg) !important;
+    color: var(--bs-secondary-color);
+    font-weight: 600;
+    white-space: nowrap;
+}
+@media print {
+    html, body.audit-page, [data-bs-theme="dark"] body.audit-page {
+        background-color: #fff !important;
+        color: #000 !important;
+        --bs-body-bg: #fff !important;
+        --bs-body-color: #000 !important;
+    }
+    body.audit-page p,
+    body.audit-page h1,
+    body.audit-page h2,
+    body.audit-page h3,
+    body.audit-page h4,
+    body.audit-page h5,
+    body.audit-page h6,
+    body.audit-page span,
+    body.audit-page td,
+    body.audit-page th,
+    body.audit-page .text-muted {
+        color: #000 !important;
+    }
+    body.audit-page .sidebar,
+    body.audit-page .navbar,
+    body.audit-page .filter-panel,
+    body.audit-page .pagination-container,
+    body.audit-page .btn,
+    body.audit-page .d-print-none {
+        display: none !important;
+    }
+    body.audit-page .shadow-sm {
+        box-shadow: none !important;
+    }
+}
+
+/* Home Dashboard */
+.dashboard-page .stat-card {
+    border: 1px solid var(--bs-border-color);
+    background: var(--bs-tertiary-bg);
+    height: 100%;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+}
+.dashboard-page .stat-card:hover {
+    border-color: var(--accent-color);
+    transform: translateY(-2px);
+}
+.dashboard-page .icon-box {
+    width: 48px;
+    height: 48px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    margin-bottom: 16px;
+}
+.dashboard-page .card-title {
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+.dashboard-page .card-desc {
+    color: var(--bs-secondary-color);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    margin-bottom: 0;
+}

@@ -69,7 +69,16 @@ public class NotificationAdminActivity {
     }
 
     private UserInfo getCurrentUser(@NonNull Translet translet) {
-        return translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY);
+        return translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY) : null;
+    }
+
+    /**
+     * Initializes the Web Push and notification management model for the SPA view.
+     */
+    @Request("/init")
+    public RestResponse initView(@NonNull Translet translet) {
+        return new SuccessResponse(createViewModel(translet)).ok();
     }
 
     /**
@@ -78,7 +87,11 @@ public class NotificationAdminActivity {
     @Request("/")
     @Dispatch("admin/notification")
     @Action("page")
-    public Map<String, Object> view() {
+    public Map<String, Object> view(@NonNull Translet translet) {
+        return createViewModel(translet);
+    }
+
+    private Map<String, Object> createViewModel(@NonNull Translet translet) {
         Map<String, Object> model = new HashMap<>();
         model.put("title", "Push & Notifications");
         model.put("group", "admin-menu");
@@ -101,8 +114,14 @@ public class NotificationAdminActivity {
         List<PushSubscription> subscriptions = null;
         if (notificationService != null) {
             subscriptions = notificationService.getAllPushSubscriptionsWithUser();
+            if (subscriptions != null) {
+                for (PushSubscription sub : subscriptions) {
+                    sub.setP256dhKey(null);
+                    sub.setAuthKey(null);
+                }
+            }
         }
-        model.put("subscriptions", subscriptions);
+        model.put("subscriptions", subscriptions != null ? subscriptions : Collections.emptyList());
         model.put("totalSubscriptions", subscriptions != null ? subscriptions.size() : 0);
 
         // User list for test dispatch selection
@@ -113,7 +132,11 @@ public class NotificationAdminActivity {
                 userList.forEach(u -> u.setPassword(null));
             }
         }
-        model.put("userList", userList);
+        model.put("userList", userList != null ? userList : Collections.emptyList());
+
+        UserInfo currentUser = getCurrentUser(translet);
+        boolean isSuperAdmin = (currentUser != null && currentUser.hasRole("SUPER_ADMIN"));
+        model.put("permissions", Map.of("isSuperAdmin", isSuperAdmin));
 
         return model;
     }

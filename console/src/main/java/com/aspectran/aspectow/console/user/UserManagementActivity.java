@@ -65,6 +65,17 @@ public class UserManagementActivity {
     }
 
     /**
+     * Initializes the user list model for the SPA view.
+     * @param translet the current translet
+     * @param searchKeyword the search keyword
+     * @return REST response containing the initial model
+     */
+    @Request("/init")
+    public RestResponse initList(@NonNull Translet translet, String searchKeyword) {
+        return new SuccessResponse(createListModel(translet, searchKeyword)).ok();
+    }
+
+    /**
      * Displays the user list page containing all users and available roles.
      * @param translet the current translet
      * @param searchKeyword the search keyword
@@ -74,6 +85,11 @@ public class UserManagementActivity {
     @Dispatch("user/list")
     @Action("page")
     public Map<String, Object> list(@NonNull Translet translet, String searchKeyword) {
+        return createListModel(translet, searchKeyword);
+    }
+
+    @NonNull
+    private Map<String, Object> createListModel(@NonNull Translet translet, String searchKeyword) {
         PageInfo pageInfo = PageInfo.of(translet, "user_list_page_size");
         List<User> userList = userService.getUserList(pageInfo, searchKeyword);
         if (userList != null) {
@@ -85,16 +101,36 @@ public class UserManagementActivity {
         }
         List<Role> roleList = userService.getRoleList();
         List<Permission> permissionList = userService.getPermissionList();
-        return Map.of(
-            "title", "Users",
-            "style", "user-management-page",
-            "group", "accounts-menu",
-            "userList", userList,
-            "roleList", roleList,
-            "permissionList", permissionList,
-            "pageInfo", pageInfo,
-            "searchKeyword", (searchKeyword != null ? searchKeyword : "")
-        );
+
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY) : null;
+        boolean canManageUsers = (userInfo != null && (userInfo.hasPermission("USER_MANAGE")
+                || userInfo.hasRole("SUPER_ADMIN")));
+        boolean isDemo = (userInfo != null && userInfo.hasRole("DEMO"));
+
+        Map<String, Object> model = new HashMap<>();
+        model.put("title", "Users");
+        model.put("style", "user-management-page");
+        model.put("group", "accounts-menu");
+        model.put("userList", userList);
+        model.put("roleList", roleList);
+        model.put("permissionList", permissionList);
+        model.put("pageInfo", pageInfo);
+        model.put("searchKeyword", (searchKeyword != null ? searchKeyword : ""));
+        model.put("permissions", Map.of("canManageUsers", canManageUsers, "isDemo", isDemo));
+        return model;
+    }
+
+    /**
+     * Initializes the login history model for the SPA view.
+     * @param translet the current translet
+     * @param username the target username
+     * @param searchKeyword the search keyword
+     * @return REST response containing the initial model
+     */
+    @Request("/login-history/init")
+    public RestResponse initLoginHistory(@NonNull Translet translet, String username, String searchKeyword) {
+        return new SuccessResponse(createLoginHistoryModel(translet, username, searchKeyword)).ok();
     }
 
     /**
@@ -108,13 +144,20 @@ public class UserManagementActivity {
     @Dispatch("user/login-history")
     @Action("page")
     public Map<String, Object> loginHistory(@NonNull Translet translet, String username, String searchKeyword) {
-        UserInfo userInfo = translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY);
+        return createLoginHistoryModel(translet, username, searchKeyword);
+    }
+
+    @NonNull
+    private Map<String, Object> createLoginHistoryModel(@NonNull Translet translet, String username, String searchKeyword) {
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY) : null;
         String targetUsername = username;
 
         // If not an admin, force to see only their own history
         if (userInfo != null && !userInfo.hasRole("SUPER_ADMIN")) {
             targetUsername = userInfo.getUsername();
         }
+        boolean isDemo = (userInfo != null && userInfo.hasRole("DEMO"));
 
         PageInfo pageInfo = PageInfo.of(translet, "login_history_page_size");
         DateRange dateRange = DateRange.of(translet);
@@ -128,7 +171,20 @@ public class UserManagementActivity {
         model.put("username", (targetUsername != null ? targetUsername : ""));
         model.put("searchKeyword", (searchKeyword != null ? searchKeyword : ""));
         model.put("dateRange", dateRange);
+        model.put("permissions", Map.of("isDemo", isDemo));
         return model;
+    }
+
+    /**
+     * Initializes the security audit log model for the SPA view.
+     * @param translet the current translet
+     * @param username the target username filter
+     * @param searchKeyword the search keyword
+     * @return REST response containing the initial model
+     */
+    @Request("/audit-log/init")
+    public RestResponse initAuditLog(@NonNull Translet translet, String username, String searchKeyword) {
+        return new SuccessResponse(createAuditLogModel(translet, username, searchKeyword)).ok();
     }
 
     /**
@@ -142,12 +198,19 @@ public class UserManagementActivity {
     @Dispatch("user/audit-log")
     @Action("page")
     public Map<String, Object> auditLog(@NonNull Translet translet, String username, String searchKeyword) {
-        UserInfo userInfo = translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY);
+        return createAuditLogModel(translet, username, searchKeyword);
+    }
+
+    @NonNull
+    private Map<String, Object> createAuditLogModel(@NonNull Translet translet, String username, String searchKeyword) {
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY) : null;
         String targetUsername = username;
 
         if (userInfo != null && !userInfo.hasRole("SUPER_ADMIN")) {
             targetUsername = userInfo.getUsername();
         }
+        boolean isDemo = (userInfo != null && userInfo.hasRole("DEMO"));
 
         PageInfo pageInfo = PageInfo.of(translet, "audit_log_page_size");
         DateRange dateRange = DateRange.of(translet);
@@ -161,6 +224,7 @@ public class UserManagementActivity {
         model.put("username", (targetUsername != null ? targetUsername : ""));
         model.put("searchKeyword", (searchKeyword != null ? searchKeyword : ""));
         model.put("dateRange", dateRange);
+        model.put("permissions", Map.of("isDemo", isDemo));
         return model;
     }
 
