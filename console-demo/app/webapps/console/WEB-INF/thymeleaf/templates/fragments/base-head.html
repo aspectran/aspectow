@@ -201,7 +201,7 @@
     <script type="importmap" th:if="${#{currentEnvironment}.matchesProfiles('dev')}" th:inline="text">
         {
             "imports": {
-                "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.esm-browser.js",
+                "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.47/dist/vue.esm-browser.js",
                 "@console/": "[[@{/assets/js/}]]"
             }
         }
@@ -209,7 +209,7 @@
     <script type="importmap" th:if="${#{currentEnvironment}.matchesProfiles('(!cdn-assets, !dev)')}" th:inline="text">
         {
             "imports": {
-                "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.esm-browser.prod.js",
+                "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.47/dist/vue.esm-browser.prod.js",
                 "@console/": "[[@{/assets/js/}]]"
             }
         }
@@ -217,7 +217,7 @@
     <script type="importmap" th:if="${#{currentEnvironment}.matchesProfiles('(cdn-assets, !dev)')}">
         {
             "imports": {
-                "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.esm-browser.prod.js",
+                "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.47/dist/vue.esm-browser.prod.js",
                 "@console/": "https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/console@4.5/js/"
             }
         }
