@@ -223,6 +223,38 @@
         }
     </script>
 
+    <!-- Lazy-load asset manifest for AppMon Dashboard -->
+    <script id="appmon-assets-config" type="application/json" th:if="${#{currentEnvironment}.matchesProfiles('(cdn-assets, !dev)')}">
+        {
+            "styles": ["https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/appmon@4.4/css/appmon-bundle.min.css"],
+            "scripts": ["https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/appmon@4.4/js/appmon-bundle.min.js"]
+        }
+    </script>
+    <script id="appmon-assets-config" type="application/json" th:if="${#{currentEnvironment}.matchesProfiles('(!cdn-assets, !dev)')}" th:inline="text">
+        {
+            "styles": ["[[@{/assets/appmon/css/appmon-bundle.min.css?v=20261121}]]"],
+            "scripts": ["[[@{/assets/appmon/js/appmon-bundle.min.js?v=20261121}]]"]
+        }
+    </script>
+    <script id="appmon-assets-config" type="application/json" th:if="${#{currentEnvironment}.matchesProfiles('dev')}" th:inline="text">
+        {
+            "styles": [
+                "[[@{/assets/appmon/css/appmon.css}]]",
+                "[[@{/assets/appmon/css/appmon-dark.css}]]"
+            ],
+            "scripts": [
+                "[[@{/assets/appmon/js/dashboard-builder.js}]]",
+                "[[@{/assets/appmon/js/dashboard-viewer.js}]]",
+                "[[@{/assets/appmon/js/dashboard-chart.js}]]",
+                "[[@{/assets/appmon/js/metrics-viewer.js}]]",
+                "[[@{/assets/appmon/js/traffic-painter.js}]]",
+                "[[@{/assets/appmon/js/base-client.js}]]",
+                "[[@{/assets/appmon/js/websocket-client.js}]]",
+                "[[@{/assets/appmon/js/polling-client.js}]]"
+            ]
+        }
+    </script>
+
     <th:block th:if="${#{currentEnvironment}.matchesProfiles('(cdn-assets, !dev)')}">
         <link rel="stylesheet" th:href="|https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/console@4.4/css/console-bundle.min.css|"/>
         <script th:src="|https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/console@4.4/js/console-bundle.min.js|"></script>

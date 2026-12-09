@@ -46,6 +46,12 @@ const ROUTES = [
         module: '@console/apps/cluster-scheduler-app.js'
     },
     {
+        id: 'appmon-dashboard',
+        pattern: /^\/appmon\/dashboard(?:\/popup)?(?:\/([^/]*))?\/?$/,
+        paramNames: ['appsToSubscribe'],
+        module: '@console/apps/appmon-dashboard-app.js'
+    },
+    {
         id: 'framework-anatomy',
         pattern: /^\/framework\/anatomy(?:\/([^/]*))?$/,
         paramNames: ['contextName'],
@@ -316,6 +322,12 @@ export function initConsoleShell() {
         const link = e.target.closest('a[data-spa-route]');
         if (!link) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === '_blank') {
+            return;
+        }
+        // Only intercept SPA navigation when currently inside a managed SPA route.
+        // Leaving legacy SSR pages (e.g. Monitoring, Vault, Users) triggers a full reload
+        // so page-scoped scripts, timers, and WebSockets are cleanly released.
+        if (!matchRoute(window.location.pathname)) {
             return;
         }
         const href = link.getAttribute('href');

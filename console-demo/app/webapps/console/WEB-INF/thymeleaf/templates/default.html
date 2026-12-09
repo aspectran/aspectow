@@ -53,7 +53,7 @@
                        th:if="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('ADMIN') || session.USER_INFO.hasRole('DEMO')}">
                         Scheduler Manager
                     </a>
-                    <a th:href="@{/appmon/dashboard/}" class="nav-link sub" th:classappend="${page.style == 'monitoring-page' ? 'active' : ''}"
+                    <a th:href="@{/appmon/dashboard/}" class="nav-link sub" data-spa-route="appmon-dashboard" th:classappend="${page.style == 'monitoring-page' ? 'active' : ''}"
                        th:if="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('ADMIN') || session.USER_INFO.hasPermission('MONITOR_VIEW')}">
                         Monitoring
                     </a>

@@ -67,6 +67,17 @@ public class AppMonActivity {
     }
 
     /**
+     * Provides initial metadata and state for the monitoring dashboard as JSON,
+     * supporting client-side SPA route transitions.
+     * @param appsToSubscribe the comma-separated list of apps to monitor
+     * @return a REST response containing initial monitoring state
+     */
+    @Request("/dashboard/init")
+    public RestResponse initDashboard(String appsToSubscribe) {
+        return new DefaultRestResponse(createDashboardModel("default", appsToSubscribe)).ok();
+    }
+
+    /**
      * Displays the main monitoring page.
      * @param appsToSubscribe the comma-separated list of apps to monitor
      * @return a map of attributes for rendering the view
@@ -75,14 +86,7 @@ public class AppMonActivity {
     @Dispatch("appmon/dashboard")
     @Action("page")
     public Map<String, Object> dashboard(String appsToSubscribe) {
-        return Map.of(
-                "title", "Application Monitoring",
-                "style", "monitoring-page",
-                "group", "cluster-menu",
-                "layout", "default",
-                "appsToSubscribe", StringUtils.nullToEmpty(appsToSubscribe),
-                "clusterMode", appMonManager.getClusterMode()
-        );
+        return createDashboardModel("default", appsToSubscribe);
     }
 
     /**
@@ -95,10 +99,25 @@ public class AppMonActivity {
     @Action("page")
     @Hint(type = "layout", value = "layout: popup")
     public Map<String, Object> dashboardPopup(String appsToSubscribe) {
+        return createDashboardModel("popup", appsToSubscribe);
+    }
+
+    @NonNull
+    private Map<String, Object> createDashboardModel(String layout, String appsToSubscribe) {
+        if ("popup".equals(layout)) {
+            return Map.of(
+                    "title", "Application Monitoring",
+                    "style", "monitoring-page",
+                    "layout", "popup",
+                    "appsToSubscribe", StringUtils.nullToEmpty(appsToSubscribe),
+                    "clusterMode", appMonManager.getClusterMode()
+            );
+        }
         return Map.of(
                 "title", "Application Monitoring",
                 "style", "monitoring-page",
-                "layout", "popup",
+                "group", "cluster-menu",
+                "layout", "default",
                 "appsToSubscribe", StringUtils.nullToEmpty(appsToSubscribe),
                 "clusterMode", appMonManager.getClusterMode()
         );

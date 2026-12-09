@@ -1655,4 +1655,24 @@ class DashboardViewer {
         }
         return result;
     }
+
+    destroy() {
+        this.enable = false;
+        this.visible = false;
+        Object.values(this.painters).forEach((painter) => {
+            if (painter && typeof painter.destroy === "function") {
+                painter.destroy();
+            }
+        });
+        this.painters = {};
+        Object.values(this.charts).forEach((chart) => {
+            if (chart && typeof chart.destroy === "function") {
+                chart.destroy();
+            }
+        });
+        this.charts = {};
+        this.displays = {};
+        this.consoles = {};
+        this.indicators = {};
+    }
 }
