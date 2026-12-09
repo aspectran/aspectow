@@ -132,6 +132,7 @@ const ROUTES = [
 ];
 
 let activeCleanup = null;
+let activeScrollRestoreCleanup = null;
 let navigationToken = 0;
 
 function getBasePath() {
@@ -183,6 +184,10 @@ function cleanupBootstrapArtifacts() {
 }
 
 function cleanupActiveApp() {
+    if (typeof activeScrollRestoreCleanup === 'function') {
+        activeScrollRestoreCleanup();
+        activeScrollRestoreCleanup = null;
+    }
     if (typeof activeCleanup === 'function') {
         try {
             activeCleanup();
@@ -219,6 +224,98 @@ function prepareMountContainer(preserveInitialState = false) {
     mountTarget.id = 'vue-app-mount';
     container.appendChild(mountTarget);
     return mountTarget;
+}
+
+function isAppLoadingPlaceholder(mountEl) {
+    if (!mountEl || !mountEl.firstElementChild) return false;
+    const first = mountEl.firstElementChild;
+    return first.children.length === 1 && first.firstElementChild?.classList.contains('spinner-border');
+}
+
+function scheduleScrollRestore(mountEl, targetY, token) {
+    if (typeof targetY !== 'number' || targetY <= 0) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new CustomEvent('console:navigate'));
+        return;
+    }
+
+    let resizeObserver = null;
+    let mutationObserver = null;
+    let timerId = null;
+    let done = false;
+
+    const finish = () => {
+        if (done) return;
+        done = true;
+        if (mountEl) {
+            mountEl.style.visibility = '';
+        }
+        if (resizeObserver) {
+            resizeObserver.disconnect();
+            resizeObserver = null;
+        }
+        if (mutationObserver) {
+            mutationObserver.disconnect();
+            mutationObserver = null;
+        }
+        if (timerId) {
+            clearTimeout(timerId);
+            timerId = null;
+        }
+        window.removeEventListener('wheel', finish);
+        window.removeEventListener('touchstart', finish);
+        if (activeScrollRestoreCleanup === finish) {
+            activeScrollRestoreCleanup = null;
+        }
+    };
+
+    const tryRestore = () => {
+        if (done || token !== navigationToken) {
+            finish();
+            return;
+        }
+        const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if (maxScrollY >= targetY - 2 || !isAppLoadingPlaceholder(mountEl)) {
+            requestAnimationFrame(() => {
+                if (done || token !== navigationToken) {
+                    finish();
+                    return;
+                }
+                window.scrollTo({ top: targetY, behavior: 'instant' });
+                window.dispatchEvent(new CustomEvent('console:navigate'));
+                finish();
+            });
+        }
+    };
+
+    if (mountEl) {
+        mountEl.style.visibility = 'hidden';
+    }
+    activeScrollRestoreCleanup = finish;
+    window.addEventListener('wheel', finish, { passive: true, once: true });
+    window.addEventListener('touchstart', finish, { passive: true, once: true });
+
+    requestAnimationFrame(() => {
+        tryRestore();
+        if (!done && mountEl) {
+            if (typeof ResizeObserver !== 'undefined') {
+                resizeObserver = new ResizeObserver(tryRestore);
+                resizeObserver.observe(mountEl);
+            }
+            if (typeof MutationObserver !== 'undefined') {
+                mutationObserver = new MutationObserver(tryRestore);
+                mutationObserver.observe(mountEl, { childList: true, subtree: true });
+            }
+        }
+    });
+
+    timerId = setTimeout(() => {
+        if (!done && token === navigationToken) {
+            window.scrollTo({ top: targetY, behavior: 'instant' });
+            window.dispatchEvent(new CustomEvent('console:navigate'));
+        }
+        finish();
+    }, 2000);
 }
 
 function showLoadingIndicator() {
@@ -317,7 +414,7 @@ function syncShellUi(meta, routeId) {
 }
 
 export async function navigateTo(url, options = {}) {
-    const { pushHistory = true, replace = false, isInitialLoad = false } = options;
+    const { pushHistory = true, replace = false, isInitialLoad = false, restoreScrollY = null } = options;
     const parsedUrl = new URL(url, window.location.origin);
     const matched = matchRoute(parsedUrl.pathname);
 
@@ -329,9 +426,22 @@ export async function navigateTo(url, options = {}) {
     const token = ++navigationToken;
     const { route, params } = matched;
 
+    if (pushHistory && !isInitialLoad && !replace) {
+        try {
+            const currentState = (window.history.state && typeof window.history.state === 'object')
+                ? window.history.state : {};
+            window.history.replaceState({ ...currentState, scrollY: Math.round(window.scrollY) }, '');
+        } catch {
+            // ignore
+        }
+    }
+
     cleanupActiveApp();
     if (!isInitialLoad) {
-        showLoadingIndicator();
+        if (typeof restoreScrollY !== 'number' || restoreScrollY <= 0) {
+            showLoadingIndicator();
+        }
+        window.dispatchEvent(new CustomEvent('console:navigate'));
     }
 
     try {
@@ -352,6 +462,9 @@ export async function navigateTo(url, options = {}) {
             console.error('Content mount container not found.');
             return;
         }
+        if (!isInitialLoad && typeof restoreScrollY === 'number' && restoreScrollY > 0) {
+            mountEl.style.visibility = 'hidden';
+        }
 
         const routeContext = {
             basePath: getBasePath(),
@@ -369,6 +482,15 @@ export async function navigateTo(url, options = {}) {
             return;
         }
         activeCleanup = cleanup;
+
+        if (!isInitialLoad) {
+            if (typeof restoreScrollY === 'number') {
+                scheduleScrollRestore(mountEl, restoreScrollY, token);
+            } else if (pushHistory) {
+                window.scrollTo({ top: 0, behavior: 'instant' });
+                window.dispatchEvent(new CustomEvent('console:navigate'));
+            }
+        }
     } catch (err) {
         console.error(`Failed to load SPA route "${route.id}":`, err);
         const container = getContentContainer();
@@ -404,10 +526,11 @@ export function initConsoleShell() {
         navigateTo(link.href, { pushHistory: true });
     });
 
-    window.addEventListener('popstate', () => {
+    window.addEventListener('popstate', (e) => {
         const matched = matchRoute(window.location.pathname);
         if (matched) {
-            navigateTo(window.location.href, { pushHistory: false });
+            const scrollY = (e.state && typeof e.state.scrollY === 'number') ? e.state.scrollY : null;
+            navigateTo(window.location.href, { pushHistory: false, restoreScrollY: scrollY });
         } else {
             window.location.reload();
         }

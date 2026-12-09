@@ -333,14 +333,18 @@
                 lastScrollTop = currentScrollTop;
             });
 
-            window.addEventListener('pageshow', function() {
+            const resetHeader = () => {
                 suppressSmartHeaderScroll();
                 $header[0].style.transition = 'none';
                 $header.removeClass('header-hidden');
                 $header[0].offsetHeight;
                 $header[0].style.transition = '';
                 lastScrollTop = $(window).scrollTop() || 0;
-            });
+            };
+
+            window.addEventListener('pageshow', resetHeader);
+            window.addEventListener('popstate', resetHeader);
+            window.addEventListener('console:navigate', resetHeader);
         });
     </script>
 </th:block>
