@@ -237,9 +237,6 @@
         </header>
 
         <main id="content-area">
-            <th:block th:if="${page.headinclude != null}">
-                <div th:insert="~{${page.headinclude}}"></div>
-            </th:block>
             <div class="container-fluid g-lg-5 pt-3 pb-4">
                 <th:block layout:fragment="content"/>
             </div>
