@@ -108,7 +108,7 @@ public class UserAuthAspect {
     private void authRequired(@NonNull Translet translet) {
         HintParameters hint = translet.peekHint("layout");
         if (hint != null && "popup".equals(hint.getString("layout"))) {
-            translet.transform(new FailureResponse().forbidden());
+            translet.transform(new FailureResponse().unauthorized());
             return;
         }
         if (WebUtils.isAcceptContentTypes(translet, MediaType.TEXT_HTML)) {
@@ -121,7 +121,7 @@ public class UserAuthAspect {
             }
             translet.redirect("/auth/login", Map.of("referrer", target));
         } else {
-            translet.transform(new FailureResponse().forbidden());
+            translet.transform(new FailureResponse().unauthorized());
         }
     }
 
