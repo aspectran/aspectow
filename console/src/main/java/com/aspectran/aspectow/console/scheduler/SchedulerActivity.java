@@ -16,6 +16,7 @@
 package com.aspectran.aspectow.console.scheduler;
 
 import com.aspectran.aspectow.console.auth.ConsoleTokenIssuer;
+import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.cluster.NodeConsoleHelper;
 import com.aspectran.aspectow.node.config.NodeInfo;
 import com.aspectran.aspectow.node.manager.NodeManager;
@@ -31,6 +32,9 @@ import com.aspectran.web.activity.response.RestResponse;
 import com.aspectran.web.support.rest.response.FailureResponse;
 import com.aspectran.web.support.rest.response.SuccessResponse;
 
+import org.jspecify.annotations.NonNull;
+
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -60,6 +64,19 @@ public class SchedulerActivity {
     }
 
     /**
+     * Provides initial metadata and state for the scheduler management view as JSON,
+     * supporting client-side SPA route transitions.
+     * @param translet the current translet
+     * @param nodeId the node ID
+     * @return a REST response containing initial scheduler state
+     */
+    @Request("/init")
+    public RestResponse initScheduler(@NonNull Translet translet, String nodeId) {
+        Map<String, Object> model = createSchedulerModel(translet, nodeId);
+        return new SuccessResponse(model).ok();
+    }
+
+    /**
      * Displays the scheduler management page.
      * @param translet the current translet
      * @param nodeId the node ID
@@ -68,7 +85,12 @@ public class SchedulerActivity {
     @Request("/")
     @Dispatch("cluster/scheduler")
     @Action("page")
-    public Map<String, Object> scheduler(Translet translet, String nodeId) {
+    public Map<String, Object> scheduler(@NonNull Translet translet, String nodeId) {
+        return createSchedulerModel(translet, nodeId);
+    }
+
+    @NonNull
+    private Map<String, Object> createSchedulerModel(@NonNull Translet translet, String nodeId) {
         String clusterMode = nodeManager.getClusterConfig().getMode();
         List<Map<String, Object>> nodes = nodeConsoleHelper.getNodes(true);
         NodeInfo nodeInfo = (nodeId != null ? nodeManager.getNodeInfoHolder().getNodeInfo(nodeId) : null);
@@ -76,17 +98,24 @@ public class SchedulerActivity {
             nodeInfo = nodeManager.getNodeInfoHolder().getNodeInfo(nodeManager.getNodeId());
         }
 
-        return Map.of(
-                "title", "Scheduler Manager",
-                "style", "scheduler-page",
-                "group", "cluster-menu",
-                "clusterMode", clusterMode,
-                "myNodeId", nodeManager.getNodeId(),
-                "nodes", nodes,
-                "node", nodeConsoleHelper.createNodeMap(nodeInfo, true, true),
-                "token", ConsoleTokenIssuer.issueToken(30, translet),
-                "hasJobLockProvider", (CoreServiceHolder.getJobLockProvider() != null)
-        );
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY)
+                : null;
+        boolean canViewScheduler = userInfo != null && (userInfo.hasRole("SUPER_ADMIN")
+                || userInfo.hasRole("ADMIN") || userInfo.hasRole("DEMO"));
+
+        Map<String, Object> model = new HashMap<>();
+        model.put("title", "Scheduler Manager");
+        model.put("style", "scheduler-page");
+        model.put("group", "cluster-menu");
+        model.put("clusterMode", clusterMode);
+        model.put("myNodeId", nodeManager.getNodeId());
+        model.put("nodes", nodes);
+        model.put("node", nodeConsoleHelper.createNodeMap(nodeInfo, true, true));
+        model.put("token", ConsoleTokenIssuer.issueToken(30, translet));
+        model.put("hasJobLockProvider", (CoreServiceHolder.getJobLockProvider() != null));
+        model.put("permissions", Map.of("canViewScheduler", canViewScheduler));
+        return model;
     }
 
     /**

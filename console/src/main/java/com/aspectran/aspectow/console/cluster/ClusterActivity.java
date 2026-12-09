@@ -16,6 +16,7 @@
 package com.aspectran.aspectow.console.cluster;
 
 import com.aspectran.aspectow.console.auth.ConsoleTokenIssuer;
+import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.build.manager.BuildExecutionInfo;
 import com.aspectran.aspectow.console.build.manager.RemoteBuildDeployManager;
 import com.aspectran.aspectow.node.config.GroupInfo;
@@ -86,15 +87,31 @@ public class ClusterActivity {
     }
 
     /**
+     * Provides initial metadata and state for the cluster nodes view as JSON,
+     * supporting client-side SPA route transitions.
+     * @param translet the current translet
+     * @param layout the layout name
+     * @return a REST response containing initial cluster nodes state
+     */
+    @Request("/nodes/init")
+    public RestResponse initNodes(@NonNull Translet translet, String layout) {
+        if (!StringUtils.hasText(layout)) {
+            layout = "default";
+        }
+        Map<String, Object> model = createNodesModel(translet, layout);
+        return new SuccessResponse(model).ok();
+    }
+
+    /**
      * Displays the cluster nodes list page.
      * @param translet the current translet
+     * @param layout the layout name
      * @return a map of attributes for rendering the view
      */
     @Request("/nodes/")
     @Dispatch("cluster/nodes")
     @Action("page")
-    public Map<String, Object> listNodes(@NonNull Translet translet) {
-        String layout = translet.getParameter("layout");
+    public Map<String, Object> listNodes(@NonNull Translet translet, String layout) {
         if (!StringUtils.hasText(layout)) {
             layout = "default";
         }
@@ -104,14 +121,14 @@ public class ClusterActivity {
     /**
      * Displays the cluster nodes list page as a popup.
      * @param translet the current translet
+     * @param layout the layout name
      * @return a map of attributes for rendering the view
      */
     @Request("/nodes/popup/")
     @Dispatch("cluster/nodes")
     @Action("page")
     @Hint(type = "layout", value = "layout: popup")
-    public Map<String, Object> listNodesPopup(@NonNull Translet translet) {
-        String layout = translet.getParameter("layout");
+    public Map<String, Object> listNodesPopup(@NonNull Translet translet, String layout) {
         if (!StringUtils.hasText(layout)) {
             layout = "popup";
         }
@@ -134,6 +151,7 @@ public class ClusterActivity {
         model.put("node", nodeConsoleHelper.createNodeMap(nodeInfo, true, true));
 
         model.put("token", ConsoleTokenIssuer.issueToken(30, translet));
+        model.put("permissions", createPermissionsMap(translet));
 
         if (nodeManager.getClusterConfig().isGatewayMode()) {
             List<GroupInfo> groupInfos = nodeManager.getGroupInfoList();
@@ -155,6 +173,24 @@ public class ClusterActivity {
             }
         }
         return model;
+    }
+
+    @NonNull
+    private Map<String, Boolean> createPermissionsMap(@NonNull Translet translet) {
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY)
+                : null;
+        boolean isSuperAdmin = (userInfo != null && userInfo.hasRole("SUPER_ADMIN"));
+        boolean isAdmin = (userInfo != null && userInfo.hasRole("ADMIN"));
+        boolean isDemo = (userInfo != null && userInfo.hasRole("DEMO"));
+
+        Map<String, Boolean> perms = new HashMap<>();
+        perms.put("canViewNodes", isSuperAdmin || isAdmin || isDemo);
+        perms.put("canManageNodes", isSuperAdmin || isDemo || (userInfo != null && userInfo.hasPermission("NODE_MANAGE")));
+        perms.put("canExecuteCommands", isSuperAdmin || (userInfo != null && userInfo.hasPermission("COMMAND_EXECUTE")));
+        perms.put("canViewAudit", isSuperAdmin || (userInfo != null && (userInfo.hasPermission("BUILD_VIEW") || userInfo.hasPermission("BUILD_EXECUTE"))));
+        perms.put("isDemo", isDemo);
+        return perms;
     }
 
     /**

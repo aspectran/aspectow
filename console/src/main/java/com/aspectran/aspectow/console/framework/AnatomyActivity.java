@@ -20,7 +20,6 @@ import com.aspectran.aspectow.node.management.anatomy.AnatomyDataService;
 import com.aspectran.aspectow.node.management.commands.CommandResponseParameters;
 import com.aspectran.aspectow.node.management.commands.RemoteCommandManager;
 import com.aspectran.aspectow.node.manager.NodeManager;
-import com.aspectran.core.activity.Translet;
 import com.aspectran.core.component.bean.annotation.Action;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Bean;
@@ -89,16 +88,33 @@ public class AnatomyActivity {
     }
 
     /**
+     * Provides initial metadata and state for the anatomy viewer as JSON,
+     * supporting client-side SPA route transitions.
+     * @param group the target node group name
+     * @param contextName the name of the context
+     * @return a REST response containing initial anatomy viewer state
+     */
+    @Request("/init")
+    public RestResponse init(String group, String contextName) {
+        Map<String, Object> model = createViewerModel(group, contextName);
+        return new DefaultRestResponse(model).ok();
+    }
+
+    /**
      * Dispatches to the anatomy viewer page.
-     * @param translet the active translet
+     * @param group the target node group name
      * @param contextName the name of the context
      * @return the model map containing attributes for rendering the view
      */
     @Request("/${contextName}")
     @Dispatch("framework/anatomy/viewer")
     @Action("page")
-    public Map<String, Object> viewer(@NonNull Translet translet, String contextName) {
-        String group = translet.getParameter("group");
+    public Map<String, Object> viewer(String group, String contextName) {
+        return createViewerModel(group, contextName);
+    }
+
+    @NonNull
+    private Map<String, Object> createViewerModel(String group, String contextName) {
         List<Map<String, Object>> groups = getAvailableGroups();
 
         List<String> allContextNames;
@@ -138,12 +154,11 @@ public class AnatomyActivity {
 
     /**
      * Retrieves the list of context names for the specified group or the local node.
-     * @param translet the active translet
+     * @param group the target node group name
      * @return a REST response containing the list of context names
      */
     @Request("/contexts")
-    public RestResponse contexts(@NonNull Translet translet) {
-        String group = translet.getParameter("group");
+    public RestResponse contexts(String group) {
         if (!StringUtils.hasText(group) || isLocalGroup(group)) {
             List<String> names = AnatomyDataService.getContextNames();
             return new DefaultRestResponse("allContextNames", names).ok();
@@ -160,18 +175,13 @@ public class AnatomyActivity {
 
     /**
      * Provides framework anatomy data as JSON for the specified context and group.
-     * @param translet the active translet
+     * @param group the target node group name
      * @param contextName the name of the context
+     * @param refresh whether to bypass the cache and refresh from the remote node
      * @return a REST response containing the anatomy data
      */
     @Request("/${contextName}/data")
-    public RestResponse data(@NonNull Translet translet, String contextName) {
-        String group = translet.getParameter("group");
-        if (contextName == null) {
-            contextName = translet.getParameter("contextName");
-        }
-        boolean refresh = "true".equalsIgnoreCase(translet.getParameter("refresh"));
-
+    public RestResponse data(String group, String contextName, boolean refresh) {
         if (!StringUtils.hasText(group) || isLocalGroup(group)) {
             Map<String, ActivityContext> contexts = AnatomyDataService.prepareContextMap();
             ActivityContext context = (contextName != null ? contexts.get(contextName) : null);
@@ -231,12 +241,14 @@ public class AnatomyActivity {
 
     /**
      * Provides framework anatomy data as JSON when contextName is not specified in path.
-     * @param translet the active translet
+     * @param group the target node group name
+     * @param contextName the name of the context
+     * @param refresh whether to bypass the cache and refresh from the remote node
      * @return a REST response containing the anatomy data
      */
     @Request("/data")
-    public RestResponse dataWithoutContextName(@NonNull Translet translet) {
-        return data(translet, null);
+    public RestResponse dataWithoutContextName(String group, String contextName, boolean refresh) {
+        return data(group, contextName, refresh);
     }
 
     /**

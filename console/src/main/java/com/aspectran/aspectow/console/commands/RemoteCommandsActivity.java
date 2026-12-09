@@ -15,6 +15,7 @@
  */
 package com.aspectran.aspectow.console.commands;
 
+import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.cluster.NodeConsoleHelper;
 import com.aspectran.aspectow.node.manager.NodeManager;
 import com.aspectran.core.activity.Translet;
@@ -63,25 +64,43 @@ public class RemoteCommandsActivity {
     }
 
     /**
+     * Provides initial metadata and state for the remote commands view as JSON,
+     * supporting client-side SPA route transitions.
+     * @param translet the current translet
+     * @param layout the layout name
+     * @param nodeId the target node ID
+     * @return a REST response containing initial remote commands state
+     */
+    @Request("/init")
+    public RestResponse initCommands(@NonNull Translet translet, String layout, String nodeId) {
+        if (!StringUtils.hasText(layout)) {
+            layout = "default";
+        }
+        Map<String, Object> model = createCommandsModel(translet, layout, nodeId);
+        return new SuccessResponse(model).ok();
+    }
+
+    /**
      * Displays the node commands page.
      * @param translet the current translet
+     * @param layout the layout name
      * @param nodeId the node ID
      * @return a map of attributes for rendering the view
      */
     @Request("/")
     @Dispatch("cluster/commands")
     @Action("page")
-    public Map<String, Object> commands(@NonNull Translet translet, String nodeId) {
-        String layout = translet.getParameter("layout");
+    public Map<String, Object> commands(@NonNull Translet translet, String layout, String nodeId) {
         if (!StringUtils.hasText(layout)) {
             layout = "default";
         }
-        return createCommandsModel(layout, nodeId);
+        return createCommandsModel(translet, layout, nodeId);
     }
 
     /**
      * Displays the node commands page as a popup.
      * @param translet the current translet
+     * @param layout the layout name
      * @param nodeId the node ID
      * @return a map of attributes for rendering the view
      */
@@ -89,16 +108,15 @@ public class RemoteCommandsActivity {
     @Dispatch("cluster/commands")
     @Action("page")
     @Hint(type = "layout", value = "layout: popup")
-    public Map<String, Object> commandsPopup(@NonNull Translet translet, String nodeId) {
-        String layout = translet.getParameter("layout");
+    public Map<String, Object> commandsPopup(@NonNull Translet translet, String layout, String nodeId) {
         if (!StringUtils.hasText(layout)) {
             layout = "popup";
         }
-        return createCommandsModel(layout, nodeId);
+        return createCommandsModel(translet, layout, nodeId);
     }
 
     @NonNull
-    private Map<String, Object> createCommandsModel(String layout, String nodeId) {
+    private Map<String, Object> createCommandsModel(@NonNull Translet translet, String layout, String nodeId) {
         String clusterMode = nodeManager.getClusterConfig().getMode();
         List<Map<String, Object>> nodes = nodeConsoleHelper.getNodes(true);
         String targetNodeId = (nodeId != null ? (nodes.stream().anyMatch(n
@@ -114,10 +132,27 @@ public class RemoteCommandsActivity {
         model.put("clusterMode", clusterMode);
         model.put("nodes", nodes);
         model.put("myNodeId", nodeManager.getNodeId());
+        model.put("permissions", createPermissionsMap(translet));
         if (targetNodeId != null) {
             model.put("targetNodeId", targetNodeId);
         }
         return model;
+    }
+
+    @NonNull
+    private Map<String, Boolean> createPermissionsMap(@NonNull Translet translet) {
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY)
+                : null;
+        boolean isSuperAdmin = (userInfo != null && userInfo.hasRole("SUPER_ADMIN"));
+        boolean isDemo = (userInfo != null && userInfo.hasRole("DEMO"));
+        boolean canExecuteCommands = isSuperAdmin || (userInfo != null && userInfo.hasPermission("COMMAND_EXECUTE"));
+
+        Map<String, Boolean> perms = new HashMap<>();
+        perms.put("canExecuteCommands", canExecuteCommands);
+        perms.put("isSuperAdmin", isSuperAdmin);
+        perms.put("isDemo", isDemo);
+        return perms;
     }
 
     /**

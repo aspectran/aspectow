@@ -37,19 +37,19 @@
                     <i class="bi bi-chevron-down small"></i>
                 </a>
                 <div class="collapse" th:classappend="${page.group == 'cluster-menu' ? 'show' : ''}" id="cluster-menu">
-                    <a th:href="@{/cluster/nodes/}" class="nav-link sub" th:classappend="${page.style == 'nodes-page' ? 'active' : ''}"
+                    <a th:href="@{/cluster/nodes/}" class="nav-link sub" data-spa-route="cluster-nodes" th:classappend="${page.style == 'nodes-page' ? 'active' : ''}"
                        th:if="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('ADMIN') || session.USER_INFO.hasRole('DEMO')}">
                         Nodes
                     </a>
-                    <a th:href="@{/cluster/build/}" class="nav-link sub" th:classappend="${page.style == 'build-page' ? 'active' : ''}"
+                    <a th:href="@{/cluster/build/}" class="nav-link sub" data-spa-route="cluster-build" th:classappend="${page.style == 'build-page' ? 'active' : ''}"
                        th:if="${session.USER_INFO.hasPermission('BUILD_VIEW') || session.USER_INFO.hasPermission('BUILD_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}">
                         Build &amp; Deployment
                     </a>
-                    <a th:href="@{/cluster/commands/}" class="nav-link sub" th:classappend="${page.style == 'commands-page' ? 'active' : ''}"
+                    <a th:href="@{/cluster/commands/}" class="nav-link sub" data-spa-route="cluster-commands" th:classappend="${page.style == 'commands-page' ? 'active' : ''}"
                        th:if="${session.USER_INFO.hasPermission('COMMAND_EXECUTE') || session.USER_INFO.hasRole('SUPER_ADMIN')}">
                         Remote Commands
                     </a>
-                    <a th:href="@{/cluster/scheduler/}" class="nav-link sub" th:classappend="${page.style == 'scheduler-page' ? 'active' : ''}"
+                    <a th:href="@{/cluster/scheduler/}" class="nav-link sub" data-spa-route="cluster-scheduler" th:classappend="${page.style == 'scheduler-page' ? 'active' : ''}"
                        th:if="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('ADMIN') || session.USER_INFO.hasRole('DEMO')}">
                         Scheduler Manager
                     </a>
@@ -68,10 +68,10 @@
                     <i class="bi bi-chevron-down small"></i>
                 </a>
                 <div class="collapse" th:classappend="${page.group == 'framework-menu' ? 'show' : ''}" id="framework-menu">
-                    <a th:href="@{/framework/components/}" class="nav-link sub" th:classappend="${page.style == 'components-page' ? 'active' : ''}">
+                    <a th:href="@{/framework/components/}" class="nav-link sub" data-spa-route="framework-components" th:classappend="${page.style == 'components-page' ? 'active' : ''}">
                         Components
                     </a>
-                    <a th:href="@{/framework/anatomy/}" class="nav-link sub" th:classappend="${page.style == 'anatomy-page' ? 'active' : ''}">
+                    <a th:href="@{/framework/anatomy/}" class="nav-link sub" data-spa-route="framework-anatomy" th:classappend="${page.style == 'anatomy-page' ? 'active' : ''}">
                         Anatomy
                     </a>
                 </div>
@@ -337,5 +337,8 @@
         });
     </script>
     <th:block th:replace="~{templates/fragments/base-head :: smart-header-script('#header-bar', '#sidebar.show')}"></th:block>
+    <script type="module">
+        import '@console/shell/console-shell.js';
+    </script>
 </body>
 </html>

@@ -15,6 +15,7 @@
  */
 package com.aspectran.aspectow.console.build;
 
+import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.build.manager.BuildExecutionInfo;
 import com.aspectran.aspectow.console.build.manager.RemoteBuildDeployManager;
 import com.aspectran.aspectow.console.cluster.NodeConsoleHelper;
@@ -72,7 +73,22 @@ public class BuildDeployActivity {
     }
 
     /**
+     * Provides initial metadata and state for the build &amp; deployment view as JSON,
+     * supporting client-side SPA route transitions.
+     * @param translet the current translet
+     * @param nodeId the target node ID
+     * @param executionId optional execution ID to load specific build details
+     * @return a REST response containing initial build &amp; deployment state
+     */
+    @Request("/init")
+    public RestResponse initBuild(@NonNull Translet translet, String nodeId, String executionId) {
+        Map<String, Object> model = createBuildModel(translet, nodeId, executionId);
+        return new SuccessResponse(model).ok();
+    }
+
+    /**
      * Displays the build &amp; deployment dashboard page.
+     * @param translet the current translet
      * @param nodeId the target node ID
      * @param executionId optional execution ID to load specific build details
      * @return a map of attributes for rendering the view
@@ -80,7 +96,12 @@ public class BuildDeployActivity {
     @Request("/")
     @Dispatch("cluster/build")
     @Action("page")
-    public Map<String, Object> buildPage(String nodeId, String executionId) {
+    public Map<String, Object> buildPage(@NonNull Translet translet, String nodeId, String executionId) {
+        return createBuildModel(translet, nodeId, executionId);
+    }
+
+    @NonNull
+    private Map<String, Object> createBuildModel(@NonNull Translet translet, String nodeId, String executionId) {
         String clusterMode = nodeManager.getClusterConfig().getMode();
         List<Map<String, Object>> nodes = nodeConsoleHelper.getNodes(true);
         String targetNodeId = (StringUtils.hasText(nodeId) ? nodeId : null);
@@ -95,6 +116,7 @@ public class BuildDeployActivity {
         model.put("nodes", nodes);
         model.put("allowedScripts", new ArrayList<>(allowedScripts));
         model.put("myNodeId", nodeManager.getNodeId());
+        model.put("permissions", createPermissionsMap(translet));
         if (targetNodeId != null) {
             model.put("targetNodeId", targetNodeId);
         }
@@ -143,6 +165,24 @@ public class BuildDeployActivity {
         }
 
         return model;
+    }
+
+    @NonNull
+    private Map<String, Boolean> createPermissionsMap(@NonNull Translet translet) {
+        UserInfo userInfo = translet.hasSessionAdapter()
+                ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY)
+                : null;
+        boolean isSuperAdmin = (userInfo != null && userInfo.hasRole("SUPER_ADMIN"));
+        boolean isDemo = (userInfo != null && userInfo.hasRole("DEMO"));
+        boolean canExecute = isSuperAdmin || (userInfo != null && userInfo.hasPermission("BUILD_EXECUTE"));
+        boolean canViewBuild = canExecute || (userInfo != null && userInfo.hasPermission("BUILD_VIEW"));
+
+        Map<String, Boolean> perms = new HashMap<>();
+        perms.put("canViewBuild", canViewBuild);
+        perms.put("canExecute", canExecute);
+        perms.put("canShowExecuteControls", canExecute || isDemo);
+        perms.put("isDemo", isDemo);
+        return perms;
     }
 
     /**

@@ -1,0 +1,347 @@
+/*
+ * Copyright (c) 2020-present The Aspectran Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Hybrid App Shell router and lifecycle manager for Aspectow Console.
+ * Intercepts links marked with [data-spa-route] and mounts Vue unit apps
+ * inside #content-area while leaving legacy Thymeleaf links as full navigations.
+ */
+
+const ROUTES = [
+    {
+        id: 'cluster-nodes',
+        pattern: /^\/cluster\/nodes(?:\/popup)?\/?$/,
+        paramNames: [],
+        module: '@console/apps/cluster-nodes-app.js'
+    },
+    {
+        id: 'cluster-build',
+        pattern: /^\/cluster\/build\/?$/,
+        paramNames: [],
+        module: '@console/apps/cluster-build-app.js'
+    },
+    {
+        id: 'cluster-commands',
+        pattern: /^\/cluster\/commands(?:\/popup)?\/?$/,
+        paramNames: [],
+        module: '@console/apps/cluster-commands-app.js'
+    },
+    {
+        id: 'cluster-scheduler',
+        pattern: /^\/cluster\/scheduler\/?$/,
+        paramNames: [],
+        module: '@console/apps/cluster-scheduler-app.js'
+    },
+    {
+        id: 'framework-anatomy',
+        pattern: /^\/framework\/anatomy(?:\/([^/]*))?$/,
+        paramNames: ['contextName'],
+        module: '@console/apps/framework-anatomy-app.js'
+    },
+    {
+        id: 'framework-components',
+        pattern: /^\/framework\/components(?:\/([^/]*))?$/,
+        paramNames: ['contextName'],
+        module: '@console/apps/framework-components-app.js'
+    }
+];
+
+let activeCleanup = null;
+let navigationToken = 0;
+
+function getBasePath() {
+    return typeof CONTEXT_PATH !== 'undefined' ? CONTEXT_PATH : '';
+}
+
+function stripBasePath(pathname) {
+    const basePath = getBasePath();
+    if (basePath && pathname.startsWith(basePath)) {
+        const stripped = pathname.slice(basePath.length);
+        return stripped.startsWith('/') ? stripped : '/' + stripped;
+    }
+    return pathname;
+}
+
+function matchRoute(pathname) {
+    const relativePath = stripBasePath(pathname);
+    for (const route of ROUTES) {
+        const match = relativePath.match(route.pattern);
+        if (match) {
+            const params = {};
+            if (route.paramNames) {
+                route.paramNames.forEach((name, idx) => {
+                    const raw = match[idx + 1];
+                    params[name] = raw ? decodeURIComponent(raw) : '';
+                });
+            }
+            return { route, params };
+        }
+    }
+    return null;
+}
+
+function cleanupBootstrapArtifacts() {
+    if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+        document.querySelectorAll('.modal.show').forEach((modalEl) => {
+            const instance = bootstrap.Modal.getInstance(modalEl);
+            if (instance) {
+                instance.hide();
+            }
+        });
+    }
+    document.querySelectorAll('.modal-backdrop, .tooltip.show, .popover.show').forEach((el) => {
+        el.remove();
+    });
+    document.body.classList.remove('modal-open');
+    document.body.style.removeProperty('overflow');
+    document.body.style.removeProperty('padding-right');
+}
+
+function cleanupActiveApp() {
+    if (typeof activeCleanup === 'function') {
+        try {
+            activeCleanup();
+        } catch (err) {
+            console.error('Error during Vue app cleanup:', err);
+        }
+        activeCleanup = null;
+    }
+    cleanupBootstrapArtifacts();
+}
+
+function getContentContainer() {
+    return document.querySelector('#content-area > .container-fluid');
+}
+
+function prepareMountContainer(preserveInitialState = false) {
+    const container = getContentContainer();
+    if (!container) return null;
+
+    let initialStateScript = null;
+    if (preserveInitialState) {
+        initialStateScript = container.querySelector('#initial-state');
+        if (initialStateScript) {
+            initialStateScript = initialStateScript.cloneNode(true);
+        }
+    }
+
+    container.innerHTML = '';
+    if (initialStateScript) {
+        container.appendChild(initialStateScript);
+    }
+
+    const mountTarget = document.createElement('div');
+    mountTarget.id = 'vue-app-mount';
+    container.appendChild(mountTarget);
+    return mountTarget;
+}
+
+function showLoadingIndicator() {
+    const container = getContentContainer();
+    if (!container) return;
+    container.innerHTML = `
+        <div class="d-flex justify-content-center align-items-center py-5 text-muted">
+            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+            <span>Loading view...</span>
+        </div>
+    `;
+}
+
+function syncBreadcrumb(meta) {
+    const breadcrumb = document.querySelector('#header-bar nav[aria-label="breadcrumb"] ol.breadcrumb');
+    if (!breadcrumb) return;
+
+    const homeItem = breadcrumb.querySelector('li:first-child');
+    breadcrumb.innerHTML = '';
+    if (homeItem) {
+        breadcrumb.appendChild(homeItem);
+    }
+
+    if (meta.groupLabel) {
+        const groupLi = document.createElement('li');
+        groupLi.className = 'breadcrumb-item';
+        groupLi.textContent = meta.groupLabel;
+        breadcrumb.appendChild(groupLi);
+    }
+
+    if (meta.title) {
+        const titleLi = document.createElement('li');
+        titleLi.className = 'breadcrumb-item active';
+        titleLi.setAttribute('aria-current', 'page');
+        titleLi.textContent = meta.title;
+        breadcrumb.appendChild(titleLi);
+    }
+}
+
+function syncSidebar(routeId, meta) {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+
+    sidebar.querySelectorAll('.nav-link.sub').forEach((el) => {
+        el.classList.remove('active');
+    });
+
+    const targetLink = sidebar.querySelector(`a[data-spa-route="${routeId}"]`);
+    if (targetLink) {
+        targetLink.classList.add('active');
+    }
+
+    if (meta.group) {
+        sidebar.querySelectorAll('.nav-group').forEach((groupEl) => {
+            const collapseEl = groupEl.querySelector('.collapse');
+            const toggleLink = groupEl.querySelector(':scope > .nav-link[data-bs-toggle="collapse"]');
+            if (!collapseEl || !toggleLink) return;
+
+            const isTargetGroup = collapseEl.id === meta.group;
+            if (isTargetGroup) {
+                toggleLink.classList.remove('collapsed');
+                toggleLink.classList.add('active');
+                toggleLink.setAttribute('aria-expanded', 'true');
+                collapseEl.classList.add('show');
+            } else {
+                toggleLink.classList.remove('active');
+            }
+        });
+    }
+
+    // Close mobile sidebar after navigation
+    if (window.innerWidth <= 992) {
+        sidebar.classList.remove('show');
+        const overlay = document.getElementById('sidebar-overlay');
+        if (overlay) {
+            overlay.classList.remove('show');
+        }
+    }
+}
+
+function syncShellUi(meta, routeId) {
+    if (!meta) return;
+    if (meta.title) {
+        document.title = meta.title !== 'Aspectow Console'
+            ? `${meta.title} - Aspectow Console`
+            : 'Aspectow Console';
+    }
+    if (meta.style !== undefined) {
+        const isPopup = document.body.classList.contains('popup');
+        document.body.className = isPopup
+            ? (meta.style ? `popup ${meta.style}` : 'popup')
+            : (meta.style || '');
+    }
+    syncBreadcrumb(meta);
+    syncSidebar(routeId, meta);
+}
+
+export async function navigateTo(url, options = {}) {
+    const { pushHistory = true, replace = false, isInitialLoad = false } = options;
+    const parsedUrl = new URL(url, window.location.origin);
+    const matched = matchRoute(parsedUrl.pathname);
+
+    if (!matched) {
+        window.location.href = parsedUrl.href;
+        return;
+    }
+
+    const token = ++navigationToken;
+    const { route, params } = matched;
+
+    cleanupActiveApp();
+    if (!isInitialLoad) {
+        showLoadingIndicator();
+    }
+
+    try {
+        const mod = await import(route.module);
+        if (token !== navigationToken) {
+            return;
+        }
+
+        if (pushHistory) {
+            const method = replace ? 'replaceState' : 'pushState';
+            window.history[method]({ spaRoute: route.id }, '', parsedUrl.href);
+        }
+
+        syncShellUi(mod.meta, route.id);
+
+        const mountEl = prepareMountContainer(isInitialLoad);
+        if (!mountEl) {
+            console.error('Content mount container not found.');
+            return;
+        }
+
+        const routeContext = {
+            basePath: getBasePath(),
+            pathname: parsedUrl.pathname,
+            search: parsedUrl.search,
+            query: Object.fromEntries(parsedUrl.searchParams.entries()),
+            params
+        };
+
+        const cleanup = await mod.mount(mountEl, routeContext);
+        if (token !== navigationToken) {
+            if (typeof cleanup === 'function') {
+                cleanup();
+            }
+            return;
+        }
+        activeCleanup = cleanup;
+    } catch (err) {
+        console.error(`Failed to load SPA route "${route.id}":`, err);
+        const container = getContentContainer();
+        if (container) {
+            container.innerHTML = `
+                <div class="alert alert-danger m-3" role="alert">
+                    <i class="bi bi-exclamation-octagon-fill me-2"></i>
+                    Failed to load view. Please try refreshing the page.
+                </div>
+            `;
+        }
+    }
+}
+
+export function initConsoleShell() {
+    document.addEventListener('click', (e) => {
+        const link = e.target.closest('a[data-spa-route]');
+        if (!link) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === '_blank') {
+            return;
+        }
+        const href = link.getAttribute('href');
+        if (!href || href.startsWith('#') || href.startsWith('javascript:')) {
+            return;
+        }
+        e.preventDefault();
+        navigateTo(link.href, { pushHistory: true });
+    });
+
+    window.addEventListener('popstate', () => {
+        const matched = matchRoute(window.location.pathname);
+        if (matched) {
+            navigateTo(window.location.href, { pushHistory: false });
+        } else {
+            window.location.reload();
+        }
+    });
+
+    if (matchRoute(window.location.pathname)) {
+        navigateTo(window.location.href, { pushHistory: false, isInitialLoad: true });
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initConsoleShell);
+} else {
+    initConsoleShell();
+}
