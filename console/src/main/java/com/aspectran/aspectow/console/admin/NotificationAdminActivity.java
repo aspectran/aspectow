@@ -35,6 +35,7 @@ import com.aspectran.web.activity.response.RestResponse;
 import com.aspectran.web.support.rest.response.FailureResponse;
 import com.aspectran.web.support.rest.response.SuccessResponse;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -68,6 +69,7 @@ public class NotificationAdminActivity {
         this.userService = userService;
     }
 
+    @Nullable
     private UserInfo getCurrentUser(@NonNull Translet translet) {
         return translet.hasSessionAdapter()
                 ? translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY) : null;
@@ -91,6 +93,7 @@ public class NotificationAdminActivity {
         return createViewModel(translet);
     }
 
+    @NonNull
     private Map<String, Object> createViewModel(@NonNull Translet translet) {
         Map<String, Object> model = new HashMap<>();
         model.put("title", "Push & Notifications");

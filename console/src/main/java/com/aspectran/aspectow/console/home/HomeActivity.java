@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 /**
  * Activity for the home page of the Aspectow Management Console.
  */
-@Component("/")
+@Component
 @Profile("[console.ui, console.custom-ui]")
 public class HomeActivity {
 
