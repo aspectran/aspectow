@@ -138,7 +138,7 @@ export function mount(container, routeContext) {
             };
         },
         template: `
-            <div class="group-bar">
+            <div class="group-bar" style="display: none;">
                 <ul class="group tabs flat nav nav-tabs">
                     <li class="tabs-title nav-item">
                         <a class="nav-link">
@@ -148,7 +148,7 @@ export function mount(container, routeContext) {
                     </li>
                 </ul>
             </div>
-            <div class="node-bar">
+            <div class="node-bar" style="display: none;">
                 <ul class="node tabs flat nav nav-tabs">
                     <li class="tabs-title nav-item">
                         <a class="nav-link">
@@ -158,7 +158,7 @@ export function mount(container, routeContext) {
                     </li>
                 </ul>
             </div>
-            <div class="node metrics-bar">
+            <div class="node metrics-bar" style="display: none;">
                 <div class="node-badge">
                     <i class="bi bi-server"></i><span class="number"></span>
                 </div>
@@ -181,14 +181,14 @@ export function mount(container, routeContext) {
                     </div>
                 </div>
             </div>
-            <div class="app-bar">
+            <div class="app-bar" style="display: none;">
                 <ul class="app tabs flat nav nav-tabs">
                     <li class="tabs-title nav-item">
                         <a class="nav-link"><i class="bi bi-box"></i> <span class="title">App 1</span> <i class="indicator bi bi-lightning-charge-fill"></i></a>
                     </li>
                 </ul>
             </div>
-            <div class="dashboard-grid row g-0">
+            <div class="dashboard-grid row g-0" style="display: none;">
                 <div class="col-12 col-lg-6 event-box">
                     <div class="control-bar">
                         <div class="options d-flex align-items-center gap-1">
@@ -353,7 +353,7 @@ export function mount(container, routeContext) {
                     <pre class="console"></pre>
                 </div>
             </div>
-            <div id="appmon-loading-message" class="text-center mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm" style="display: none;">
+            <div id="appmon-loading-message" class="text-center mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm">
                 <div class="d-flex flex-column align-items-center gap-4 text-muted"><span class="spinner-border text-primary"></span><span>Loading Dashboard...</span></div>
             </div>
             <div id="appmon-empty-message" class="text-center mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm" style="display: none;">

@@ -204,7 +204,6 @@ function isPwaOrMobile() {
 /**
  * Common console popup opener.
  * Delegates to smart window.open configured in base-head.html.
- *
  * @param {string} url - Target URL
  * @param {string} [name='consolePopup'] - Window name
  * @param {string} [features] - Window features
