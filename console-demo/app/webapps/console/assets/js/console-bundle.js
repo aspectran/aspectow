@@ -1529,6 +1529,7 @@ const NotificationClient = (function () {
     let unreadCount = 0;
     let hasNewNotification = false;
     let registeredEndpoints = null;
+    let badgeSyncSeq = 0;
 
     function getContextPath() {
         if (typeof CONTEXT_PATH !== 'undefined' && CONTEXT_PATH !== null) {
@@ -1565,6 +1566,7 @@ const NotificationClient = (function () {
     }
 
     function updateBadge(count) {
+        badgeSyncSeq++;
         const newCount = typeof count === 'number' ? count : parseInt(count, 10) || 0;
         if (newCount > unreadCount) {
             hasNewNotification = true;
@@ -1583,10 +1585,14 @@ const NotificationClient = (function () {
     }
 
     function refreshUnreadCount() {
+        const requestSeq = ++badgeSyncSeq;
         const ctx = getContextPath();
         fetch(ctx + '/notification/count?_=' + Date.now(), { cache: 'no-store' })
             .then(res => res.json())
             .then(res => {
+                if (requestSeq !== badgeSyncSeq) {
+                    return;
+                }
                 if (res && res.data && typeof res.data.unreadCount !== 'undefined') {
                     updateBadge(res.data.unreadCount);
                 }
@@ -2172,19 +2178,27 @@ const NotificationClient = (function () {
     function clearHistory() {
         if (!confirm('Are you sure you want to clear all notification history?')) return;
 
+        hasNewNotification = false;
+        updateBadge(0);
         const ctx = getContextPath();
         fetch(ctx + '/notification/clear', { method: 'POST' })
-            .then(() => {
+            .then(res => {
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status);
+                }
                 hasNewNotification = false;
                 updateBadge(0);
                 const listContainer = document.getElementById('notif-history-list');
                 const emptyNotice = document.getElementById('notif-history-empty');
-                if (listContainer) listContainer.innerHTML = '';
-                listContainer.classList.add('d-none');
+                if (listContainer) {
+                    listContainer.innerHTML = '';
+                    listContainer.classList.add('d-none');
+                }
                 if (emptyNotice) emptyNotice.classList.remove('d-none');
                 setTimeout(hideModal, 500);
             })
             .catch(err => {
+                refreshUnreadCount();
                 alert('Failed to clear notification history: ' + err.message);
             });
     }
