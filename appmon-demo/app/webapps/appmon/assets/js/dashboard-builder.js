@@ -19,7 +19,7 @@
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-11-07
+ * @last-modified 2026-12-10
  */
 class DashboardBuilder {
     constructor(options = {}) {
@@ -51,9 +51,11 @@ class DashboardBuilder {
         this.currentBaseDate = dayjs();
         this.consoleWideMode = false;
         this.observers = [];
+        this.destroyed = false;
     }
 
     build(baseUrl, appsToSubscribe, nodeToSubscribe) {
+        this.destroyed = false;
         this.baseUrl = baseUrl;
         this.appsToSubscribe = appsToSubscribe;
         this.nodeToSubscribe = nodeToSubscribe;
@@ -925,8 +927,8 @@ class DashboardBuilder {
                 popup.focus();
             }
         });
-        $(document).off("click", ".session-box .status-panel")
-            .on("click", ".session-box .status-panel", function(e) {
+        $(document).off("click.appmonDashboard", ".session-box .status-panel")
+            .on("click.appmonDashboard", ".session-box .status-panel", function(e) {
                 if ($(e.target).closest(".uptime, .stat-card").length) return;
 
                 const $panel = $(this);
@@ -939,8 +941,8 @@ class DashboardBuilder {
                     $panel.removeClass("expanded");
                 }
             });
-        $(document).off("click", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)")
-            .on("click", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)", (e) => {
+        $(document).off("click.appmonDashboard", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)")
+            .on("click.appmonDashboard", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)", (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 const $card = $(e.currentTarget);
@@ -959,8 +961,8 @@ class DashboardBuilder {
                     viewer.toggleSessionTableView($sessionBox);
                 }
             });
-        $(document).off("keydown.sessionTable")
-            .on("keydown.sessionTable", (e) => {
+        $(document).off("keydown.sessionTable.appmonDashboard")
+            .on("keydown.sessionTable.appmonDashboard", (e) => {
                 if (e.key === "Escape") {
                     $(".session-box.is-table-view").each((_, el) => {
                         const $box = $(el);
@@ -973,14 +975,14 @@ class DashboardBuilder {
                     });
                 }
             });
-        $(document).off("click", ".session-box .status-panel .uptime")
-            .on("click", ".session-box .status-panel .uptime", (e) => {
+        $(document).off("click.appmonDashboard", ".session-box .status-panel .uptime")
+            .on("click.appmonDashboard", ".session-box .status-panel .uptime", (e) => {
                 e.preventDefault();
                 this.uptimeMode = (this.uptimeMode === "uptime" ? "since" : "uptime");
                 this.renderUptime();
             });
-        $(document).off("click", ".session-box .session-node-filter .btn")
-            .on("click", ".session-box .session-node-filter .btn", (e) => {
+        $(document).off("click.appmonDashboard", ".session-box .session-node-filter .btn")
+            .on("click.appmonDashboard", ".session-box .session-node-filter .btn", (e) => {
                 const $btn = $(e.currentTarget);
                 const $filter = $btn.closest(".session-node-filter");
                 const $sessionBox = $btn.closest(".session-box");
@@ -996,8 +998,8 @@ class DashboardBuilder {
                     this.groupViewers[groupId].setSessionFilter(appId, eventId, nodeId);
                 }
             });
-        $(document).off("click", ".session-box ul.sessions li")
-            .on("click", ".session-box ul.sessions li", function() {
+        $(document).off("click.appmonDashboard", ".session-box ul.sessions li")
+            .on("click.appmonDashboard", ".session-box ul.sessions li", function() {
                 $(this).toggleClass("designated");
             });
         $(".console-box .tailing-switch").off("click").on("click", (e) => {
@@ -1103,12 +1105,12 @@ class DashboardBuilder {
                 this.clients[nodeIndex].loadPrevious(appId, logId, loadedLines, this.nodes[nodeIndex].id);
             }
         });
-        $(window).off("resize").on("resize", () => {
+        $(window).off("resize.appmonDashboard").on("resize.appmonDashboard", () => {
             this.viewers.forEach(v => v.updateCanvasWidth());
             Object.values(this.groupViewers).forEach(v => v.updateCanvasWidth());
         });
-        $(document).off("visibilitychange").on("visibilitychange", () => {
-            if (!document.hidden) {
+        $(document).off("visibilitychange.appmonDashboard").on("visibilitychange.appmonDashboard", () => {
+            if (!document.hidden && !this.destroyed) {
                 this.viewers.forEach(v => {
                     v.resetCurrentActivityCounts();
                 });
@@ -1122,8 +1124,8 @@ class DashboardBuilder {
                 });
             }
         });
-        $(document).off("click.metricPopover", ".metrics-bar .metric.available")
-            .on("click.metricPopover", ".metrics-bar .metric.available", (e) => {
+        $(document).off("click.metricPopover.appmonDashboard", ".metrics-bar .metric.available")
+            .on("click.metricPopover.appmonDashboard", ".metrics-bar .metric.available", (e) => {
                 e.stopPropagation();
                 const $metric = $(e.currentTarget);
                 const nodeIndex = $metric.data("node-index");
@@ -1132,19 +1134,19 @@ class DashboardBuilder {
                 const nodeId = node ? node.id : null;
                 this.metricsViewer.toggleMetricPopover(exporterKey, $metric, nodeId);
             });
-        $(document).off("click.metricPopoverClose", "#metric-popover .btn-close-popover")
-            .on("click.metricPopoverClose", "#metric-popover .btn-close-popover", (e) => {
+        $(document).off("click.metricPopoverClose.appmonDashboard", "#metric-popover .btn-close-popover")
+            .on("click.metricPopoverClose.appmonDashboard", "#metric-popover .btn-close-popover", (e) => {
                 e.stopPropagation();
                 this.metricsViewer.hideMetricPopover();
             });
-        $(document).off("click.metricPopoverOutside")
-            .on("click.metricPopoverOutside", (e) => {
+        $(document).off("click.metricPopoverOutside.appmonDashboard")
+            .on("click.metricPopoverOutside.appmonDashboard", (e) => {
                 if (!$(e.target).closest("#metric-popover, .metrics-bar .metric.available").length) {
                     this.metricsViewer.hideMetricPopover();
                 }
             });
-        $(document).off("keydown.metricPopover")
-            .on("keydown.metricPopover", (e) => {
+        $(document).off("keydown.metricPopover.appmonDashboard")
+            .on("keydown.metricPopover.appmonDashboard", (e) => {
                 if (e.key === "Escape") {
                     this.metricsViewer.hideMetricPopover();
                 }
@@ -1376,6 +1378,9 @@ class DashboardBuilder {
 
         this.refreshTimer = setTimeout(() => {
             this.refreshTimer = null;
+            if (this.destroyed) {
+                return;
+            }
             const refreshWithLogs = this.pendingRefreshWithLogs;
             this.pendingRefreshWithLogs = false;
 
@@ -1406,7 +1411,7 @@ class DashboardBuilder {
                 }
             } else {
                 const selectedNode = this.nodes.find(n => n.id === selectedNodeId);
-                if (selectedNode) {
+                if (selectedNode && this.viewers[selectedNode.index]) {
                     this.viewers[selectedNode.index].setLoading(appId, true);
                     if (refreshWithLogs) this.clearConsole(selectedNode.index);
                     const nodeOptions = [...options];
@@ -1843,6 +1848,9 @@ class DashboardBuilder {
     }
 
     destroy() {
+        this.destroyed = true;
+        $(document).off(".appmonDashboard");
+        $(window).off(".appmonDashboard");
         if (this.currentAjax) {
             this.currentAjax.abort();
             this.currentAjax = null;
@@ -1864,6 +1872,9 @@ class DashboardBuilder {
             }
         });
         this.groupViewers = {};
+        this.nodes = [];
+        this.apps = [];
+        this.groups = [];
         if (Array.isArray(this.observers)) {
             this.observers.forEach((observer) => observer.disconnect());
             this.observers = [];
