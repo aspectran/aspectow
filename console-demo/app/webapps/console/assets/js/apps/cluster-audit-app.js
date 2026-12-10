@@ -451,17 +451,14 @@ export function mount(container, routeContext = {}) {
             };
         },
         template: `
-            <div v-if="loading" class="d-flex justify-content-center align-items-center p-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading Audit Trail...
-            </div>
-            <div v-else-if="loadError" class="alert alert-danger m-3">
+            <div v-if="!loading && loadError" class="alert alert-danger m-3">
                 <i class="bi bi-exclamation-triangle me-2"></i>{{ loadError }}
             </div>
-            <div v-else-if="!canViewAudit" class="alert alert-danger my-4">
+            <div v-else-if="!loading && !canViewAudit" class="alert alert-danger my-4">
                 <h4 class="alert-heading"><i class="bi bi-exclamation-triangle-fill"></i> Access Denied</h4>
                 <p class="mb-0">You do not have permission to access this page.</p>
             </div>
-            <div v-else>
+            <div v-else-if="!loading">
                 <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3 mb-3">
                     <div>
                         <h3 v-if="layout !== 'popup'" class="fw-bold mb-1">Build &amp; Deployment Audit Trail</h3>

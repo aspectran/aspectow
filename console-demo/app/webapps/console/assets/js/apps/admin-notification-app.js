@@ -456,13 +456,10 @@ export function mount(container, routeContext = {}) {
             };
         },
         template: `
-            <div v-if="loading" class="d-flex justify-content-center align-items-center p-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading Push &amp; Notifications...
-            </div>
-            <div v-else-if="loadError" class="alert alert-danger m-3">
+            <div v-if="!loading && loadError" class="alert alert-danger m-3">
                 <i class="bi bi-exclamation-triangle me-2"></i>{{ loadError }}
             </div>
-            <div v-else>
+            <div v-else-if="!loading">
                 <!-- Header -->
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
                     <div>

@@ -138,13 +138,10 @@ export function mount(container, routeContext = {}) {
             };
         },
         template: `
-            <div v-if="loading" class="d-flex justify-content-center align-items-center p-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading Console...
-            </div>
-            <div v-else-if="loadError" class="alert alert-danger m-3">
+            <div v-if="!loading && loadError" class="alert alert-danger m-3">
                 <i class="bi bi-exclamation-triangle me-2"></i>{{ loadError }}
             </div>
-            <div v-else>
+            <div v-else-if="!loading">
                 <div class="mb-4">
                     <h2 class="fw-bold mb-1">Aspectow <span class="text-nowrap">Management Console</span></h2>
                     <p class="text-muted">Welcome to the central control system for your Aspectran application.</p>

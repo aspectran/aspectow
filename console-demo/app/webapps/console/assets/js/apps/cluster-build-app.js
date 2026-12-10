@@ -1136,15 +1136,11 @@ export function mount(container, routeContext) {
             };
         },
         template: `
-            <div v-if="loading" class="text-center py-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-                Loading Build &amp; Deployment...
-            </div>
-            <div v-else-if="!permissions.canViewBuild" class="alert alert-danger my-4">
+            <div v-if="!loading && !permissions.canViewBuild" class="alert alert-danger my-4">
                 <h4 class="alert-heading"><i class="bi bi-exclamation-triangle-fill"></i> Access Denied</h4>
                 <p class="mb-0">You do not have permission to access this page.</p>
             </div>
-            <template v-else>
+            <template v-else-if="!loading">
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
                     <div>
                         <div class="d-flex align-items-center gap-2 mb-1">

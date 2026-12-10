@@ -157,13 +157,10 @@ export function mount(container) {
             };
         },
         template: `
-            <div v-if="loading" class="d-flex justify-content-center align-items-center p-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading APON Converter...
-            </div>
-            <div v-else-if="loadError" class="alert alert-danger m-3">
+            <div v-if="!loading && loadError" class="alert alert-danger m-3">
                 <i class="bi bi-exclamation-triangle me-2"></i>{{ loadError }}
             </div>
-            <div v-else>
+            <div v-else-if="!loading">
                 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-md-start gap-3 mb-3">
                     <h3 class="fw-bold mb-0"><i class="bi bi-arrow-left-right me-2"></i> APON Converter</h3>
                     <div class="d-flex justify-content-end align-items-center gap-2">

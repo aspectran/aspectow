@@ -477,11 +477,7 @@ export function mount(container, routeContext) {
             };
         },
         template: `
-            <div v-if="loading" class="text-center py-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-                Loading Vault...
-            </div>
-            <template v-else>
+            <template v-if="!loading">
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
                     <div class="d-flex justify-content-between align-items-start">
                         <div>

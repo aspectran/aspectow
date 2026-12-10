@@ -668,15 +668,11 @@ export function mount(container, routeContext) {
             };
         },
         template: `
-            <div v-if="loading" class="text-center py-5 text-muted">
-                <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-                Loading Remote Commands...
-            </div>
-            <div v-else-if="!permissions.canExecuteCommands" class="alert alert-danger my-4">
+            <div v-if="!loading && !permissions.canExecuteCommands" class="alert alert-danger my-4">
                 <h4 class="alert-heading"><i class="bi bi-exclamation-triangle-fill"></i> Access Denied</h4>
                 <p class="mb-0">You do not have permission to access this page.</p>
             </div>
-            <template v-else>
+            <template v-else-if="!loading">
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
                     <div>
                         <h3 v-if="!isPopup" class="fw-bold mb-1">Remote Commands</h3>

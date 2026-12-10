@@ -1,13 +1,15 @@
 /**
  * Aspectow Console Service Worker
  *
- * Implements caching strategies optimized for management console applications:
- * - Static assets (CSS, JS, Fonts, Images): Stale-While-Revalidate
- * - HTML Pages: Network-First (always prefer real-time server rendering)
- * - Dynamic APIs, Commands, and WebSockets: Network-Only (never cached)
+ * Implements caching strategies optimized for Hybrid App Shell & Thymeleaf SSR management consoles:
+ * - External CDN assets: Stale-While-Revalidate
+ * - Local App Shell & static assets (/assets/, JS, CSS, Fonts, Images): Network-First
+ *   (ensures ES module & bundle versions always stay in sync with server-rendered HTML)
+ * - HTML Pages: Network-First with redirect, no-store, and /auth/ guards
+ * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v24';
+const CACHE_NAME = 'aspectow-console-v25';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -19,7 +21,7 @@ const PRECACHE_URLS = [
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/bootstrap@5.3.9/css/aspectran.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css',
     'https://code.jquery.com/jquery-3.7.1.min.js',
-    'https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js',
+    'https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js',
     'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/utc.js',
@@ -55,42 +57,81 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-    if (event.data && event.data.type === 'SKIP_WAITING') {
+    if (!event.data) {
+        return;
+    }
+    if (event.data.type === 'SKIP_WAITING') {
         self.skipWaiting();
+    } else if (event.data.type === 'CLEAR_HTML_CACHE') {
+        event.waitUntil(clearHtmlCache());
     }
 });
+
+async function clearHtmlCache() {
+    const cache = await caches.open(CACHE_NAME);
+    const requests = await cache.keys();
+    await Promise.all(
+        requests.map(async (req) => {
+            const res = await cache.match(req);
+            if (!res) {
+                return;
+            }
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (contentType.includes('text/html') || req.mode === 'navigate') {
+                await cache.delete(req);
+            }
+        })
+    );
+}
+
+function isCacheableHtmlResponse(response) {
+    if (!response || response.status !== 200 || response.redirected) {
+        return false;
+    }
+    const cacheControl = (response.headers.get('cache-control') || '').toLowerCase();
+    if (cacheControl.includes('no-store')) {
+        return false;
+    }
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    return contentType.includes('text/html');
+}
 
 self.addEventListener('fetch', (event) => {
     const request = event.request;
     const url = new URL(request.url);
 
-    // Bypass non-GET requests or WebSocket connections
-    if (request.method !== 'GET' || url.protocol.startsWith('ws')) {
+    // Bypass non-GET requests, WebSocket connections, and service worker script itself
+    if (request.method !== 'GET' || url.protocol.startsWith('ws') || url.pathname.endsWith('/sw.js')) {
         return;
     }
 
-    // Bypass dynamic data endpoints (APIs, JSON responses, command executions)
+    // Clear cached session-bound HTML pages on logout and bypass caching
+    if (url.pathname.includes('/auth/logout')) {
+        event.waitUntil(clearHtmlCache());
+        return;
+    }
+
+    // Bypass dynamic data endpoints (APIs, JSON responses, command executions, auth pages)
     const acceptHeader = request.headers.get('accept') || '';
     if (
         url.pathname.includes('/api/') ||
         url.pathname.includes('/command/') ||
+        url.pathname.includes('/auth/') ||
         acceptHeader.includes('application/json') ||
         acceptHeader.includes('text/event-stream')
     ) {
         return;
     }
 
-    // Strategy 1: Static assets (CDN or /assets/ or static extensions) -> Stale-While-Revalidate
-    const isStaticAsset = (
+    // Strategy 1: External CDN assets -> Stale-While-Revalidate
+    const isCdnAsset = (
         url.hostname.includes('jsdelivr.net') ||
         url.hostname.includes('jquery.com') ||
         url.hostname.includes('googleapis.com') ||
-        url.hostname.includes('gstatic.com') ||
-        url.pathname.includes('/assets/') ||
-        /\.(?:css|js|woff2?|ttf|eot|svg|png|jpg|jpeg|gif|ico|webp)$/i.test(url.pathname)
+        url.hostname.includes('gstatic.com')
     );
 
-    if (isStaticAsset) {
+    if (isCdnAsset) {
         event.respondWith(
             caches.open(CACHE_NAME).then((cache) => {
                 return cache.match(request).then((cachedResponse) => {
@@ -108,12 +149,35 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Strategy 2: HTML Page Navigation -> Network-First (realtime content first, fallback to cached shell)
+    // Strategy 2: Local App Shell & static assets -> Network-First
+    // Prevents HTML/JS version mismatch across deployments while preserving offline fallback
+    const isLocalStaticAsset = (
+        url.origin === self.location.origin && (
+            url.pathname.includes('/assets/') ||
+            /\.(?:css|js|woff2?|ttf|eot|svg|png|jpg|jpeg|gif|ico|webp)$/i.test(url.pathname)
+        )
+    );
+
+    if (isLocalStaticAsset) {
+        event.respondWith(
+            fetch(request).then((networkResponse) => {
+                if (networkResponse && networkResponse.status === 200 && !networkResponse.redirected) {
+                    const responseClone = networkResponse.clone();
+                    caches.open(CACHE_NAME).then((cache) => {
+                        cache.put(request, responseClone);
+                    });
+                }
+                return networkResponse;
+            }).catch(() => caches.match(request))
+        );
+        return;
+    }
+
+    // Strategy 3: HTML Page Navigation -> Network-First (realtime content first, fallback to cached shell)
     if (request.mode === 'navigate' || acceptHeader.includes('text/html')) {
         event.respondWith(
             fetch(request).then((networkResponse) => {
-                // If ok, update page cache
-                if (networkResponse && networkResponse.status === 200) {
+                if (isCacheableHtmlResponse(networkResponse)) {
                     const responseClone = networkResponse.clone();
                     caches.open(CACHE_NAME).then((cache) => {
                         cache.put(request, responseClone);
