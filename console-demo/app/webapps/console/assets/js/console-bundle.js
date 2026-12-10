@@ -1602,6 +1602,59 @@ const NotificationClient = (function () {
         }
     }
 
+    let lastPushKey = null;
+
+    function handleServiceWorkerMessage(msg) {
+        if (!msg) {
+            return;
+        }
+        if (msg.type === 'PUSH_NOTIFICATION_RECEIVED') {
+            const payload = msg.data;
+            const pushKey = payload
+                ? `${payload.notificationId || ''}:${payload.tag || ''}:${payload.unreadCount ?? ''}`
+                : '';
+            if (pushKey && pushKey === lastPushKey) {
+                return;
+            }
+            lastPushKey = pushKey;
+            setTimeout(() => {
+                if (lastPushKey === pushKey) {
+                    lastPushKey = null;
+                }
+            }, 2000);
+
+            console.log('[NotificationClient] Realtime push notification received:', msg);
+            hasNewNotification = true;
+            if (payload && typeof payload.unreadCount === 'number') {
+                updateBadge(payload.unreadCount);
+            } else {
+                // Optimistically increment badge count immediately on push arrival
+                updateBadge(Math.max(1, unreadCount + 1));
+                refreshUnreadCount();
+            }
+            animateBell();
+            const modal = document.getElementById('notificationModal');
+            if (modal && modal.classList.contains('show')) {
+                loadHistory(true);
+            }
+        } else if (msg.type === 'UNREAD_COUNT_UPDATED') {
+            if (typeof msg.unreadCount === 'number') {
+                updateBadge(msg.unreadCount);
+                if (msg.unreadCount === 0) {
+                    hasNewNotification = false;
+                }
+            } else {
+                refreshUnreadCount();
+            }
+            const modal = document.getElementById('notificationModal');
+            if (modal && modal.classList.contains('show')) {
+                loadHistory(true);
+            }
+        } else if (msg.type === 'REFRESH_UNREAD_COUNT') {
+            refreshUnreadCount();
+        }
+    }
+
     function init() {
         const notifBtn = document.getElementById('notif-btn');
         if (!notifBtn) {
@@ -1611,41 +1664,7 @@ const NotificationClient = (function () {
 
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.addEventListener('message', (event) => {
-                if (!event.data) {
-                    return;
-                }
-                if (event.data.type === 'PUSH_NOTIFICATION_RECEIVED') {
-                    console.log('[NotificationClient] Realtime push notification received:', event.data);
-                    hasNewNotification = true;
-                    const payload = event.data.data;
-                    if (payload && typeof payload.unreadCount === 'number') {
-                        updateBadge(payload.unreadCount);
-                    } else {
-                        // Optimistically increment badge count immediately on push arrival
-                        updateBadge(Math.max(1, unreadCount + 1));
-                        refreshUnreadCount();
-                    }
-                    animateBell();
-                    const modal = document.getElementById('notificationModal');
-                    if (modal && modal.classList.contains('show')) {
-                        loadHistory(true);
-                    }
-                } else if (event.data.type === 'UNREAD_COUNT_UPDATED') {
-                    if (typeof event.data.unreadCount === 'number') {
-                        updateBadge(event.data.unreadCount);
-                        if (event.data.unreadCount === 0) {
-                            hasNewNotification = false;
-                        }
-                    } else {
-                        refreshUnreadCount();
-                    }
-                    const modal = document.getElementById('notificationModal');
-                    if (modal && modal.classList.contains('show')) {
-                        loadHistory(true);
-                    }
-                } else if (event.data.type === 'REFRESH_UNREAD_COUNT') {
-                    refreshUnreadCount();
-                }
+                handleServiceWorkerMessage(event.data);
             });
 
             navigator.serviceWorker.ready
@@ -1655,6 +1674,13 @@ const NotificationClient = (function () {
                 .catch((e) => {
                     console.warn('[NotificationClient] Service worker not ready:', e);
                 });
+        }
+
+        if (typeof BroadcastChannel !== 'undefined') {
+            const channel = new BroadcastChannel('aspectow-notification');
+            channel.addEventListener('message', (event) => {
+                handleServiceWorkerMessage(event.data);
+            });
         }
 
         // Tab focus / visibility / iOS PWA resume & bfcache restore

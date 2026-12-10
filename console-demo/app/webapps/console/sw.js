@@ -9,7 +9,8 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v28';
+const CACHE_NAME = 'aspectow-console-v29';
+const NOTIF_CHANNEL_NAME = 'aspectow-notification';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -252,11 +253,17 @@ self.addEventListener('push', (event) => {
 
     const broadcastPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         .then((clientList) => {
+            const msg = {
+                type: 'PUSH_NOTIFICATION_RECEIVED',
+                data: data
+            };
             for (const client of clientList) {
-                client.postMessage({
-                    type: 'PUSH_NOTIFICATION_RECEIVED',
-                    data: data
-                });
+                client.postMessage(msg);
+            }
+            if (typeof BroadcastChannel !== 'undefined') {
+                const channel = new BroadcastChannel(NOTIF_CHANNEL_NAME);
+                channel.postMessage(msg);
+                channel.close();
             }
         })
         .catch((err) => console.error('[SW] broadcast error:', err));
@@ -308,11 +315,17 @@ function markNotificationAsRead(notificationId) {
             }
             return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
                 .then((clientList) => {
+                    const msg = {
+                        type: 'UNREAD_COUNT_UPDATED',
+                        unreadCount: unreadCount
+                    };
                     for (const client of clientList) {
-                        client.postMessage({
-                            type: 'UNREAD_COUNT_UPDATED',
-                            unreadCount: unreadCount
-                        });
+                        client.postMessage(msg);
+                    }
+                    if (typeof BroadcastChannel !== 'undefined') {
+                        const channel = new BroadcastChannel(NOTIF_CHANNEL_NAME);
+                        channel.postMessage(msg);
+                        channel.close();
                     }
                 });
         })
