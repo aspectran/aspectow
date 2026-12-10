@@ -9,8 +9,9 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v29';
-const NOTIF_CHANNEL_NAME = 'aspectow-notification';
+const CACHE_NAME = 'aspectow-console-v30';
+const NOTIF_IDB_NAME = 'aspectow-notification-db';
+const NOTIF_IDB_STORE = 'push-state';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -194,6 +195,44 @@ self.addEventListener('fetch', (event) => {
 
 // --- Web Push & Notification Handlers ---
 
+function savePushStateToIdb(state) {
+    if (typeof indexedDB === 'undefined') {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        try {
+            const request = indexedDB.open(NOTIF_IDB_NAME, 1);
+            request.onupgradeneeded = (event) => {
+                const db = event.target.result;
+                if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
+                    db.createObjectStore(NOTIF_IDB_STORE);
+                }
+            };
+            request.onsuccess = (event) => {
+                const db = event.target.result;
+                try {
+                    const tx = db.transaction(NOTIF_IDB_STORE, 'readwrite');
+                    tx.objectStore(NOTIF_IDB_STORE).put(state, 'latest');
+                    tx.oncomplete = () => {
+                        db.close();
+                        resolve();
+                    };
+                    tx.onerror = () => {
+                        db.close();
+                        resolve();
+                    };
+                } catch (e) {
+                    db.close();
+                    resolve();
+                }
+            };
+            request.onerror = () => resolve();
+        } catch (e) {
+            resolve();
+        }
+    });
+}
+
 function updateAppBadge(unreadCount) {
     if (!self.navigator || typeof self.navigator.setAppBadge !== 'function') {
         return Promise.resolve();
@@ -251,6 +290,14 @@ self.addEventListener('push', (event) => {
 
     const badgePromise = updateAppBadge(data.unreadCount);
 
+    const idbPromise = savePushStateToIdb({
+        type: 'PUSH_NOTIFICATION_RECEIVED',
+        unreadCount: (typeof data.unreadCount === 'number') ? data.unreadCount : null,
+        notificationId: data.notificationId || null,
+        tag: data.tag || null,
+        timestamp: Date.now()
+    });
+
     const broadcastPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         .then((clientList) => {
             const msg = {
@@ -260,15 +307,10 @@ self.addEventListener('push', (event) => {
             for (const client of clientList) {
                 client.postMessage(msg);
             }
-            if (typeof BroadcastChannel !== 'undefined') {
-                const channel = new BroadcastChannel(NOTIF_CHANNEL_NAME);
-                channel.postMessage(msg);
-                channel.close();
-            }
         })
         .catch((err) => console.error('[SW] broadcast error:', err));
 
-    event.waitUntil(Promise.all([notifyPromise, badgePromise, broadcastPromise]));
+    event.waitUntil(Promise.all([notifyPromise, badgePromise, idbPromise, broadcastPromise]));
 });
 
 function resolveTargetUrl(targetUrl) {
@@ -313,7 +355,13 @@ function markNotificationAsRead(notificationId) {
             if (typeof unreadCount !== 'number') {
                 return;
             }
-            return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+            const idbUpdate = savePushStateToIdb({
+                type: 'UNREAD_COUNT_UPDATED',
+                unreadCount: unreadCount,
+                notificationId: notificationId,
+                timestamp: Date.now()
+            });
+            const clientBroadcast = self.clients.matchAll({ type: 'window', includeUncontrolled: true })
                 .then((clientList) => {
                     const msg = {
                         type: 'UNREAD_COUNT_UPDATED',
@@ -322,12 +370,8 @@ function markNotificationAsRead(notificationId) {
                     for (const client of clientList) {
                         client.postMessage(msg);
                     }
-                    if (typeof BroadcastChannel !== 'undefined') {
-                        const channel = new BroadcastChannel(NOTIF_CHANNEL_NAME);
-                        channel.postMessage(msg);
-                        channel.close();
-                    }
                 });
+            return Promise.all([idbUpdate, clientBroadcast]);
         })
         .catch((err) => {
             console.warn('[SW] Failed to mark notification as read on click:', err);
