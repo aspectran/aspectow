@@ -29,8 +29,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -202,11 +204,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
         int sentCount = 0;
         if (webPushManager != null && isWebPushEnabled()) {
+            long unreadCount = notificationMapper.getUnreadNotificationCount(userId);
             String payloadJson = buildPayloadJson(
                     "Aspectow Console",
                     "Test notification received successfully!",
                     "./",
-                    "test-alert"
+                    "test-alert",
+                    unreadCount
             );
 
             for (PushSubscription sub : subscriptions) {
@@ -314,17 +318,19 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     private void sendWebPushes(@NonNull List<PushSubscription> targetsToSend,
                                String title, String message, String targetUrl, String category) {
-        String payloadJson = buildPayloadJson(
-                title,
-                message,
-                targetUrl,
-                category != null ? category.toLowerCase() : "default"
-        );
+        String tag = (category != null ? category.toLowerCase() : "default");
+        Map<Long, Long> unreadCounts = fetchUnreadCounts(targetsToSend);
+        Map<Long, String> payloadByUser = new HashMap<>();
         List<String> successEndpoints = new ArrayList<>();
         List<String> expiredEndpoints = new ArrayList<>();
 
         for (PushSubscription sub : targetsToSend) {
             try {
+                Long uid = sub.getUserId();
+                String payloadJson = payloadByUser.computeIfAbsent(uid, id -> {
+                    Long count = (id != null ? unreadCounts.get(id) : null);
+                    return buildPayloadJson(title, message, targetUrl, tag, count);
+                });
                 int status = webPushManager.sendPushNotification(sub, payloadJson);
                 if (status >= 200 && status < 300) {
                     successEndpoints.add(sub.getEndpoint());
@@ -433,16 +439,18 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             return 0;
         }
 
-        String payload = buildPayloadJson(
-                finalTitle,
-                finalMessage,
-                "./",
-                "aspectow-admin-test-" + System.currentTimeMillis()
-        );
+        Map<Long, Long> unreadCounts = fetchUnreadCounts(subscriptions);
+        Map<Long, String> payloadByUser = new HashMap<>();
+        String tag = "aspectow-admin-test-" + System.currentTimeMillis();
 
         int sentCount = 0;
         for (PushSubscription sub : subscriptions) {
             try {
+                Long uid = sub.getUserId();
+                String payload = payloadByUser.computeIfAbsent(uid, id -> {
+                    Long count = (id != null ? unreadCounts.get(id) : null);
+                    return buildPayloadJson(finalTitle, finalMessage, "./", tag, count);
+                });
                 int status = webPushManager.sendPushNotification(sub, payload);
                 if (status >= 200 && status < 300) {
                     Instant now = Instant.now();
@@ -498,11 +506,19 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             }
         }
 
+        Long unreadCount = null;
+        if (sub.getUserId() != null) {
+            try {
+                unreadCount = executeInActivity(() -> notificationMapper.getUnreadNotificationCount(sub.getUserId()));
+            } catch (Exception ignored) {
+            }
+        }
         String payload = buildPayloadJson(
                 title,
                 message,
                 "./",
-                "aspectow-device-ping-" + System.currentTimeMillis()
+                "aspectow-device-ping-" + System.currentTimeMillis(),
+                unreadCount
         );
 
         try {
@@ -574,15 +590,44 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         };
     }
 
-    private @NonNull String buildPayloadJson(String title, String body, String targetUrl, String tag) {
-        return "{" +
-                "\"title\":\"" + escapeJson(title) + "\"," +
-                "\"body\":\"" + escapeJson(body) + "\"," +
-                "\"icon\":\"./assets/icons/icon-192x192.png\"," +
-                "\"badge\":\"./assets/icons/icon-192x192.png\"," +
-                "\"targetUrl\":\"" + escapeJson(targetUrl != null ? targetUrl : "./") + "\"," +
-                "\"tag\":\"" + escapeJson(tag != null ? tag : "aspectow-notification") + "\"" +
-                "}";
+    private @NonNull Map<Long, Long> fetchUnreadCounts(@NonNull List<PushSubscription> subscriptions) {
+        Set<Long> userIds = new HashSet<>();
+        for (PushSubscription sub : subscriptions) {
+            if (sub.getUserId() != null) {
+                userIds.add(sub.getUserId());
+            }
+        }
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        try {
+            return executeInActivity(() -> {
+                Map<Long, Long> counts = new HashMap<>();
+                for (Long uid : userIds) {
+                    counts.put(uid, notificationMapper.getUnreadNotificationCount(uid));
+                }
+                return counts;
+            });
+        } catch (Exception e) {
+            logger.warn("Failed to query unread notification counts for push payloads: {}", e.getMessage());
+            return Collections.emptyMap();
+        }
+    }
+
+    private @NonNull String buildPayloadJson(String title, String body, String targetUrl, String tag, Long unreadCount) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{");
+        sb.append("\"title\":\"").append(escapeJson(title)).append("\",");
+        sb.append("\"body\":\"").append(escapeJson(body)).append("\",");
+        sb.append("\"icon\":\"./assets/icons/icon-192x192.png\",");
+        sb.append("\"badge\":\"./assets/icons/icon-192x192.png\",");
+        sb.append("\"targetUrl\":\"").append(escapeJson(targetUrl != null ? targetUrl : "./")).append("\",");
+        sb.append("\"tag\":\"").append(escapeJson(tag != null ? tag : "aspectow-notification")).append("\"");
+        if (unreadCount != null) {
+            sb.append(",\"unreadCount\":").append(Math.max(0L, unreadCount));
+        }
+        sb.append("}");
+        return sb.toString();
     }
 
     private @NonNull String escapeJson(String s) {

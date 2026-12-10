@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v25';
+const CACHE_NAME = 'aspectow-console-v26';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -193,6 +193,25 @@ self.addEventListener('fetch', (event) => {
 
 // --- Web Push & Notification Handlers ---
 
+function updateAppBadge(unreadCount) {
+    if (!self.navigator || typeof self.navigator.setAppBadge !== 'function') {
+        return Promise.resolve();
+    }
+    if (typeof unreadCount === 'number' && !Number.isNaN(unreadCount)) {
+        if (unreadCount > 0) {
+            return self.navigator.setAppBadge(unreadCount)
+                .catch((err) => console.warn('[SW] setAppBadge warning:', err));
+        }
+        if (typeof self.navigator.clearAppBadge === 'function') {
+            return self.navigator.clearAppBadge()
+                .catch((err) => console.warn('[SW] clearAppBadge warning:', err));
+        }
+        return Promise.resolve();
+    }
+    return self.navigator.setAppBadge()
+        .catch((err) => console.warn('[SW] setAppBadge warning:', err));
+}
+
 self.addEventListener('push', (event) => {
     let data = {
         title: 'Aspectow Console',
@@ -228,6 +247,8 @@ self.addEventListener('push', (event) => {
     const notifyPromise = self.registration.showNotification(data.title, options)
         .catch((err) => console.error('[SW] showNotification error:', err));
 
+    const badgePromise = updateAppBadge(data.unreadCount);
+
     const broadcastPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         .then((clientList) => {
             for (const client of clientList) {
@@ -239,7 +260,7 @@ self.addEventListener('push', (event) => {
         })
         .catch((err) => console.error('[SW] broadcast error:', err));
 
-    event.waitUntil(Promise.all([notifyPromise, broadcastPromise]));
+    event.waitUntil(Promise.all([notifyPromise, badgePromise, broadcastPromise]));
 });
 
 function resolveTargetUrl(targetUrl) {
@@ -269,6 +290,7 @@ self.addEventListener('notificationclick', (event) => {
             for (const client of clientList) {
                 if (client.url.startsWith(self.location.origin) && 'focus' in client) {
                     client.focus();
+                    client.postMessage({ type: 'REFRESH_UNREAD_COUNT' });
                     if (targetUrl && client.navigate) {
                         client.navigate(absoluteUrl);
                     }

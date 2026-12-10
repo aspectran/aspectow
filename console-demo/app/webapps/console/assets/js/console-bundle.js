@@ -1518,7 +1518,7 @@ class ConsoleClient {
  * Aspectow Console Notification & Web Push Client
  *
  * @version 4.5
- * @last-modified 2026-12-06
+ * @last-modified 2026-12-10
  */
 const NotificationClient = (function () {
     let vapidPublicKey = null;
@@ -1553,12 +1553,24 @@ const NotificationClient = (function () {
         return outputArray;
     }
 
+    function syncAppBadge(count) {
+        if (typeof navigator === 'undefined' || typeof navigator.setAppBadge !== 'function') {
+            return;
+        }
+        if (count > 0) {
+            navigator.setAppBadge(count).catch(() => {});
+        } else if (typeof navigator.clearAppBadge === 'function') {
+            navigator.clearAppBadge().catch(() => {});
+        }
+    }
+
     function updateBadge(count) {
         const newCount = typeof count === 'number' ? count : parseInt(count, 10) || 0;
         if (newCount > unreadCount) {
             hasNewNotification = true;
         }
         unreadCount = newCount;
+        syncAppBadge(unreadCount);
         const badge = document.getElementById('notif-badge');
         if (!badge) return;
         if (unreadCount > 0) {
@@ -1590,7 +1602,7 @@ const NotificationClient = (function () {
         }
     }
 
-    async function init() {
+    function init() {
         const notifBtn = document.getElementById('notif-btn');
         if (!notifBtn) {
             // Notification feature is not enabled or rendered on this page
@@ -1598,33 +1610,51 @@ const NotificationClient = (function () {
         }
 
         if ('serviceWorker' in navigator) {
-            try {
-                swRegistration = await navigator.serviceWorker.ready;
-            } catch (e) {
-                console.warn('[NotificationClient] Service worker not ready:', e);
-            }
-
             navigator.serviceWorker.addEventListener('message', (event) => {
-                if (event.data && event.data.type === 'PUSH_NOTIFICATION_RECEIVED') {
+                if (!event.data) {
+                    return;
+                }
+                if (event.data.type === 'PUSH_NOTIFICATION_RECEIVED') {
                     console.log('[NotificationClient] Realtime push notification received:', event.data);
                     hasNewNotification = true;
-                    // Optimistically increment badge count immediately on push arrival
-                    updateBadge(Math.max(1, unreadCount + 1));
+                    const payload = event.data.data;
+                    if (payload && typeof payload.unreadCount === 'number') {
+                        updateBadge(payload.unreadCount);
+                    } else {
+                        // Optimistically increment badge count immediately on push arrival
+                        updateBadge(Math.max(1, unreadCount + 1));
+                    }
                     refreshUnreadCount();
                     animateBell();
                     const modal = document.getElementById('notificationModal');
                     if (modal && modal.classList.contains('show')) {
                         loadHistory(true);
                     }
+                } else if (event.data.type === 'REFRESH_UNREAD_COUNT') {
+                    refreshUnreadCount();
                 }
             });
+
+            navigator.serviceWorker.ready
+                .then((registration) => {
+                    swRegistration = registration;
+                })
+                .catch((e) => {
+                    console.warn('[NotificationClient] Service worker not ready:', e);
+                });
         }
 
-        // Tab focus / visibility change
+        // Tab focus / visibility / iOS PWA resume & bfcache restore
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
                 refreshUnreadCount();
             }
+        });
+        window.addEventListener('pageshow', () => {
+            refreshUnreadCount();
+        });
+        window.addEventListener('focus', () => {
+            refreshUnreadCount();
         });
 
         // Periodic background sync every 30 seconds
