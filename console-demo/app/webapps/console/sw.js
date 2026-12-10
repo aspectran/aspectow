@@ -111,11 +111,9 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Bypass dynamic data endpoints (APIs, JSON responses, command executions, auth pages)
+    // Bypass dynamic data endpoints (JSON/SSE responses and auth pages)
     const acceptHeader = request.headers.get('accept') || '';
     if (
-        url.pathname.includes('/api/') ||
-        url.pathname.includes('/command/') ||
         url.pathname.includes('/auth/') ||
         acceptHeader.includes('application/json') ||
         acceptHeader.includes('text/event-stream')
