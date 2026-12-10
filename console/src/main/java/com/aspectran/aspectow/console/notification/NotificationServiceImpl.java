@@ -33,9 +33,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Implementation of the {@link NotificationService}.
@@ -48,17 +47,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     private final NotificationMapper notificationMapper;
     private final WebPushManager webPushManager;
-    private final ExecutorService dispatchExecutor;
+    private final WebPushDispatcher webPushDispatcher;
 
     @Autowired(required = false)
-    public NotificationServiceImpl(NotificationMapper notificationMapper, WebPushManager webPushManager) {
-        this.notificationMapper = notificationMapper;
+    public NotificationServiceImpl(@NonNull NotificationMapper notificationMapper, WebPushManager webPushManager) {
+        this.notificationMapper = Objects.requireNonNull(notificationMapper, "notificationMapper must not be null");
         this.webPushManager = webPushManager;
-        this.dispatchExecutor = Executors.newFixedThreadPool(4, r -> {
-            Thread t = new Thread(r, "WebPushDispatcher");
-            t.setDaemon(true);
-            return t;
-        });
+        this.webPushDispatcher = new WebPushDispatcher(this.notificationMapper, webPushManager, this::executeInActivity);
     }
 
     @Override
@@ -68,7 +63,7 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     @Destroy
     public void destroy() {
-        dispatchExecutor.shutdown();
+        webPushDispatcher.shutdown();
     }
 
     @Override
@@ -192,48 +187,27 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
         // Record to in-app notification history first so that realtime /notification/count
         // queries triggered by push receipt reflect the new unread item immediately
-        NotificationHistory history = new NotificationHistory();
-        history.setUserId(userId);
-        history.setCategory("TEST");
-        history.setSeverity("INFO");
-        history.setTitle("Test Notification");
-        history.setMessage("Web Push test notification was successfully sent.");
-        history.setTargetUrl("/");
-        history.setCreatedAt(Instant.now());
-        notificationMapper.insertNotificationHistory(history);
+        Long notificationId = insertHistory(userId, "TEST", "INFO",
+                "Test Notification",
+                "Web Push test notification was successfully sent.",
+                "/");
 
-        int sentCount = 0;
-        if (webPushManager != null && isWebPushEnabled()) {
-            long unreadCount = notificationMapper.getUnreadNotificationCount(userId);
-            String payloadJson = buildPayloadJson(
-                    "Aspectow Console",
-                    "Test notification received successfully!",
-                    "./",
-                    "test-alert",
-                    unreadCount,
-                    history.getNotificationId()
-            );
-
-            for (PushSubscription sub : subscriptions) {
-                try {
-                    int status = webPushManager.sendPushNotification(sub, payloadJson);
-                    if (status >= 200 && status < 300) {
-                        notificationMapper.updatePushSubscriptionLastActive(sub.getEndpoint(), Instant.now());
-                        sentCount++;
-                    } else if (status == 401 || status == 404 || status == 410) {
-                        // Endpoint invalid (VAPID key mismatch) or expired
-                        logger.info("Removing invalid/expired push subscription endpoint: {} (status: {})", sub.getEndpoint(), status);
-                        notificationMapper.deletePushSubscriptionByEndpoint(sub.getEndpoint());
-                    }
-                } catch (Exception e) {
-                    logger.error("Failed to send test push notification to endpoint: {}", sub.getEndpoint(), e);
-                }
-            }
-        } else {
+        if (!isWebPushEnabled() || webPushManager == null) {
             logger.info("Web Push is disabled; test notification recorded to in-app history only");
+            return 0;
         }
 
-        return sentCount;
+        Map<Long, Long> notificationIdsByUser = (notificationId != null)
+                ? Map.of(userId, notificationId)
+                : Collections.emptyMap();
+        return webPushDispatcher.sendToSubscriptions(
+                subscriptions,
+                notificationIdsByUser,
+                "Aspectow Console",
+                "Test notification received successfully!",
+                "./",
+                "test-alert"
+        );
     }
 
     @Override
@@ -242,6 +216,7 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             return;
         }
 
+        String tag = (category != null ? category.toLowerCase() : "default");
         if (hasCurrentActivity()) {
             // Within an active request activity context (e.g., LoginActivity, audit logging):
             // Perform DB operations (history recording and target push subscriptions query)
@@ -249,30 +224,31 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             try {
                 DispatchTargets targets = recordNotificationAndFindPushTargets(
                         category, severity, title, message, targetUrl);
-                if (targets != null && !targets.subscriptions().isEmpty() && isWebPushEnabled() && webPushManager != null) {
-                    dispatchExecutor.submit(() -> sendWebPushes(targets, title, message, targetUrl, category));
+                if (targets != null && !targets.subscriptions().isEmpty() && isWebPushEnabled()) {
+                    webPushDispatcher.dispatchAsync(
+                            targets.subscriptions(), targets.notificationIdsByUser(),
+                            title, message, targetUrl, tag);
                 }
             } catch (Exception e) {
                 logger.error("Error dispatching notification in current activity", e);
             }
         } else {
             // Background / non-activity thread (e.g., scheduler, monitoring evaluator):
-            // Delegate full workflow asynchronously via dispatchExecutor with activity boundary
-            dispatchExecutor.submit(() -> {
+            // Delegate full workflow asynchronously via WebPushDispatcher with activity boundary
+            webPushDispatcher.submit(() -> {
                 try {
                     DispatchTargets targets = recordNotificationAndFindPushTargets(
                             category, severity, title, message, targetUrl);
-                    if (targets != null && !targets.subscriptions().isEmpty() && isWebPushEnabled() && webPushManager != null) {
-                        sendWebPushes(targets, title, message, targetUrl, category);
+                    if (targets != null && !targets.subscriptions().isEmpty() && isWebPushEnabled()) {
+                        webPushDispatcher.sendToSubscriptions(
+                                targets.subscriptions(), targets.notificationIdsByUser(),
+                                title, message, targetUrl, tag);
                     }
                 } catch (Exception e) {
                     logger.error("Error in asynchronous dispatchNotification task", e);
                 }
             });
         }
-    }
-
-    private record DispatchTargets(List<PushSubscription> subscriptions, Map<Long, Long> notificationIdsByUser) {
     }
 
     private DispatchTargets recordNotificationAndFindPushTargets(
@@ -290,18 +266,9 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                     UserNotificationSetting setting = notificationMapper.getNotificationSettingByUserId(userId);
                     if (setting != null && isCategoryAllowed(setting, category)) {
                         allowedUserIds.add(userId);
-
-                        NotificationHistory history = new NotificationHistory();
-                        history.setUserId(userId);
-                        history.setCategory(category);
-                        history.setSeverity(severity);
-                        history.setTitle(title);
-                        history.setMessage(message);
-                        history.setTargetUrl(targetUrl);
-                        history.setCreatedAt(Instant.now());
-                        notificationMapper.insertNotificationHistory(history);
-                        if (history.getNotificationId() != null) {
-                            notificationIdsByUser.put(userId, history.getNotificationId());
+                        Long notificationId = insertHistory(userId, category, severity, title, message, targetUrl);
+                        if (notificationId != null) {
+                            notificationIdsByUser.put(userId, notificationId);
                         }
                     }
                 }
@@ -324,58 +291,12 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         });
     }
 
-    private void sendWebPushes(@NonNull DispatchTargets targets,
-                               String title, String message, String targetUrl, String category) {
-        List<PushSubscription> targetsToSend = targets.subscriptions();
-        Map<Long, Long> notificationIdsByUser = targets.notificationIdsByUser();
-        String tag = (category != null ? category.toLowerCase() : "default");
-        Map<Long, Long> unreadCounts = fetchUnreadCounts(targetsToSend);
-        Map<Long, String> payloadByUser = new HashMap<>();
-        List<String> successEndpoints = new ArrayList<>();
-        List<String> expiredEndpoints = new ArrayList<>();
-
-        for (PushSubscription sub : targetsToSend) {
-            try {
-                Long uid = sub.getUserId();
-                String payloadJson = payloadByUser.computeIfAbsent(uid, id -> {
-                    Long count = (id != null ? unreadCounts.get(id) : null);
-                    Long notificationId = (id != null ? notificationIdsByUser.get(id) : null);
-                    return buildPayloadJson(title, message, targetUrl, tag, count, notificationId);
-                });
-                int status = webPushManager.sendPushNotification(sub, payloadJson);
-                if (status >= 200 && status < 300) {
-                    successEndpoints.add(sub.getEndpoint());
-                } else if (status == 401 || status == 404 || status == 410) {
-                    expiredEndpoints.add(sub.getEndpoint());
-                }
-            } catch (Exception e) {
-                logger.error("Error dispatching push notification to {}", sub.getEndpoint(), e);
-            }
-        }
-
-        if (!successEndpoints.isEmpty() || !expiredEndpoints.isEmpty()) {
-            executeInActivity(() -> {
-                Instant now = Instant.now();
-                for (String ep : successEndpoints) {
-                    try {
-                        notificationMapper.updatePushSubscriptionLastActive(ep, now);
-                    } catch (Exception ignored) {
-                    }
-                }
-                for (String ep : expiredEndpoints) {
-                    try {
-                        notificationMapper.deletePushSubscriptionByEndpoint(ep);
-                    } catch (Exception ignored) {
-                    }
-                }
-                return null;
-            });
-        }
+    private record DispatchTargets(List<PushSubscription> subscriptions, Map<Long, Long> notificationIdsByUser) {
     }
 
     @Override
     public List<PushSubscription> getPushSubscriptionsByUserId(Long userId) {
-        if (notificationMapper == null || userId == null) {
+        if (userId == null) {
             return Collections.emptyList();
         }
         return executeInActivity(() -> notificationMapper.getPushSubscriptionsByUserId(userId));
@@ -383,15 +304,12 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     @Override
     public List<PushSubscription> getAllPushSubscriptionsWithUser() {
-        if (notificationMapper == null) {
-            return Collections.emptyList();
-        }
         return executeInActivity(notificationMapper::getAllPushSubscriptionsWithUser);
     }
 
     @Override
     public void deletePushSubscription(Long subscriptionId) {
-        if (notificationMapper == null || subscriptionId == null) {
+        if (subscriptionId == null) {
             return;
         }
         executeInActivity(() -> {
@@ -402,19 +320,18 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     @Override
     public int sendAdminTestPush(Long targetUserId, String title, String message) {
-        if (!isWebPushEnabled() || webPushManager == null || notificationMapper == null) {
+        if (!isWebPushEnabled() || webPushManager == null) {
             return 0;
         }
 
-        List<PushSubscription> subscriptions;
-        if (targetUserId != null) {
-            subscriptions = executeInActivity(() -> notificationMapper.getPushSubscriptionsByUserId(targetUserId));
-        } else {
-            subscriptions = executeInActivity(notificationMapper::getAllActivePushSubscriptions);
-        }
+        List<PushSubscription> subscriptions = (targetUserId != null)
+                ? executeInActivity(() -> notificationMapper.getPushSubscriptionsByUserId(targetUserId))
+                : executeInActivity(notificationMapper::getAllActivePushSubscriptions);
 
         String finalTitle = (title != null && !title.isBlank()) ? title : "[Admin Test] Push Notification";
-        String finalMessage = (message != null && !message.isBlank()) ? message : "This is an administrative test push notification from Aspectow Console.";
+        String finalMessage = (message != null && !message.isBlank())
+                ? message
+                : "This is an administrative test push notification from Aspectow Console.";
 
         // Also record to in-app notification history for target users
         Set<Long> targetUserIds = new HashSet<>();
@@ -427,23 +344,14 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                 }
             }
         }
+
         Map<Long, Long> notificationIdsByUser = new HashMap<>();
         for (Long uid : targetUserIds) {
             try {
-                NotificationHistory history = new NotificationHistory();
-                history.setUserId(uid);
-                history.setCategory("TEST");
-                history.setSeverity("INFO");
-                history.setTitle(finalTitle);
-                history.setMessage(finalMessage);
-                history.setTargetUrl("/admin/notification/");
-                history.setCreatedAt(Instant.now());
-                executeInActivity(() -> {
-                    notificationMapper.insertNotificationHistory(history);
-                    return null;
-                });
-                if (history.getNotificationId() != null) {
-                    notificationIdsByUser.put(uid, history.getNotificationId());
+                Long notificationId = executeInActivity(() ->
+                        insertHistory(uid, "TEST", "INFO", finalTitle, finalMessage, "/admin/notification/"));
+                if (notificationId != null) {
+                    notificationIdsByUser.put(uid, notificationId);
                 }
             } catch (Exception e) {
                 logger.warn("Failed to record admin test notification history for user ID: {}", uid, e);
@@ -454,43 +362,19 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             return 0;
         }
 
-        Map<Long, Long> unreadCounts = fetchUnreadCounts(subscriptions);
-        Map<Long, String> payloadByUser = new HashMap<>();
-        String tag = "aspectow-admin-test-" + System.currentTimeMillis();
-
-        int sentCount = 0;
-        for (PushSubscription sub : subscriptions) {
-            try {
-                Long uid = sub.getUserId();
-                String payload = payloadByUser.computeIfAbsent(uid, id -> {
-                    Long count = (id != null ? unreadCounts.get(id) : null);
-                    Long notificationId = (id != null ? notificationIdsByUser.get(id) : null);
-                    return buildPayloadJson(finalTitle, finalMessage, "./", tag, count, notificationId);
-                });
-                int status = webPushManager.sendPushNotification(sub, payload);
-                if (status >= 200 && status < 300) {
-                    Instant now = Instant.now();
-                    executeInActivity(() -> {
-                        notificationMapper.updatePushSubscriptionLastActive(sub.getEndpoint(), now);
-                        return null;
-                    });
-                    sentCount++;
-                } else if (status == 401 || status == 404 || status == 410) {
-                    executeInActivity(() -> {
-                        notificationMapper.deletePushSubscriptionByEndpoint(sub.getEndpoint());
-                        return null;
-                    });
-                }
-            } catch (Exception e) {
-                logger.warn("Failed to dispatch admin test push to {}: {}", sub.getEndpoint(), e.getMessage());
-            }
-        }
-        return sentCount;
+        return webPushDispatcher.sendToSubscriptions(
+                subscriptions,
+                notificationIdsByUser,
+                finalTitle,
+                finalMessage,
+                "./",
+                "aspectow-admin-test-" + System.currentTimeMillis()
+        );
     }
 
     @Override
     public int sendAdminTestPushToSubscription(Long subscriptionId) {
-        if (webPushManager == null || !isWebPushEnabled() || subscriptionId == null) {
+        if (!isWebPushEnabled() || webPushManager == null || subscriptionId == null) {
             return 0;
         }
         PushSubscription sub = executeInActivity(() -> notificationMapper.getPushSubscriptionById(subscriptionId));
@@ -506,61 +390,21 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         Long notificationId = null;
         if (sub.getUserId() != null) {
             try {
-                NotificationHistory history = new NotificationHistory();
-                history.setUserId(sub.getUserId());
-                history.setCategory("TEST");
-                history.setSeverity("INFO");
-                history.setTitle(title);
-                history.setMessage(message);
-                history.setTargetUrl("/admin/notification/");
-                history.setCreatedAt(Instant.now());
-                executeInActivity(() -> {
-                    notificationMapper.insertNotificationHistory(history);
-                    return null;
-                });
-                notificationId = history.getNotificationId();
+                notificationId = executeInActivity(() ->
+                        insertHistory(sub.getUserId(), "TEST", "INFO", title, message, "/admin/notification/"));
             } catch (Exception e) {
                 logger.warn("Failed to record device ping notification history for user ID: {}", sub.getUserId(), e);
             }
         }
 
-        Long unreadCount = null;
-        if (sub.getUserId() != null) {
-            try {
-                unreadCount = executeInActivity(() -> notificationMapper.getUnreadNotificationCount(sub.getUserId()));
-            } catch (Exception ignored) {
-            }
-        }
-        String payload = buildPayloadJson(
+        return webPushDispatcher.sendToSubscription(
+                sub,
+                notificationId,
                 title,
                 message,
                 "./",
-                "aspectow-device-ping-" + System.currentTimeMillis(),
-                unreadCount,
-                notificationId
+                "aspectow-device-ping-" + System.currentTimeMillis()
         );
-
-        try {
-            int status = webPushManager.sendPushNotification(sub, payload);
-            if (status >= 200 && status < 300) {
-                Instant now = Instant.now();
-                executeInActivity(() -> {
-                    notificationMapper.updatePushSubscriptionLastActive(sub.getEndpoint(), now);
-                    return null;
-                });
-                return 1;
-            } else if (status == 401 || status == 404 || status == 410) {
-                logger.info("Device subscription {} is expired/invalid (status: {}), removing...", subscriptionId, status);
-                executeInActivity(() -> {
-                    notificationMapper.deletePushSubscriptionByEndpoint(sub.getEndpoint());
-                    return null;
-                });
-                return -1;
-            }
-        } catch (Exception e) {
-            logger.warn("Failed to dispatch device ping push to subscription {}: {}", subscriptionId, e.getMessage());
-        }
-        return 0;
     }
 
     @Override
@@ -583,6 +427,20 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         return webPushManager.regenerateVapidKeyPair();
     }
 
+    private Long insertHistory(Long userId, String category, String severity,
+                               String title, String message, String targetUrl) {
+        NotificationHistory history = new NotificationHistory();
+        history.setUserId(userId);
+        history.setCategory(category);
+        history.setSeverity(severity);
+        history.setTitle(title);
+        history.setMessage(message);
+        history.setTargetUrl(targetUrl);
+        history.setCreatedAt(Instant.now());
+        notificationMapper.insertNotificationHistory(history);
+        return history.getNotificationId();
+    }
+
     protected String getRequiredPermission(String category) {
         if (category == null) {
             return null;
@@ -598,7 +456,9 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
     }
 
     private boolean isCategoryAllowed(UserNotificationSetting setting, String category) {
-        if (category == null) return true;
+        if (category == null) {
+            return true;
+        }
         return switch (category.toUpperCase()) {
             case "NODE", "MONITORING", "SYSTEM" -> setting.isNotifyNodeStatusEnabled();
             case "SCHEDULER" -> setting.isNotifySchedulerFailEnabled();
@@ -607,61 +467,6 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             case "COMMAND" -> setting.isNotifyCommandFinishEnabled();
             default -> true;
         };
-    }
-
-    private @NonNull Map<Long, Long> fetchUnreadCounts(@NonNull List<PushSubscription> subscriptions) {
-        Set<Long> userIds = new HashSet<>();
-        for (PushSubscription sub : subscriptions) {
-            if (sub.getUserId() != null) {
-                userIds.add(sub.getUserId());
-            }
-        }
-        if (userIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        try {
-            return executeInActivity(() -> {
-                Map<Long, Long> counts = new HashMap<>();
-                for (Long uid : userIds) {
-                    counts.put(uid, notificationMapper.getUnreadNotificationCount(uid));
-                }
-                return counts;
-            });
-        } catch (Exception e) {
-            logger.warn("Failed to query unread notification counts for push payloads: {}", e.getMessage());
-            return Collections.emptyMap();
-        }
-    }
-
-    private @NonNull String buildPayloadJson(String title, String body, String targetUrl, String tag,
-                                            Long unreadCount, Long notificationId) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("{");
-        sb.append("\"title\":\"").append(escapeJson(title)).append("\",");
-        sb.append("\"body\":\"").append(escapeJson(body)).append("\",");
-        sb.append("\"icon\":\"./assets/icons/icon-192x192.png\",");
-        sb.append("\"badge\":\"./assets/icons/icon-192x192.png\",");
-        sb.append("\"targetUrl\":\"").append(escapeJson(targetUrl != null ? targetUrl : "./")).append("\",");
-        sb.append("\"tag\":\"").append(escapeJson(tag != null ? tag : "aspectow-notification")).append("\"");
-        if (unreadCount != null) {
-            sb.append(",\"unreadCount\":").append(Math.max(0L, unreadCount));
-        }
-        if (notificationId != null) {
-            sb.append(",\"notificationId\":").append(notificationId);
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private @NonNull String escapeJson(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\b", "\\b")
-                .replace("\f", "\\f")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
     }
 
 }
