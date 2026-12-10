@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v26';
+const CACHE_NAME = 'aspectow-console-v27';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -237,6 +237,7 @@ self.addEventListener('push', (event) => {
         badge: data.badge,
         data: {
             targetUrl: data.targetUrl,
+            notificationId: data.notificationId || null,
             timestamp: Date.now()
         },
         tag: data.tag || 'aspectow-notification',
@@ -279,27 +280,72 @@ function resolveTargetUrl(targetUrl) {
     return new URL(cleanTarget, scopeUrl.origin + scopePath).href;
 }
 
+function markNotificationAsRead(notificationId) {
+    if (!notificationId) {
+        return Promise.resolve();
+    }
+    const readUrl = resolveTargetUrl('notification/read');
+    const body = new URLSearchParams({ notificationId: String(notificationId) });
+    return fetch(readUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: body.toString()
+    })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((res) => {
+            if (!res || !res.data || typeof res.data.unreadCount !== 'number') {
+                return null;
+            }
+            const unreadCount = res.data.unreadCount;
+            return updateAppBadge(unreadCount).then(() => unreadCount);
+        })
+        .then((unreadCount) => {
+            if (typeof unreadCount !== 'number') {
+                return;
+            }
+            return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+                .then((clientList) => {
+                    for (const client of clientList) {
+                        client.postMessage({
+                            type: 'UNREAD_COUNT_UPDATED',
+                            unreadCount: unreadCount
+                        });
+                    }
+                });
+        })
+        .catch((err) => {
+            console.warn('[SW] Failed to mark notification as read on click:', err);
+        });
+}
+
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
 
-    const targetUrl = event.notification.data ? event.notification.data.targetUrl : './';
+    const data = event.notification.data || {};
+    const targetUrl = data.targetUrl || './';
     const absoluteUrl = resolveTargetUrl(targetUrl);
+    const notificationId = data.notificationId || null;
 
-    event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-            for (const client of clientList) {
-                if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-                    client.focus();
-                    client.postMessage({ type: 'REFRESH_UNREAD_COUNT' });
-                    if (targetUrl && client.navigate) {
-                        client.navigate(absoluteUrl);
-                    }
-                    return;
+    const openWindowPromise = clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+            if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+                client.focus();
+                client.postMessage({ type: 'REFRESH_UNREAD_COUNT' });
+                if (targetUrl && client.navigate) {
+                    client.navigate(absoluteUrl);
                 }
+                return;
             }
-            if (clients.openWindow) {
-                return clients.openWindow(absoluteUrl);
-            }
-        })
-    );
+        }
+        if (clients.openWindow) {
+            return clients.openWindow(absoluteUrl);
+        }
+    });
+
+    const markReadPromise = markNotificationAsRead(notificationId);
+
+    event.waitUntil(Promise.all([openWindowPromise, markReadPromise]));
 });

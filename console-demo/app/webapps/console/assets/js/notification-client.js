@@ -130,6 +130,19 @@ const NotificationClient = (function () {
                     if (modal && modal.classList.contains('show')) {
                         loadHistory(true);
                     }
+                } else if (event.data.type === 'UNREAD_COUNT_UPDATED') {
+                    if (typeof event.data.unreadCount === 'number') {
+                        updateBadge(event.data.unreadCount);
+                        if (event.data.unreadCount === 0) {
+                            hasNewNotification = false;
+                        }
+                    } else {
+                        refreshUnreadCount();
+                    }
+                    const modal = document.getElementById('notificationModal');
+                    if (modal && modal.classList.contains('show')) {
+                        loadHistory(true);
+                    }
                 } else if (event.data.type === 'REFRESH_UNREAD_COUNT') {
                     refreshUnreadCount();
                 }
