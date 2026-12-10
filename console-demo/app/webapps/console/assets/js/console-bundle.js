@@ -1554,6 +1554,8 @@ const NotificationClient = (function () {
         return outputArray;
     }
 
+    // --- Badge & App Icon Synchronization ---
+
     function syncAppBadge(count) {
         if (typeof navigator === 'undefined' || typeof navigator.setAppBadge !== 'function') {
             return;
@@ -1613,6 +1615,8 @@ const NotificationClient = (function () {
     let lastPushKey = null;
     let lastHandledIdbTimestamp = 0;
     let idbConnectionPromise = null;
+
+    // --- IndexedDB Push Sync (iOS WebKit Workaround) ---
 
     function getPushIdbConnection() {
         if (typeof indexedDB === 'undefined') {
@@ -1705,25 +1709,40 @@ const NotificationClient = (function () {
         });
     }
 
+    function refreshHistoryIfModalOpen() {
+        const modal = document.getElementById('notificationModal');
+        if (modal && modal.classList.contains('show')) {
+            loadHistory(true);
+        }
+    }
+
+    function isDuplicatePush(payload) {
+        const pushKey = payload
+            ? `${payload.notificationId || ''}:${payload.tag || ''}:${payload.unreadCount ?? ''}`
+            : '';
+        if (pushKey && pushKey === lastPushKey) {
+            return true;
+        }
+        lastPushKey = pushKey;
+        setTimeout(() => {
+            if (lastPushKey === pushKey) {
+                lastPushKey = null;
+            }
+        }, 2000);
+        return false;
+    }
+
+    // --- Service Worker Messaging & Lifecycle ---
+
     function handleServiceWorkerMessage(msg) {
         if (!msg) {
             return;
         }
         if (msg.type === 'PUSH_NOTIFICATION_RECEIVED') {
             const payload = msg.data;
-            const pushKey = payload
-                ? `${payload.notificationId || ''}:${payload.tag || ''}:${payload.unreadCount ?? ''}`
-                : '';
-            if (pushKey && pushKey === lastPushKey) {
+            if (isDuplicatePush(payload)) {
                 return;
             }
-            lastPushKey = pushKey;
-            setTimeout(() => {
-                if (lastPushKey === pushKey) {
-                    lastPushKey = null;
-                }
-            }, 2000);
-
             console.log('[NotificationClient] Realtime push notification received:', msg);
             hasNewNotification = true;
             if (payload && typeof payload.unreadCount === 'number') {
@@ -1734,10 +1753,7 @@ const NotificationClient = (function () {
                 refreshUnreadCount();
             }
             animateBell();
-            const modal = document.getElementById('notificationModal');
-            if (modal && modal.classList.contains('show')) {
-                loadHistory(true);
-            }
+            refreshHistoryIfModalOpen();
         } else if (msg.type === 'UNREAD_COUNT_UPDATED') {
             if (typeof msg.unreadCount === 'number') {
                 updateBadge(msg.unreadCount);
@@ -1747,13 +1763,28 @@ const NotificationClient = (function () {
             } else {
                 refreshUnreadCount();
             }
-            const modal = document.getElementById('notificationModal');
-            if (modal && modal.classList.contains('show')) {
-                loadHistory(true);
-            }
+            refreshHistoryIfModalOpen();
         } else if (msg.type === 'REFRESH_UNREAD_COUNT') {
             refreshUnreadCount();
         }
+    }
+
+    function bindLifecycleEvents() {
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                pollIndexedDbPushState(false);
+                refreshUnreadCount();
+            }
+        });
+        window.addEventListener('pageshow', refreshUnreadCount);
+        window.addEventListener('focus', refreshUnreadCount);
+
+        // Moderate-interval local IndexedDB sync when foregrounded (zero network overhead; iOS WebKit workaround)
+        setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                pollIndexedDbPushState(false);
+            }
+        }, 3000);
     }
 
     function init() {
@@ -1767,7 +1798,6 @@ const NotificationClient = (function () {
             navigator.serviceWorker.addEventListener('message', (event) => {
                 handleServiceWorkerMessage(event.data);
             });
-
             navigator.serviceWorker.ready
                 .then((registration) => {
                     swRegistration = registration;
@@ -1778,31 +1808,12 @@ const NotificationClient = (function () {
         }
 
         pollIndexedDbPushState(true);
-
-        // Tab focus / visibility / iOS PWA resume & bfcache restore
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') {
-                pollIndexedDbPushState(false);
-                refreshUnreadCount();
-            }
-        });
-        window.addEventListener('pageshow', () => {
-            refreshUnreadCount();
-        });
-        window.addEventListener('focus', () => {
-            refreshUnreadCount();
-        });
-
-        // Moderate-interval local IndexedDB sync when foregrounded (zero network overhead; iOS WebKit workaround)
-        setInterval(() => {
-            if (document.visibilityState === 'visible') {
-                pollIndexedDbPushState(false);
-            }
-        }, 3000);
-
+        bindLifecycleEvents();
         loadConfig();
         bindEvents();
     }
+
+    // --- Configuration & Push Subscription ---
 
     function loadConfig() {
         const ctx = getContextPath();
