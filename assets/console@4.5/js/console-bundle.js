@@ -1608,7 +1608,102 @@ const NotificationClient = (function () {
         }
     }
 
+    const NOTIF_IDB_NAME = 'aspectow-notification-db';
+    const NOTIF_IDB_STORE = 'push-state';
     let lastPushKey = null;
+    let lastHandledIdbTimestamp = 0;
+    let idbConnectionPromise = null;
+
+    function getPushIdbConnection() {
+        if (typeof indexedDB === 'undefined') {
+            return Promise.resolve(null);
+        }
+        if (idbConnectionPromise) {
+            return idbConnectionPromise;
+        }
+        idbConnectionPromise = new Promise((resolve) => {
+            try {
+                const request = indexedDB.open(NOTIF_IDB_NAME, 1);
+                request.onupgradeneeded = (event) => {
+                    const db = event.target.result;
+                    if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
+                        db.createObjectStore(NOTIF_IDB_STORE);
+                    }
+                };
+                request.onsuccess = (event) => {
+                    const db = event.target.result;
+                    db.onversionchange = () => {
+                        db.close();
+                        idbConnectionPromise = null;
+                    };
+                    db.onclose = () => {
+                        idbConnectionPromise = null;
+                    };
+                    resolve(db);
+                };
+                request.onerror = () => {
+                    idbConnectionPromise = null;
+                    resolve(null);
+                };
+            } catch (e) {
+                idbConnectionPromise = null;
+                resolve(null);
+            }
+        });
+        return idbConnectionPromise;
+    }
+
+    function readPushStateFromIdb() {
+        return getPushIdbConnection().then((db) => {
+            if (!db) {
+                return null;
+            }
+            return new Promise((resolve) => {
+                try {
+                    if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
+                        resolve(null);
+                        return;
+                    }
+                    const tx = db.transaction(NOTIF_IDB_STORE, 'readonly');
+                    const getReq = tx.objectStore(NOTIF_IDB_STORE).get('latest');
+                    getReq.onsuccess = () => resolve(getReq.result || null);
+                    getReq.onerror = () => resolve(null);
+                } catch (e) {
+                    idbConnectionPromise = null;
+                    resolve(null);
+                }
+            });
+        });
+    }
+
+    function pollIndexedDbPushState(initializeOnly) {
+        readPushStateFromIdb().then((record) => {
+            if (!record || typeof record.timestamp !== 'number') {
+                return;
+            }
+            if (initializeOnly) {
+                if (record.timestamp > lastHandledIdbTimestamp) {
+                    lastHandledIdbTimestamp = record.timestamp;
+                }
+                return;
+            }
+            if (record.timestamp <= lastHandledIdbTimestamp) {
+                return;
+            }
+            lastHandledIdbTimestamp = record.timestamp;
+            if (record.type === 'PUSH_NOTIFICATION_RECEIVED') {
+                handleServiceWorkerMessage({
+                    type: 'PUSH_NOTIFICATION_RECEIVED',
+                    data: record
+                });
+            } else if (record.type === 'UNREAD_COUNT_UPDATED') {
+                handleServiceWorkerMessage({
+                    type: 'UNREAD_COUNT_UPDATED',
+                    unreadCount: record.unreadCount
+                });
+            }
+        });
+    }
 
     function handleServiceWorkerMessage(msg) {
         if (!msg) {
@@ -1682,16 +1777,12 @@ const NotificationClient = (function () {
                 });
         }
 
-        if (typeof BroadcastChannel !== 'undefined') {
-            const channel = new BroadcastChannel('aspectow-notification');
-            channel.addEventListener('message', (event) => {
-                handleServiceWorkerMessage(event.data);
-            });
-        }
+        pollIndexedDbPushState(true);
 
         // Tab focus / visibility / iOS PWA resume & bfcache restore
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
+                pollIndexedDbPushState(false);
                 refreshUnreadCount();
             }
         });
@@ -1702,12 +1793,12 @@ const NotificationClient = (function () {
             refreshUnreadCount();
         });
 
-        // Periodic foreground sync every 15 seconds (fallback for iOS WebKit push-to-window isolation)
+        // Moderate-interval local IndexedDB sync when foregrounded (zero network overhead; iOS WebKit workaround)
         setInterval(() => {
             if (document.visibilityState === 'visible') {
-                refreshUnreadCount();
+                pollIndexedDbPushState(false);
             }
-        }, 15000);
+        }, 3000);
 
         loadConfig();
         bindEvents();
