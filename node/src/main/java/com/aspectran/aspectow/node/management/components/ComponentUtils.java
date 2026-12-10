@@ -37,6 +37,17 @@ public abstract class ComponentUtils {
             "password", "secret", "passphrase", "privatekey", "secretkey", "token", "credential", "apikey"
     );
 
+    private static final Set<String> NON_SENSITIVE_SUFFIXES = Set.of(
+            "seconds", "second", "millis", "millisecond", "milliseconds", "ms",
+            "minutes", "minute", "hours", "hour", "days", "day",
+            "validity", "ttl", "timeout", "expiration", "expiry", "lifetime",
+            "duration", "age", "interval", "period",
+            "length", "size", "count", "limit",
+            "header", "prefix", "suffix", "type", "format", "algorithm",
+            "enabled", "disabled", "required", "name",
+            "url", "uri", "endpoint", "issuer", "audience"
+    );
+
     @Nullable
     public static Method findMethod(Class<?> clazz, String name) {
         if (clazz == null || name == null) {
@@ -122,6 +133,14 @@ public abstract class ComponentUtils {
         return null;
     }
 
+    /**
+     * Masks the property value if the key indicates a sensitive value, excluding keys
+     * whose trailing word denotes non-sensitive metadata (such as validity duration,
+     * timeout, header name, or enabled flag).
+     * @param key the property key
+     * @param value the property value
+     * @return {@code "********"} if the key is considered sensitive, or the original value
+     */
     public static String maskIfSensitive(String key, String value) {
         if (key == null || value == null) {
             return value;
@@ -129,10 +148,49 @@ public abstract class ComponentUtils {
         String lowerKey = key.toLowerCase();
         for (String keyword : SENSITIVE_KEYWORDS) {
             if (lowerKey.contains(keyword)) {
+                String lastWord = extractLastWord(key);
+                if (NON_SENSITIVE_SUFFIXES.contains(lastWord)) {
+                    return value;
+                }
                 return "********";
             }
         }
         return value;
+    }
+
+    @NonNull
+    private static String extractLastWord(@NonNull String key) {
+        int start = 0;
+        for (int i = key.length() - 1; i >= 0; i--) {
+            char ch = key.charAt(i);
+            if (ch == '.' || ch == '-' || ch == '_' || ch == '/' || ch == ':') {
+                start = i + 1;
+                break;
+            }
+        }
+        String segment = key.substring(start);
+        if (segment.isEmpty()) {
+            return "";
+        }
+        boolean hasLower = false;
+        for (int i = 0; i < segment.length(); i++) {
+            if (Character.isLowerCase(segment.charAt(i))) {
+                hasLower = true;
+                break;
+            }
+        }
+        if (hasLower) {
+            for (int i = segment.length() - 1; i > 0; i--) {
+                if (Character.isUpperCase(segment.charAt(i))) {
+                    // Keep consecutive uppercase runs (e.g., "tokenTTL" -> "ttl") intact
+                    while (i > 0 && Character.isUpperCase(segment.charAt(i - 1))) {
+                        i--;
+                    }
+                    return segment.substring(i).toLowerCase();
+                }
+            }
+        }
+        return segment.toLowerCase();
     }
 
     public static String formatBytes(Number bytes) {
