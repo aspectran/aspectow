@@ -196,8 +196,12 @@ const NotificationClient = (function () {
             refreshUnreadCount();
         });
 
-        // Periodic background sync every 30 seconds
-        //setInterval(refreshUnreadCount, 30000);
+        // Periodic foreground sync every 15 seconds (fallback for iOS WebKit push-to-window isolation)
+        setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                refreshUnreadCount();
+            }
+        }, 15000);
 
         loadConfig();
         bindEvents();

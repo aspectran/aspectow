@@ -342,7 +342,7 @@ self.addEventListener('notificationclick', (event) => {
     const absoluteUrl = resolveTargetUrl(targetUrl);
     const notificationId = data.notificationId || null;
 
-    const openWindowPromise = clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    const openWindowPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         for (const client of clientList) {
             if (client.url.startsWith(self.location.origin) && 'focus' in client) {
                 client.focus();
@@ -353,8 +353,8 @@ self.addEventListener('notificationclick', (event) => {
                 return;
             }
         }
-        if (clients.openWindow) {
-            return clients.openWindow(absoluteUrl);
+        if (self.clients.openWindow) {
+            return self.clients.openWindow(absoluteUrl);
         }
     });
 
