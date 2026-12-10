@@ -353,8 +353,11 @@ export function mount(container, routeContext) {
                     <pre class="console"></pre>
                 </div>
             </div>
-            <div id="appmon-loading-message" class="text-center mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm">
-                <div class="d-flex flex-column align-items-center gap-4 text-muted"><span class="spinner-border text-primary"></span><span>Loading Dashboard...</span></div>
+            <div id="appmon-loading-message" class="mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm">
+                <div class="d-flex flex-column align-items-center gap-4 text-muted">
+                    <div class="spinner-border" role="status"></div>
+                    <span>Loading Dashboard...</span>
+                </div>
             </div>
             <div id="appmon-empty-message" class="text-center mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm" style="display: none;">
                 <i class="bi bi-box-seam display-1 text-muted mb-4 d-block"></i>
