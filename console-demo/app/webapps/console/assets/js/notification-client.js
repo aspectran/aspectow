@@ -123,8 +123,8 @@ const NotificationClient = (function () {
                     } else {
                         // Optimistically increment badge count immediately on push arrival
                         updateBadge(Math.max(1, unreadCount + 1));
+                        refreshUnreadCount();
                     }
-                    refreshUnreadCount();
                     animateBell();
                     const modal = document.getElementById('notificationModal');
                     if (modal && modal.classList.contains('show')) {
