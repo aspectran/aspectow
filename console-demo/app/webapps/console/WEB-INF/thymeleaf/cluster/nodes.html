@@ -17,10 +17,7 @@
                 "permissions": [[${page.permissions}]]
             }
         </script>
-        <div class="d-flex justify-content-center align-items-center py-5 text-muted">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            <span>Loading Cluster Nodes...</span>
-        </div>
+        <th:block th:replace="~{templates/fragments/loading :: loading('Loading Cluster Nodes...')}"></th:block>
     </th:block>
 </body>
 </html>

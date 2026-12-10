@@ -17,10 +17,7 @@
                 "contextName": [[${page.contextName}]]
             }
         </script>
-        <div class="d-flex justify-content-center align-items-center py-5 text-muted">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            <span>Loading Framework Anatomy...</span>
-        </div>
+        <th:block th:replace="~{templates/fragments/loading :: loading('Loading Framework Anatomy...')}"></th:block>
     </th:block>
 </body>
 </html>

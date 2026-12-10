@@ -372,9 +372,11 @@ function showLoadingIndicator() {
     const container = getContentContainer();
     if (!container) return;
     container.innerHTML = `
-        <div class="d-flex justify-content-center align-items-center py-5 text-muted">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            <span>Loading view...</span>
+        <div class="mx-4 my-5 p-4 p-md-5 border rounded bg-light-subtle shadow-sm">
+            <div class="d-flex flex-column align-items-center gap-4 text-muted">
+                <div class="spinner-border" role="status"></div>
+                <span>Loading view...</span>
+            </div>
         </div>
     `;
 }

@@ -7,10 +7,7 @@
 </head>
 <body>
     <th:block layout:fragment="content">
-        <div class="d-flex justify-content-center align-items-center py-5 text-muted">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            <span>Loading Wildcard Tester...</span>
-        </div>
+        <th:block th:replace="~{templates/fragments/loading :: loading('Loading Wildcard Tester...')}"></th:block>
     </th:block>
 </body>
 </html>

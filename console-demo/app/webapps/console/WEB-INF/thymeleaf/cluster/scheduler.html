@@ -19,10 +19,7 @@
                 "permissions": [[${page.permissions}]]
             }
         </script>
-        <div class="d-flex justify-content-center align-items-center py-5 text-muted">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            <span>Loading Scheduler Manager...</span>
-        </div>
+        <th:block th:replace="~{templates/fragments/loading :: loading('Loading Scheduler Manager...')}"></th:block>
     </th:block>
 </body>
 </html>
