@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v33';
+const CACHE_NAME = 'aspectow-console-v34';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
 
@@ -384,21 +384,73 @@ function markNotificationAsRead(notificationId, pendingIdbPromise) {
         });
 }
 
+function readPushStateFromIdb() {
+    if (typeof indexedDB === 'undefined') {
+        return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+        try {
+            const request = indexedDB.open(NOTIF_IDB_NAME, 1);
+            request.onupgradeneeded = (event) => {
+                const db = event.target.result;
+                if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
+                    db.createObjectStore(NOTIF_IDB_STORE);
+                }
+            };
+            request.onsuccess = (event) => {
+                const db = event.target.result;
+                try {
+                    if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
+                        db.close();
+                        resolve(null);
+                        return;
+                    }
+                    const tx = db.transaction(NOTIF_IDB_STORE, 'readonly');
+                    const getReq = tx.objectStore(NOTIF_IDB_STORE).get('latest');
+                    let result = null;
+                    getReq.onsuccess = () => {
+                        result = getReq.result || null;
+                    };
+                    tx.oncomplete = () => {
+                        db.close();
+                        resolve(result);
+                    };
+                    tx.onerror = () => {
+                        db.close();
+                        resolve(null);
+                    };
+                    tx.onabort = () => {
+                        db.close();
+                        resolve(null);
+                    };
+                } catch (e) {
+                    db.close();
+                    resolve(null);
+                }
+            };
+            request.onerror = () => resolve(null);
+            request.onblocked = () => resolve(null);
+        } catch (e) {
+            resolve(null);
+        }
+    });
+}
+
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
 
     const data = event.notification.data || {};
     const targetUrl = data.targetUrl || './';
     const absoluteUrl = resolveTargetUrl(targetUrl);
-    const notificationId = data.notificationId || null;
 
-    const pendingIdbPromise = notificationId
-        ? savePushStateToIdb({
-            type: 'PENDING_READ',
-            notificationId: notificationId,
-            timestamp: Date.now()
-        })
-        : Promise.resolve();
+    const resolveNotificationId = data.notificationId
+        ? Promise.resolve(data.notificationId)
+        : readPushStateFromIdb().then((record) => {
+            if (record && record.type === 'PUSH_NOTIFICATION_RECEIVED' && record.notificationId) {
+                return record.notificationId;
+            }
+            return null;
+        });
 
     const openWindowPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         for (const client of clientList) {
@@ -407,12 +459,6 @@ self.addEventListener('notificationclick', (event) => {
                     const activeClient = focusedClient || client;
                     if (targetUrl && activeClient.navigate && activeClient.url !== absoluteUrl) {
                         return activeClient.navigate(absoluteUrl).then((navigatedClient) => navigatedClient || activeClient);
-                    }
-                    if (notificationId && typeof activeClient.postMessage === 'function') {
-                        activeClient.postMessage({
-                            type: 'MARK_NOTIFICATION_READ',
-                            notificationId: notificationId
-                        });
                     }
                     return activeClient;
                 });
@@ -424,10 +470,22 @@ self.addEventListener('notificationclick', (event) => {
         return null;
     }).catch(() => null);
 
-    const markReadPromise = markNotificationAsRead(notificationId, pendingIdbPromise);
+    const markReadFlow = resolveNotificationId.then((notificationId) => {
+        if (!notificationId) {
+            return { notificationId: null, unreadCount: null };
+        }
+        const pendingIdbPromise = savePushStateToIdb({
+            type: 'PENDING_READ',
+            notificationId: notificationId,
+            timestamp: Date.now()
+        });
+        return markNotificationAsRead(notificationId, pendingIdbPromise)
+            .then((unreadCount) => ({ notificationId, unreadCount }));
+    });
 
     event.waitUntil(
-        Promise.all([openWindowPromise, markReadPromise]).then(([targetClient, unreadCount]) => {
+        Promise.all([openWindowPromise, markReadFlow]).then(([targetClient, result]) => {
+            const { notificationId, unreadCount } = result || {};
             if (targetClient && typeof targetClient.postMessage === 'function') {
                 if (typeof unreadCount === 'number') {
                     targetClient.postMessage({
