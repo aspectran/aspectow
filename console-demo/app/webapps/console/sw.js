@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v31';
+const CACHE_NAME = 'aspectow-console-v33';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
 
@@ -388,6 +388,14 @@ self.addEventListener('notificationclick', (event) => {
     const absoluteUrl = resolveTargetUrl(targetUrl);
     const notificationId = data.notificationId || null;
 
+    const pendingIdbPromise = notificationId
+        ? savePushStateToIdb({
+            type: 'PENDING_READ',
+            notificationId: notificationId,
+            timestamp: Date.now()
+        })
+        : Promise.resolve();
+
     const openWindowPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         for (const client of clientList) {
             if (client.url.startsWith(self.location.origin) && 'focus' in client) {
@@ -395,6 +403,12 @@ self.addEventListener('notificationclick', (event) => {
                     const activeClient = focusedClient || client;
                     if (targetUrl && activeClient.navigate && activeClient.url !== absoluteUrl) {
                         return activeClient.navigate(absoluteUrl).then((navigatedClient) => navigatedClient || activeClient);
+                    }
+                    if (notificationId && typeof activeClient.postMessage === 'function') {
+                        activeClient.postMessage({
+                            type: 'MARK_NOTIFICATION_READ',
+                            notificationId: notificationId
+                        });
                     }
                     return activeClient;
                 });
@@ -404,9 +418,9 @@ self.addEventListener('notificationclick', (event) => {
             return self.clients.openWindow(absoluteUrl);
         }
         return null;
-    });
+    }).catch(() => null);
 
-    const markReadPromise = markNotificationAsRead(notificationId);
+    const markReadPromise = pendingIdbPromise.then(() => markNotificationAsRead(notificationId));
 
     event.waitUntil(
         Promise.all([openWindowPromise, markReadPromise]).then(([targetClient, unreadCount]) => {
@@ -415,6 +429,11 @@ self.addEventListener('notificationclick', (event) => {
                     targetClient.postMessage({
                         type: 'UNREAD_COUNT_UPDATED',
                         unreadCount: unreadCount
+                    });
+                } else if (notificationId) {
+                    targetClient.postMessage({
+                        type: 'MARK_NOTIFICATION_READ',
+                        notificationId: notificationId
                     });
                 } else {
                     targetClient.postMessage({ type: 'REFRESH_UNREAD_COUNT' });

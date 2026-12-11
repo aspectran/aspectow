@@ -143,12 +143,12 @@ export function mount(container, routeContext = {}) {
                     try {
                         const reg = await navigator.serviceWorker.ready;
                         const currentSub = await reg.pushManager.getSubscription();
-                        if (currentSub && currentSub.endpoint) {
-                            currentLocalEndpoint.value = currentSub.endpoint;
-                        }
+                        currentLocalEndpoint.value = (currentSub && currentSub.endpoint) ? currentSub.endpoint : null;
                     } catch (e) {
                         console.debug('[NotificationAdmin] Unable to inspect local push subscription:', e);
                     }
+                } else {
+                    currentLocalEndpoint.value = null;
                 }
             }
 
@@ -232,7 +232,10 @@ export function mount(container, routeContext = {}) {
                 if (refreshingSubs.value) return;
                 refreshingSubs.value = true;
                 try {
-                    const res = await fetch(`${basePath}/admin/notification/subscriptions`);
+                    const [, res] = await Promise.all([
+                        detectCurrentDeviceEndpoint(),
+                        fetch(`${basePath}/admin/notification/subscriptions`)
+                    ]);
                     const json = await res.json();
                     if (json && (json.success || json.status === 200)) {
                         const subs = (json.data && json.data.subscriptions) || [];

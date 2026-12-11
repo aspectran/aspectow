@@ -1615,6 +1615,21 @@ const NotificationClient = (function () {
     const RECENT_UNREAD_SYNC_WINDOW_MS = 10000;
     let lastPushKey = null;
     let lastHandledIdbTimestamp = 0;
+    const handledClickNotificationIds = new Set();
+
+    function markClickedNotificationAsRead(notificationId) {
+        if (!notificationId) {
+            return;
+        }
+        const key = String(notificationId);
+        if (handledClickNotificationIds.has(key)) {
+            return;
+        }
+        handledClickNotificationIds.add(key);
+        markRead(notificationId, null).catch(() => {
+            handledClickNotificationIds.delete(key);
+        });
+    }
 
     // --- IndexedDB Push Sync (iOS WebKit Workaround) ---
 
@@ -1687,6 +1702,10 @@ const NotificationClient = (function () {
                         type: 'UNREAD_COUNT_UPDATED',
                         unreadCount: record.unreadCount
                     });
+                } else if (record.type === 'PENDING_READ' &&
+                    record.notificationId &&
+                    (Date.now() - record.timestamp) < RECENT_UNREAD_SYNC_WINDOW_MS) {
+                    markClickedNotificationAsRead(record.notificationId);
                 }
                 return;
             }
@@ -1704,6 +1723,8 @@ const NotificationClient = (function () {
                     type: 'UNREAD_COUNT_UPDATED',
                     unreadCount: record.unreadCount
                 });
+            } else if (record.type === 'PENDING_READ' && record.notificationId) {
+                markClickedNotificationAsRead(record.notificationId);
             }
         });
     }
@@ -1763,6 +1784,10 @@ const NotificationClient = (function () {
                 refreshUnreadCount();
             }
             refreshHistoryIfModalOpen();
+        } else if (msg.type === 'MARK_NOTIFICATION_READ') {
+            if (msg.notificationId) {
+                markClickedNotificationAsRead(msg.notificationId);
+            }
         } else if (msg.type === 'REFRESH_UNREAD_COUNT') {
             refreshUnreadCount();
         }
