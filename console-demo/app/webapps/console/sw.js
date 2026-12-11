@@ -436,6 +436,19 @@ function readPushStateFromIdb() {
     });
 }
 
+function appendNotifReadParam(urlString, notificationId) {
+    if (!notificationId) {
+        return urlString;
+    }
+    try {
+        const url = new URL(urlString);
+        url.searchParams.set('_notifRead', String(notificationId));
+        return url.href;
+    } catch (e) {
+        return urlString;
+    }
+}
+
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
 
@@ -452,22 +465,25 @@ self.addEventListener('notificationclick', (event) => {
             return null;
         });
 
-    const openWindowPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-        for (const client of clientList) {
-            if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-                return client.focus().then((focusedClient) => {
-                    const activeClient = focusedClient || client;
-                    if (targetUrl && activeClient.navigate && activeClient.url !== absoluteUrl) {
-                        return activeClient.navigate(absoluteUrl).then((navigatedClient) => navigatedClient || activeClient);
-                    }
-                    return activeClient;
-                });
+    const openWindowPromise = resolveNotificationId.then((notificationId) => {
+        const navigationUrl = appendNotifReadParam(absoluteUrl, notificationId);
+        return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+            for (const client of clientList) {
+                if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+                    return client.focus().then((focusedClient) => {
+                        const activeClient = focusedClient || client;
+                        if (targetUrl && activeClient.navigate && activeClient.url !== absoluteUrl) {
+                            return activeClient.navigate(navigationUrl).then((navigatedClient) => navigatedClient || activeClient);
+                        }
+                        return activeClient;
+                    });
+                }
             }
-        }
-        if (self.clients.openWindow) {
-            return self.clients.openWindow(absoluteUrl);
-        }
-        return null;
+            if (self.clients.openWindow) {
+                return self.clients.openWindow(navigationUrl);
+            }
+            return null;
+        });
     }).catch(() => null);
 
     const markReadFlow = resolveNotificationId.then((notificationId) => {

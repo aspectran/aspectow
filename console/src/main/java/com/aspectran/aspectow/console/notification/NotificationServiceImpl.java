@@ -367,7 +367,7 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                 notificationIdsByUser,
                 finalTitle,
                 finalMessage,
-                "./",
+                "/admin/notification/",
                 "aspectow-admin-test-" + System.currentTimeMillis()
         );
     }
@@ -402,7 +402,7 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                 notificationId,
                 title,
                 message,
-                "./",
+                "/admin/notification/",
                 "aspectow-device-ping-" + System.currentTimeMillis()
         );
     }

@@ -18,7 +18,7 @@
  * Aspectow Console Notification & Web Push Client
  *
  * @version 4.5
- * @last-modified 2026-12-10
+ * @last-modified 2026-12-11
  */
 const NotificationClient = (function () {
     let vapidPublicKey = null;
@@ -322,12 +322,31 @@ const NotificationClient = (function () {
         }, 3000);
     }
 
+    function consumeNotifReadParam() {
+        try {
+            const url = new URL(window.location.href);
+            const notifId = url.searchParams.get('_notifRead');
+            if (notifId) {
+                url.searchParams.delete('_notifRead');
+                const cleanUrl = url.pathname + (url.search ? url.search : '') + (url.hash ? url.hash : '');
+                if (window.history && typeof window.history.replaceState === 'function') {
+                    window.history.replaceState(window.history.state, '', cleanUrl);
+                }
+                return notifId;
+            }
+        } catch (e) {
+        }
+        return null;
+    }
+
     function init() {
         const notifBtn = document.getElementById('notif-btn');
         if (!notifBtn) {
             // Notification feature is not enabled or rendered on this page
             return;
         }
+
+        const clickedNotifId = consumeNotifReadParam();
 
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.addEventListener('message', (event) => {
@@ -346,6 +365,10 @@ const NotificationClient = (function () {
         bindLifecycleEvents();
         loadConfig();
         bindEvents();
+
+        if (clickedNotifId) {
+            markClickedNotificationAsRead(clickedNotifId);
+        }
     }
 
     // --- Configuration & Push Subscription ---
