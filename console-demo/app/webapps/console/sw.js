@@ -330,9 +330,9 @@ function resolveTargetUrl(targetUrl) {
     return new URL(cleanTarget, scopeUrl.origin + scopePath).href;
 }
 
-function markNotificationAsRead(notificationId) {
+function markNotificationAsRead(notificationId, pendingIdbPromise) {
     if (!notificationId) {
-        return Promise.resolve();
+        return Promise.resolve(null);
     }
     const readUrl = resolveTargetUrl('notification/read');
     const body = new URLSearchParams({ notificationId: String(notificationId) });
@@ -352,9 +352,12 @@ function markNotificationAsRead(notificationId) {
             const unreadCount = res.data.unreadCount;
             return updateAppBadge(unreadCount).then(() => unreadCount);
         })
-        .then((unreadCount) => {
+        .then(async (unreadCount) => {
             if (typeof unreadCount !== 'number') {
-                return;
+                return null;
+            }
+            if (pendingIdbPromise) {
+                await pendingIdbPromise;
             }
             const idbUpdate = savePushStateToIdb({
                 type: 'UNREAD_COUNT_UPDATED',
@@ -372,7 +375,8 @@ function markNotificationAsRead(notificationId) {
                         client.postMessage(msg);
                     }
                 });
-            return Promise.all([idbUpdate, clientBroadcast]).then(() => unreadCount);
+            await Promise.all([idbUpdate, clientBroadcast]);
+            return unreadCount;
         })
         .catch((err) => {
             console.warn('[SW] Failed to mark notification as read on click:', err);
@@ -420,7 +424,7 @@ self.addEventListener('notificationclick', (event) => {
         return null;
     }).catch(() => null);
 
-    const markReadPromise = pendingIdbPromise.then(() => markNotificationAsRead(notificationId));
+    const markReadPromise = markNotificationAsRead(notificationId, pendingIdbPromise);
 
     event.waitUntil(
         Promise.all([openWindowPromise, markReadPromise]).then(([targetClient, unreadCount]) => {

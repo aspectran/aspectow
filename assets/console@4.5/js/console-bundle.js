@@ -1612,7 +1612,7 @@ const NotificationClient = (function () {
 
     const NOTIF_IDB_NAME = 'aspectow-notification-db';
     const NOTIF_IDB_STORE = 'push-state';
-    const RECENT_UNREAD_SYNC_WINDOW_MS = 10000;
+    const RECENT_UNREAD_SYNC_WINDOW_MS = 30000;
     let lastPushKey = null;
     let lastHandledIdbTimestamp = 0;
     const handledClickNotificationIds = new Set();
