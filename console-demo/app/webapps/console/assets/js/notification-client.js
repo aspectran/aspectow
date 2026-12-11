@@ -843,8 +843,34 @@ const NotificationClient = (function () {
         return div;
     }
 
+    let clearConfirmTimer = null;
+    let clearConfirmPending = false;
+
+    function resetClearButton() {
+        if (clearConfirmTimer) {
+            clearTimeout(clearConfirmTimer);
+            clearConfirmTimer = null;
+        }
+        clearConfirmPending = false;
+        const clearBtn = document.getElementById('notif-clear-history');
+        if (clearBtn) {
+            clearBtn.classList.remove('btn-danger');
+            clearBtn.classList.add('btn-outline-danger');
+            clearBtn.innerHTML = '<i class="bi bi-trash me-1"></i> <span class="d-none d-sm-inline-block">Clear</span>';
+        }
+    }
+
     function clearHistory() {
-        if (!confirm('Are you sure you want to clear all notification history?')) return;
+        const clearBtn = document.getElementById('notif-clear-history');
+        if (clearBtn && !clearConfirmPending) {
+            clearConfirmPending = true;
+            clearBtn.classList.remove('btn-outline-danger');
+            clearBtn.classList.add('btn-danger');
+            clearBtn.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i> Confirm?';
+            clearConfirmTimer = setTimeout(resetClearButton, 3500);
+            return;
+        }
+        resetClearButton();
 
         hasNewNotification = false;
         updateBadge(0);
@@ -1017,12 +1043,16 @@ const NotificationClient = (function () {
         const modal = document.getElementById('notificationModal');
         if (modal) {
             modal.addEventListener('show.bs.modal', () => {
+                resetClearButton();
                 if (hasNewNotification || unreadCount > 0) {
                     activateHistoryTab();
                     hasNewNotification = false;
                 }
                 loadHistory();
                 loadConfig().then(() => checkPushSubscriptionState());
+            });
+            modal.addEventListener('hidden.bs.modal', () => {
+                resetClearButton();
             });
         }
 

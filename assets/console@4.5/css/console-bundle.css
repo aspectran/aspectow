@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-09
+ * @last-modified 2026-12-11
  */
 
 :root {
@@ -73,7 +73,7 @@ body:has(#sidebar) {
 }
 #sidebar .nav-links {
     flex: 1;
-    padding: 1rem 0;
+    padding: 1rem 0 2.5rem;
     overflow-y: auto;
 }
 #sidebar .nav-link {

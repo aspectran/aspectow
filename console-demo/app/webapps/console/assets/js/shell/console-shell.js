@@ -451,29 +451,16 @@ function showLoadingIndicator(message = 'Loading view...') {
     }
 }
 
-function syncBreadcrumb(meta) {
-    const breadcrumb = document.querySelector('#header-bar nav[aria-label="breadcrumb"] ol.breadcrumb');
-    if (!breadcrumb) return;
-
-    const homeItem = breadcrumb.querySelector('li:first-child');
-    breadcrumb.innerHTML = '';
-    if (homeItem) {
-        breadcrumb.appendChild(homeItem);
-    }
-
-    if (meta.groupLabel) {
-        const groupLi = document.createElement('li');
-        groupLi.className = 'breadcrumb-item';
-        groupLi.textContent = meta.groupLabel;
-        breadcrumb.appendChild(groupLi);
-    }
-
-    if (meta.title) {
-        const titleLi = document.createElement('li');
-        titleLi.className = 'breadcrumb-item active';
-        titleLi.setAttribute('aria-current', 'page');
-        titleLi.textContent = meta.title;
-        breadcrumb.appendChild(titleLi);
+function closeMobileSidebar() {
+    if (window.innerWidth <= 992) {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) {
+            sidebar.classList.remove('show');
+        }
+        const overlay = document.getElementById('sidebar-overlay');
+        if (overlay) {
+            overlay.classList.remove('show');
+        }
     }
 }
 
@@ -507,14 +494,31 @@ function syncSidebar(routeId, meta) {
             }
         });
     }
+}
 
-    // Close mobile sidebar after navigation
-    if (window.innerWidth <= 992) {
-        sidebar.classList.remove('show');
-        const overlay = document.getElementById('sidebar-overlay');
-        if (overlay) {
-            overlay.classList.remove('show');
-        }
+function syncBreadcrumb(meta) {
+    const breadcrumb = document.querySelector('#header-bar nav[aria-label="breadcrumb"] ol.breadcrumb');
+    if (!breadcrumb) return;
+
+    const homeItem = breadcrumb.querySelector('li:first-child');
+    breadcrumb.innerHTML = '';
+    if (homeItem) {
+        breadcrumb.appendChild(homeItem);
+    }
+
+    if (meta.groupLabel) {
+        const groupLi = document.createElement('li');
+        groupLi.className = 'breadcrumb-item';
+        groupLi.textContent = meta.groupLabel;
+        breadcrumb.appendChild(groupLi);
+    }
+
+    if (meta.title) {
+        const titleLi = document.createElement('li');
+        titleLi.className = 'breadcrumb-item active';
+        titleLi.setAttribute('aria-current', 'page');
+        titleLi.textContent = meta.title;
+        breadcrumb.appendChild(titleLi);
     }
 }
 
@@ -537,6 +541,9 @@ function syncShellUi(meta, routeId) {
 
 export async function navigateTo(url, options = {}) {
     const { pushHistory = true, replace = false, isInitialLoad = false, restoreScrollY = null } = options;
+    if (!isInitialLoad) {
+        closeMobileSidebar();
+    }
     const parsedUrl = new URL(url, window.location.origin);
     const matched = matchRoute(parsedUrl.pathname);
 
