@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v30';
+const CACHE_NAME = 'aspectow-console-v31';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
 
@@ -227,6 +227,7 @@ function savePushStateToIdb(state) {
                 }
             };
             request.onerror = () => resolve();
+            request.onblocked = () => resolve();
         } catch (e) {
             resolve();
         }
@@ -371,10 +372,11 @@ function markNotificationAsRead(notificationId) {
                         client.postMessage(msg);
                     }
                 });
-            return Promise.all([idbUpdate, clientBroadcast]);
+            return Promise.all([idbUpdate, clientBroadcast]).then(() => unreadCount);
         })
         .catch((err) => {
             console.warn('[SW] Failed to mark notification as read on click:', err);
+            return null;
         });
 }
 
@@ -389,20 +391,35 @@ self.addEventListener('notificationclick', (event) => {
     const openWindowPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         for (const client of clientList) {
             if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-                client.focus();
-                client.postMessage({ type: 'REFRESH_UNREAD_COUNT' });
-                if (targetUrl && client.navigate) {
-                    client.navigate(absoluteUrl);
-                }
-                return;
+                return client.focus().then((focusedClient) => {
+                    const activeClient = focusedClient || client;
+                    if (targetUrl && activeClient.navigate && activeClient.url !== absoluteUrl) {
+                        return activeClient.navigate(absoluteUrl).then((navigatedClient) => navigatedClient || activeClient);
+                    }
+                    return activeClient;
+                });
             }
         }
         if (self.clients.openWindow) {
             return self.clients.openWindow(absoluteUrl);
         }
+        return null;
     });
 
     const markReadPromise = markNotificationAsRead(notificationId);
 
-    event.waitUntil(Promise.all([openWindowPromise, markReadPromise]));
+    event.waitUntil(
+        Promise.all([openWindowPromise, markReadPromise]).then(([targetClient, unreadCount]) => {
+            if (targetClient && typeof targetClient.postMessage === 'function') {
+                if (typeof unreadCount === 'number') {
+                    targetClient.postMessage({
+                        type: 'UNREAD_COUNT_UPDATED',
+                        unreadCount: unreadCount
+                    });
+                } else {
+                    targetClient.postMessage({ type: 'REFRESH_UNREAD_COUNT' });
+                }
+            }
+        })
+    );
 });

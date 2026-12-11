@@ -112,20 +112,17 @@ const NotificationClient = (function () {
 
     const NOTIF_IDB_NAME = 'aspectow-notification-db';
     const NOTIF_IDB_STORE = 'push-state';
+    const RECENT_UNREAD_SYNC_WINDOW_MS = 10000;
     let lastPushKey = null;
     let lastHandledIdbTimestamp = 0;
-    let idbConnectionPromise = null;
 
     // --- IndexedDB Push Sync (iOS WebKit Workaround) ---
 
-    function getPushIdbConnection() {
+    function readPushStateFromIdb() {
         if (typeof indexedDB === 'undefined') {
             return Promise.resolve(null);
         }
-        if (idbConnectionPromise) {
-            return idbConnectionPromise;
-        }
-        idbConnectionPromise = new Promise((resolve) => {
+        return new Promise((resolve) => {
             try {
                 const request = indexedDB.open(NOTIF_IDB_NAME, 1);
                 request.onupgradeneeded = (event) => {
@@ -136,47 +133,40 @@ const NotificationClient = (function () {
                 };
                 request.onsuccess = (event) => {
                     const db = event.target.result;
-                    db.onversionchange = () => {
-                        db.close();
-                        idbConnectionPromise = null;
+                    let settled = false;
+                    const finish = (value) => {
+                        if (!settled) {
+                            settled = true;
+                            try {
+                                db.close();
+                            } catch (ignored) {
+                            }
+                            resolve(value);
+                        }
                     };
-                    db.onclose = () => {
-                        idbConnectionPromise = null;
-                    };
-                    resolve(db);
+                    try {
+                        if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
+                            finish(null);
+                            return;
+                        }
+                        const tx = db.transaction(NOTIF_IDB_STORE, 'readonly');
+                        const getReq = tx.objectStore(NOTIF_IDB_STORE).get('latest');
+                        let result = null;
+                        getReq.onsuccess = () => {
+                            result = getReq.result || null;
+                        };
+                        tx.oncomplete = () => finish(result);
+                        tx.onerror = () => finish(null);
+                        tx.onabort = () => finish(null);
+                    } catch (e) {
+                        finish(null);
+                    }
                 };
-                request.onerror = () => {
-                    idbConnectionPromise = null;
-                    resolve(null);
-                };
+                request.onerror = () => resolve(null);
+                request.onblocked = () => resolve(null);
             } catch (e) {
-                idbConnectionPromise = null;
                 resolve(null);
             }
-        });
-        return idbConnectionPromise;
-    }
-
-    function readPushStateFromIdb() {
-        return getPushIdbConnection().then((db) => {
-            if (!db) {
-                return null;
-            }
-            return new Promise((resolve) => {
-                try {
-                    if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
-                        resolve(null);
-                        return;
-                    }
-                    const tx = db.transaction(NOTIF_IDB_STORE, 'readonly');
-                    const getReq = tx.objectStore(NOTIF_IDB_STORE).get('latest');
-                    getReq.onsuccess = () => resolve(getReq.result || null);
-                    getReq.onerror = () => resolve(null);
-                } catch (e) {
-                    idbConnectionPromise = null;
-                    resolve(null);
-                }
-            });
         });
     }
 
@@ -188,6 +178,15 @@ const NotificationClient = (function () {
             if (initializeOnly) {
                 if (record.timestamp > lastHandledIdbTimestamp) {
                     lastHandledIdbTimestamp = record.timestamp;
+                }
+                // Apply a very recent read-sync update written right around page launch (e.g. notificationclick)
+                if (record.type === 'UNREAD_COUNT_UPDATED' &&
+                    typeof record.unreadCount === 'number' &&
+                    (Date.now() - record.timestamp) < RECENT_UNREAD_SYNC_WINDOW_MS) {
+                    handleServiceWorkerMessage({
+                        type: 'UNREAD_COUNT_UPDATED',
+                        unreadCount: record.unreadCount
+                    });
                 }
                 return;
             }
@@ -316,6 +315,7 @@ const NotificationClient = (function () {
     // --- Configuration & Push Subscription ---
 
     function loadConfig() {
+        const requestSeq = ++badgeSyncSeq;
         const ctx = getContextPath();
         return fetch(ctx + '/notification/config')
             .then(res => res.json())
@@ -337,7 +337,13 @@ const NotificationClient = (function () {
                     } else {
                         registeredEndpoints = new Set();
                     }
-                    updateBadge(res.data.unreadCount || 0);
+                    if (requestSeq === badgeSyncSeq) {
+                        const count = res.data.unreadCount || 0;
+                        updateBadge(count);
+                        if (count === 0) {
+                            hasNewNotification = false;
+                        }
+                    }
                     populateSettingsForm(currentSetting);
                 }
             })
