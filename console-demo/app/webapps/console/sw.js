@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v35';
+const CACHE_NAME = 'aspectow-console-v36';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
 
@@ -311,12 +311,7 @@ self.addEventListener('push', (event) => {
         })
         .catch((err) => console.error('[SW] broadcast error:', err));
 
-    const diagPushPromise = fetch(
-        resolveTargetUrl('notification/count?_=sw_push&nid=' + encodeURIComponent(String(data.notificationId || 'none'))),
-        { credentials: 'same-origin', cache: 'no-store' }
-    ).catch(() => {});
-
-    event.waitUntil(Promise.all([diagPushPromise, notifyPromise, badgePromise, idbPromise, broadcastPromise]));
+    event.waitUntil(Promise.all([notifyPromise, badgePromise, idbPromise, broadcastPromise]));
 });
 
 function resolveTargetUrl(targetUrl) {
@@ -448,11 +443,6 @@ self.addEventListener('notificationclick', (event) => {
     const targetUrl = data.targetUrl || './';
     const absoluteUrl = resolveTargetUrl(targetUrl);
 
-    const diagClickPromise = fetch(
-        resolveTargetUrl('notification/count?_=sw_click&nid=' + encodeURIComponent(String(data.notificationId || 'none'))),
-        { credentials: 'same-origin', cache: 'no-store' }
-    ).catch(() => {});
-
     const resolveNotificationId = data.notificationId
         ? Promise.resolve(data.notificationId)
         : readPushStateFromIdb().then((record) => {
@@ -481,24 +471,20 @@ self.addEventListener('notificationclick', (event) => {
     }).catch(() => null);
 
     const markReadFlow = resolveNotificationId.then((notificationId) => {
-        const diagResolvedPromise = fetch(
-            resolveTargetUrl('notification/count?_=sw_click_id&nid=' + encodeURIComponent(String(notificationId || 'none'))),
-            { credentials: 'same-origin', cache: 'no-store' }
-        ).catch(() => {});
         if (!notificationId) {
-            return diagResolvedPromise.then(() => ({ notificationId: null, unreadCount: null }));
+            return { notificationId: null, unreadCount: null };
         }
         const pendingIdbPromise = savePushStateToIdb({
             type: 'PENDING_READ',
             notificationId: notificationId,
             timestamp: Date.now()
         });
-        return Promise.all([diagResolvedPromise, markNotificationAsRead(notificationId, pendingIdbPromise)])
-            .then(([, unreadCount]) => ({ notificationId, unreadCount }));
+        return markNotificationAsRead(notificationId, pendingIdbPromise)
+            .then((unreadCount) => ({ notificationId, unreadCount }));
     });
 
     event.waitUntil(
-        Promise.all([diagClickPromise, openWindowPromise, markReadFlow]).then(([, targetClient, result]) => {
+        Promise.all([openWindowPromise, markReadFlow]).then(([targetClient, result]) => {
             const { notificationId, unreadCount } = result || {};
             if (targetClient && typeof targetClient.postMessage === 'function') {
                 if (typeof unreadCount === 'number') {
