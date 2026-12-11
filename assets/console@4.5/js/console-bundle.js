@@ -1530,6 +1530,8 @@ const NotificationClient = (function () {
     let hasNewNotification = false;
     let registeredEndpoints = null;
     let badgeSyncSeq = 0;
+    let lastUnreadCountFetchTime = 0;
+    const UNREAD_COUNT_THROTTLE_MS = 1500;
 
     function getContextPath() {
         if (typeof CONTEXT_PATH !== 'undefined' && CONTEXT_PATH !== null) {
@@ -1586,10 +1588,15 @@ const NotificationClient = (function () {
         }
     }
 
-    function refreshUnreadCount() {
+    function refreshUnreadCount(force = false) {
+        const now = Date.now();
+        if (!force && (now - lastUnreadCountFetchTime) < UNREAD_COUNT_THROTTLE_MS) {
+            return;
+        }
+        lastUnreadCountFetchTime = now;
         const requestSeq = ++badgeSyncSeq;
         const ctx = getContextPath();
-        fetch(ctx + '/notification/count?_=' + Date.now(), { cache: 'no-store' })
+        fetch(ctx + '/notification/count?_=' + now, { cache: 'no-store' })
             .then(res => res.json())
             .then(res => {
                 if (requestSeq !== badgeSyncSeq) {
@@ -1789,7 +1796,7 @@ const NotificationClient = (function () {
                 markClickedNotificationAsRead(msg.notificationId);
             }
         } else if (msg.type === 'REFRESH_UNREAD_COUNT') {
-            refreshUnreadCount();
+            refreshUnreadCount(true);
         }
     }
 
@@ -1800,8 +1807,12 @@ const NotificationClient = (function () {
                 refreshUnreadCount();
             }
         });
-        window.addEventListener('pageshow', refreshUnreadCount);
-        window.addEventListener('focus', refreshUnreadCount);
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) {
+                refreshUnreadCount();
+            }
+        });
+        window.addEventListener('focus', () => refreshUnreadCount());
 
         // Moderate-interval local IndexedDB sync when foregrounded (zero network overhead; iOS WebKit workaround)
         setInterval(() => {
@@ -1840,6 +1851,7 @@ const NotificationClient = (function () {
     // --- Configuration & Push Subscription ---
 
     function loadConfig() {
+        lastUnreadCountFetchTime = Date.now();
         const requestSeq = ++badgeSyncSeq;
         const ctx = getContextPath();
         return fetch(ctx + '/notification/config')
