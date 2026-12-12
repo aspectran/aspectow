@@ -32,6 +32,7 @@
                     <value>/</value>
                 </property>
                 <property name="loadOnStartup" valueType="int">1</property>
+                <property name="asyncSupported" valueType="boolean">true</property>
             </bean>
         </property>
         <property name="webSocketServerContainerInitializer">
