@@ -15,7 +15,7 @@
  */
 package com.aspectran.aspectow.console.notification.alert;
 
-import com.aspectran.aspectow.console.common.db.mapper.NotificationMapper;
+import com.aspectran.aspectow.console.common.service.SystemSettingService;
 import com.aspectran.aspectow.console.notification.NotificationService;
 import com.aspectran.aspectow.console.notification.NotificationSupport;
 import com.aspectran.aspectow.node.config.NodeInfo;
@@ -63,7 +63,7 @@ public class MonitoringAlertEvaluator extends NotificationSupport
     }
 
     private final NotificationService notificationService;
-    private final NotificationMapper notificationMapper;
+    private final SystemSettingService systemSettingService;
     private final NodeManager nodeManager;
 
     // Key: nodeId + ":" + metricType (e.g. "node-1:CPU", "node-1:MEMORY")
@@ -79,10 +79,10 @@ public class MonitoringAlertEvaluator extends NotificationSupport
 
     @Autowired(required = false)
     public MonitoringAlertEvaluator(NotificationService notificationService,
-                                    NotificationMapper notificationMapper,
+                                    SystemSettingService systemSettingService,
                                     NodeManager nodeManager) {
         this.notificationService = notificationService;
-        this.notificationMapper = notificationMapper;
+        this.systemSettingService = systemSettingService;
         this.nodeManager = nodeManager;
     }
 
@@ -132,7 +132,7 @@ public class MonitoringAlertEvaluator extends NotificationSupport
     }
 
     /**
-     * Samples local JVM CPU and heap memory metrics and evaluates them against user thresholds.
+     * Samples local JVM CPU and heap memory metrics and evaluates them against global thresholds.
      */
     private void sampleLocalMetrics() {
         if (!isNotificationEnabled()) {
@@ -272,7 +272,7 @@ public class MonitoringAlertEvaluator extends NotificationSupport
         String stateKey = nodeId + ":" + metricType.toUpperCase();
         AlertState currentState = alertStates.getOrDefault(stateKey, AlertState.NORMAL);
 
-        // Determine effective threshold across subscribed users (or default 85%)
+        // Determine global effective threshold (or default 85%)
         int effectiveThreshold = determineThreshold(metricType);
 
         if (currentValue >= effectiveThreshold) {
@@ -331,17 +331,15 @@ public class MonitoringAlertEvaluator extends NotificationSupport
         if (now - lastThresholdFetchTime <= THRESHOLD_CACHE_TTL_MS) {
             return;
         }
-        if (notificationMapper != null) {
+        if (systemSettingService != null) {
             try {
-                executeInActivity(() -> {
-                    ResourceThresholds thresholds = notificationMapper.getMinThresholds();
-                    if (thresholds != null) {
-                        cachedCpuThreshold = thresholds.getMinCpu() > 0 ? thresholds.getMinCpu() : ResourceThresholds.DEFAULT_CPU_THRESHOLD;
-                        cachedMemoryThreshold = thresholds.getMinMemory() > 0 ? thresholds.getMinMemory() : ResourceThresholds.DEFAULT_MEMORY_THRESHOLD;
-                    }
-                    lastThresholdFetchTime = now;
-                    return null;
-                });
+                int cpu = systemSettingService.getIntSettingValue(
+                        ResourceThresholds.CPU_THRESHOLD_KEY, ResourceThresholds.DEFAULT_CPU_THRESHOLD);
+                int mem = systemSettingService.getIntSettingValue(
+                        ResourceThresholds.MEMORY_THRESHOLD_KEY, ResourceThresholds.DEFAULT_MEMORY_THRESHOLD);
+                cachedCpuThreshold = ResourceThresholds.normalize(cpu, ResourceThresholds.DEFAULT_CPU_THRESHOLD);
+                cachedMemoryThreshold = ResourceThresholds.normalize(mem, ResourceThresholds.DEFAULT_MEMORY_THRESHOLD);
+                lastThresholdFetchTime = now;
             } catch (Exception e) {
                 if (logger.isDebugEnabled()) {
                     logger.debug("Failed to refresh alert thresholds from DB, using cached values (CPU: {}, MEM: {}): {}",

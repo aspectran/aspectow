@@ -23,7 +23,9 @@
 const NotificationClient = (function () {
     let vapidPublicKey = null;
     let currentSetting = null;
+    let globalThresholds = null;
     let userPermissions = null;
+    let userRoles = null;
     let swRegistration = null;
     let webPushEnabled = true;
     let sseEnabled = false;
@@ -534,8 +536,12 @@ const NotificationClient = (function () {
                     sseEnabled = (res.data.sseEnabled === true);
                     vapidPublicKey = res.data.vapidPublicKey;
                     currentSetting = res.data.setting;
+                    globalThresholds = res.data.thresholds || null;
                     if (res.data.permissions && Array.isArray(res.data.permissions)) {
                         userPermissions = new Set(res.data.permissions);
+                    }
+                    if (res.data.roles && Array.isArray(res.data.roles)) {
+                        userRoles = new Set(res.data.roles);
                     }
                     if (res.data.registeredEndpoints && Array.isArray(res.data.registeredEndpoints)) {
                         registeredEndpoints = new Set(res.data.registeredEndpoints);
@@ -566,18 +572,23 @@ const NotificationClient = (function () {
         return (userPermissions && userPermissions.has(requiredPermission));
     }
 
+    function hasRole(requiredRole) {
+        return (userRoles && userRoles.has(requiredRole));
+    }
+
     function populateSettingsForm(setting) {
+        const cpuVal = document.getElementById('notif-cpu-threshold-val');
+        const memVal = document.getElementById('notif-mem-threshold-val');
+        if (cpuVal) cpuVal.textContent = (globalThresholds && globalThresholds.cpuThreshold) ? globalThresholds.cpuThreshold : 85;
+        if (memVal) memVal.textContent = (globalThresholds && globalThresholds.memoryThreshold) ? globalThresholds.memoryThreshold : 85;
+
         if (setting) {
-            const cpuInput = document.getElementById('notif-cpu-threshold');
-            const memInput = document.getElementById('notif-mem-threshold');
             const nodeChk = document.getElementById('notif-node-status');
             const schedChk = document.getElementById('notif-sched-fail');
             const buildChk = document.getElementById('notif-build-result');
             const secChk = document.getElementById('notif-security-alert');
             const cmdChk = document.getElementById('notif-cmd-finish');
 
-            if (cpuInput) cpuInput.value = setting.cpuThreshold || 85;
-            if (memInput) memInput.value = setting.memoryThreshold || 85;
             if (nodeChk) nodeChk.checked = setting.notifyNodeStatus === 'Y';
             if (schedChk) schedChk.checked = setting.notifySchedulerFail === 'Y';
             if (buildChk) buildChk.checked = setting.notifyBuildResult === 'Y';
@@ -590,7 +601,7 @@ const NotificationClient = (function () {
     }
 
     function applyPermissionFilters() {
-        // Monitoring alert thresholds section
+        // Monitoring alert thresholds section (read-only global values)
         const thresholdsSec = document.getElementById('notif-thresholds-sec');
         const canViewMonitoring = hasPermission('MONITOR_VIEW') || hasPermission('MONITOR_CONTROL');
         if (thresholdsSec) {
@@ -598,6 +609,14 @@ const NotificationClient = (function () {
                 thresholdsSec.classList.remove('d-none');
             } else {
                 thresholdsSec.classList.add('d-none');
+            }
+        }
+        const thresholdsAdminLink = document.getElementById('notif-thresholds-admin-link');
+        if (thresholdsAdminLink) {
+            if (hasRole('SUPER_ADMIN') || hasRole('DEMO')) {
+                thresholdsAdminLink.classList.remove('d-none');
+            } else {
+                thresholdsAdminLink.classList.add('d-none');
             }
         }
 
@@ -862,8 +881,6 @@ const NotificationClient = (function () {
 
         const formData = new URLSearchParams();
         formData.append('pushEnabled', document.getElementById('notif-push-toggle').checked ? 'Y' : 'N');
-        formData.append('cpuThreshold', document.getElementById('notif-cpu-threshold').value);
-        formData.append('memoryThreshold', document.getElementById('notif-mem-threshold').value);
         formData.append('notifyNodeStatus', document.getElementById('notif-node-status').checked ? 'Y' : 'N');
         formData.append('notifySchedulerFail', document.getElementById('notif-sched-fail').checked ? 'Y' : 'N');
         formData.append('notifyBuildResult', document.getElementById('notif-build-result').checked ? 'Y' : 'N');
@@ -1251,6 +1268,10 @@ const NotificationClient = (function () {
         const testBtn = document.getElementById('notif-test-btn');
         if (testBtn) {
             testBtn.addEventListener('click', sendTestNotification);
+        }
+        const thresholdsAdminLink = document.getElementById('notif-thresholds-admin-link');
+        if (thresholdsAdminLink) {
+            thresholdsAdminLink.addEventListener('click', hideModal);
         }
     }
 

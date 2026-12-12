@@ -7,8 +7,6 @@
     <resultMap id="UserNotificationSettingResultMap" type="com.aspectran.aspectow.console.common.model.UserNotificationSetting">
         <id property="userId" column="user_id" />
         <result property="pushEnabled" column="push_enabled" />
-        <result property="cpuThreshold" column="cpu_threshold" />
-        <result property="memoryThreshold" column="memory_threshold" />
         <result property="notifyNodeStatus" column="notify_node_status" />
         <result property="notifySchedulerFail" column="notify_scheduler_fail" />
         <result property="notifyBuildResult" column="notify_build_result" />
@@ -57,11 +55,11 @@
 
     <insert id="insertNotificationSetting" parameterType="com.aspectran.aspectow.console.common.model.UserNotificationSetting">
         insert into asc_user_notification_setting (
-            user_id, push_enabled, cpu_threshold, memory_threshold,
+            user_id, push_enabled,
             notify_node_status, notify_scheduler_fail, notify_build_result,
             notify_security_alert, notify_command_finish, created_at, updated_at
         ) values (
-            #{userId}, #{pushEnabled}, #{cpuThreshold}, #{memoryThreshold},
+            #{userId}, #{pushEnabled},
             #{notifyNodeStatus}, #{notifySchedulerFail}, #{notifyBuildResult},
             #{notifySecurityAlert}, #{notifyCommandFinish}, #{createdAt}, #{updatedAt}
         )
@@ -70,8 +68,6 @@
     <update id="updateNotificationSetting" parameterType="com.aspectran.aspectow.console.common.model.UserNotificationSetting">
         update asc_user_notification_setting
         set push_enabled = #{pushEnabled},
-            cpu_threshold = #{cpuThreshold},
-            memory_threshold = #{memoryThreshold},
             notify_node_status = #{notifyNodeStatus},
             notify_scheduler_fail = #{notifySchedulerFail},
             notify_build_result = #{notifyBuildResult},
@@ -80,25 +76,6 @@
             updated_at = #{updatedAt}
         where user_id = #{userId}
     </update>
-
-    <select id="getMinCpuThreshold" resultType="int">
-        select coalesce(min(cpu_threshold), 85)
-        from asc_user_notification_setting
-        where push_enabled = 'Y'
-    </select>
-
-    <select id="getMinMemoryThreshold" resultType="int">
-        select coalesce(min(memory_threshold), 85)
-        from asc_user_notification_setting
-        where push_enabled = 'Y'
-    </select>
-
-    <select id="getMinThresholds" resultType="com.aspectran.aspectow.console.notification.alert.ResourceThresholds">
-        select coalesce(min(cpu_threshold), 85) as minCpu,
-               coalesce(min(memory_threshold), 85) as minMemory
-        from asc_user_notification_setting
-        where push_enabled = 'Y'
-    </select>
 
     <!-- VapidKey -->
     <select id="getVapidKey" resultMap="VapidKeyResultMap">

@@ -19,6 +19,8 @@ import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.common.model.NotificationHistory;
 import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
+import com.aspectran.aspectow.console.common.service.SystemSettingService;
+import com.aspectran.aspectow.console.notification.alert.ResourceThresholds;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.activity.response.transform.CustomTransformResponse;
 import com.aspectran.core.component.bean.annotation.Autowired;
@@ -50,11 +52,17 @@ public class NotificationActivity {
 
     private final NotificationService notificationService;
     private final WebPushManager webPushManager;
+    private SystemSettingService systemSettingService;
 
     @Autowired(required = false)
     public NotificationActivity(NotificationService notificationService, WebPushManager webPushManager) {
         this.notificationService = notificationService;
         this.webPushManager = webPushManager;
+    }
+
+    @Autowired(required = false)
+    public void setSystemSettingService(SystemSettingService systemSettingService) {
+        this.systemSettingService = systemSettingService;
     }
 
     private boolean isNotificationEnabled() {
@@ -108,8 +116,13 @@ public class NotificationActivity {
         data.put("enabled", true);
         data.put("webPushEnabled", webPushEnabled);
         data.put("sseEnabled", isSseEnabled());
+        ResourceThresholds thresholds = ResourceThresholds.resolve(systemSettingService);
         data.put("vapidPublicKey", vapidPublicKey);
         data.put("setting", setting);
+        data.put("thresholds", Map.of(
+                "cpuThreshold", thresholds.getCpuThreshold(),
+                "memoryThreshold", thresholds.getMemoryThreshold()
+        ));
         data.put("unreadCount", unreadCount);
         data.put("registeredEndpoints", registeredEndpoints);
         data.put("permissions", userInfo.getPermissions());
@@ -119,13 +132,11 @@ public class NotificationActivity {
     }
 
     /**
-     * Saves user notification preferences and thresholds.
+     * Saves user notification preferences.
      */
     @RequestToPost("/settings")
     public RestResponse saveSettings(@NonNull Translet translet,
                                      String pushEnabled,
-                                     Integer cpuThreshold,
-                                     Integer memoryThreshold,
                                      String notifyNodeStatus,
                                      String notifySchedulerFail,
                                      String notifyBuildResult,
@@ -145,8 +156,6 @@ public class NotificationActivity {
             setting.setUserId(userInfo.getUserId());
         }
         if (pushEnabled != null) setting.setPushEnabled(pushEnabled);
-        if (cpuThreshold != null && cpuThreshold >= 10 && cpuThreshold <= 100) setting.setCpuThreshold(cpuThreshold);
-        if (memoryThreshold != null && memoryThreshold >= 10 && memoryThreshold <= 100) setting.setMemoryThreshold(memoryThreshold);
         if (notifyNodeStatus != null) setting.setNotifyNodeStatus(notifyNodeStatus);
         if (notifySchedulerFail != null) setting.setNotifySchedulerFail(notifySchedulerFail);
         if (notifyBuildResult != null) setting.setNotifyBuildResult(notifyBuildResult);

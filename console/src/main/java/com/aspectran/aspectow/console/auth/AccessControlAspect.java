@@ -138,7 +138,8 @@ public class AccessControlAspect {
             if (userInfo.hasRole("DEMO")) {
                 hasAccess = !requestName.equals("/admin/notification/regenerate-key") &&
                         !requestName.equals("/admin/notification/delete-subscription") &&
-                        !requestName.equals("/admin/notification/prune-stale");
+                        !requestName.equals("/admin/notification/prune-stale") &&
+                        !requestName.equals("/admin/notification/save-thresholds");
             } else {
                 hasAccess = userInfo.hasRole("SUPER_ADMIN");
             }

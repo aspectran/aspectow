@@ -20,7 +20,6 @@ import com.aspectran.aspectow.console.common.model.NotificationHistory;
 import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.aspectow.console.common.model.VapidKey;
-import com.aspectran.aspectow.console.notification.alert.ResourceThresholds;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Bean;
 import com.aspectran.core.component.bean.annotation.Component;
@@ -59,24 +58,6 @@ public interface NotificationMapper {
      * @return the number of affected rows
      */
     int updateNotificationSetting(UserNotificationSetting setting);
-
-    /**
-     * Retrieves the minimum CPU alert threshold among users who enabled push notifications.
-     * @return the minimum CPU threshold (default 85 if none)
-     */
-    int getMinCpuThreshold();
-
-    /**
-     * Retrieves the minimum memory alert threshold among users who enabled push notifications.
-     * @return the minimum memory threshold (default 85 if none)
-     */
-    int getMinMemoryThreshold();
-
-    /**
-     * Retrieves the minimum CPU and memory alert thresholds in a single query.
-     * @return the resource thresholds
-     */
-    ResourceThresholds getMinThresholds();
 
     /**
      * Retrieves the cluster-wide VAPID key pair.
@@ -268,21 +249,6 @@ public interface NotificationMapper {
         @Override
         public int updateNotificationSetting(UserNotificationSetting setting) {
             return mapper().updateNotificationSetting(setting);
-        }
-
-        @Override
-        public int getMinCpuThreshold() {
-            return mapper().getMinCpuThreshold();
-        }
-
-        @Override
-        public int getMinMemoryThreshold() {
-            return mapper().getMinMemoryThreshold();
-        }
-
-        @Override
-        public ResourceThresholds getMinThresholds() {
-            return mapper().getMinThresholds();
         }
 
         @Override

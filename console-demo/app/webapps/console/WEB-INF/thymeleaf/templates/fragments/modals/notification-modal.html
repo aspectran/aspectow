@@ -62,28 +62,34 @@
                                     </div>
                                 </div>
 
-                                <!-- Monitoring Thresholds -->
+                                <!-- Monitoring Thresholds (Global Read-Only) -->
                                 <div class="mb-4" id="notif-thresholds-sec">
-                                    <h6 class="fw-bold text-uppercase small text-muted mb-2 pb-1 border-bottom">
-                                        <i class="bi bi-speedometer2 me-1"></i> Monitoring Alert Thresholds
-                                    </h6>
-                                    <div class="row g-3">
-                                        <div class="col-md-6">
-                                            <label for="notif-cpu-threshold" class="form-label small fw-semibold">CPU Usage Alert Threshold (%)</label>
-                                            <div class="input-group input-group-sm">
-                                                <input type="number" class="form-control" id="notif-cpu-threshold" min="10" max="100" value="85">
-                                                <span class="input-group-text">% or higher</span>
-                                            </div>
-                                            <div class="form-text" style="font-size: 0.75rem;">Fires once upon exceeding, and once upon normal recovery.</div>
+                                    <div class="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom">
+                                        <h6 class="fw-bold text-uppercase small text-muted mb-0">
+                                            <i class="bi bi-speedometer2 me-1"></i> Monitoring Alert Thresholds
+                                        </h6>
+                                        <a th:if="${session.USER_INFO.hasRole('SUPER_ADMIN') || session.USER_INFO.hasRole('DEMO')}"
+                                           th:href="@{/admin/notification/}" data-spa-route="admin-notification"
+                                           id="notif-thresholds-admin-link" class="small text-decoration-none d-none">
+                                            <i class="bi bi-sliders me-1"></i>Configure
+                                        </a>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-2 px-3 rounded bg-body-tertiary border">
+                                        <div class="d-flex flex-wrap align-items-center gap-3 small">
+                                            <span>
+                                                <span class="text-muted">CPU:</span>
+                                                <strong class="ms-1"><span id="notif-cpu-threshold-val">85</span>%</strong> or higher
+                                            </span>
+                                            <span class="text-muted">|</span>
+                                            <span>
+                                                <span class="text-muted">Memory:</span>
+                                                <strong class="ms-1"><span id="notif-mem-threshold-val">85</span>%</strong> or higher
+                                            </span>
                                         </div>
-                                        <div class="col-md-6">
-                                            <label for="notif-mem-threshold" class="form-label small fw-semibold">Memory Usage Alert Threshold (%)</label>
-                                            <div class="input-group input-group-sm">
-                                                <input type="number" class="form-control" id="notif-mem-threshold" min="10" max="100" value="85">
-                                                <span class="input-group-text">% or higher</span>
-                                            </div>
-                                            <div class="form-text" style="font-size: 0.75rem;">Fires once upon exceeding, and once upon normal recovery.</div>
-                                        </div>
+                                        <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">Global Policy</span>
+                                    </div>
+                                    <div class="form-text mt-1" style="font-size: 0.75rem;">
+                                        Global thresholds apply to all monitoring alerts (fires once on sustained violation and once on recovery).
                                     </div>
                                 </div>
 

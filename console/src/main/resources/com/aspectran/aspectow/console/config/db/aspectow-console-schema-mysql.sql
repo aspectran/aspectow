@@ -205,8 +205,6 @@ create table if not exists asc_build_log (
 create table if not exists asc_user_notification_setting (
     user_id bigint not null,
     push_enabled char(1) default 'Y' not null,
-    cpu_threshold int default 85 not null,
-    memory_threshold int default 85 not null,
     notify_node_status char(1) default 'Y' not null,
     notify_scheduler_fail char(1) default 'Y' not null,
     notify_build_result char(1) default 'Y' not null,
@@ -258,6 +256,16 @@ create table if not exists asc_vapid_key (
     primary key (key_id)
 ) comment = 'Web Push VAPID Key Pair (Shared across cluster nodes)';
 
+-- System Global Settings
+create table if not exists asc_system_setting (
+    setting_key varchar(100) not null,
+    setting_value varchar(500),
+    description varchar(500),
+    created_at datetime default current_timestamp not null,
+    updated_at datetime default current_timestamp not null,
+    primary key (setting_key)
+) comment = 'System Global Settings';
+
 -- Initial data
 insert ignore into asc_role (role_name, description) values ('SUPER_ADMIN', 'Super administrator with full access');
 insert ignore into asc_role (role_name, description) values ('ADMIN', 'Administrator with limited management access');
@@ -300,3 +308,7 @@ select r.role_id, p.perm_id from asc_role r cross join asc_permission p where r.
 insert ignore into asc_user (username, password, nickname, email) values ('admin', 'admin123', 'Super Admin', 'admin@aspectow.com');
 insert ignore into asc_user_role (user_id, role_id)
 select u.user_id, r.role_id from asc_user u, asc_role r where u.username = 'admin' and r.role_name = 'SUPER_ADMIN';
+
+-- Initial global system settings
+insert ignore into asc_system_setting (setting_key, setting_value, description) values ('alert.cpu.threshold', '85', 'Global CPU usage alert threshold percentage (10-100)');
+insert ignore into asc_system_setting (setting_key, setting_value, description) values ('alert.memory.threshold', '85', 'Global memory usage alert threshold percentage (10-100)');

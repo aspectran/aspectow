@@ -21,11 +21,8 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.time.Instant;
 
-import static com.aspectran.aspectow.console.notification.alert.ResourceThresholds.DEFAULT_CPU_THRESHOLD;
-import static com.aspectran.aspectow.console.notification.alert.ResourceThresholds.DEFAULT_MEMORY_THRESHOLD;
-
 /**
- * Entity representing user notification preferences and monitoring thresholds.
+ * Entity representing user notification preferences.
  *
  * <p>Created: 2026-11-17</p>
  */
@@ -36,8 +33,6 @@ public class UserNotificationSetting implements Serializable {
 
     private Long userId;
     private String pushEnabled = "Y";
-    private int cpuThreshold = DEFAULT_CPU_THRESHOLD;
-    private int memoryThreshold = DEFAULT_MEMORY_THRESHOLD;
     private String notifyNodeStatus = "Y";
     private String notifySchedulerFail = "Y";
     private String notifyBuildResult = "Y";
@@ -64,22 +59,6 @@ public class UserNotificationSetting implements Serializable {
 
     public boolean isPushAlertEnabled() {
         return "Y".equalsIgnoreCase(pushEnabled);
-    }
-
-    public int getCpuThreshold() {
-        return cpuThreshold;
-    }
-
-    public void setCpuThreshold(int cpuThreshold) {
-        this.cpuThreshold = cpuThreshold;
-    }
-
-    public int getMemoryThreshold() {
-        return memoryThreshold;
-    }
-
-    public void setMemoryThreshold(int memoryThreshold) {
-        this.memoryThreshold = memoryThreshold;
     }
 
     public String getNotifyNodeStatus() {
@@ -163,8 +142,6 @@ public class UserNotificationSetting implements Serializable {
         ToStringBuilder tsb = new ToStringBuilder();
         tsb.append("userId", userId);
         tsb.append("pushEnabled", pushEnabled);
-        tsb.append("cpuThreshold", cpuThreshold);
-        tsb.append("memoryThreshold", memoryThreshold);
         tsb.append("notifyNodeStatus", notifyNodeStatus);
         tsb.append("notifySchedulerFail", notifySchedulerFail);
         tsb.append("notifyBuildResult", notifyBuildResult);

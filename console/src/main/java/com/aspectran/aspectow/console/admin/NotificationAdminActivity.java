@@ -19,9 +19,12 @@ import com.aspectran.aspectow.console.auth.UserInfo;
 import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.User;
 import com.aspectran.aspectow.console.common.model.VapidKey;
+import com.aspectran.aspectow.console.common.service.SystemSettingService;
 import com.aspectran.aspectow.console.common.service.UserService;
 import com.aspectran.aspectow.console.notification.NotificationService;
 import com.aspectran.aspectow.console.notification.WebPushManager;
+import com.aspectran.aspectow.console.notification.alert.MonitoringAlertEvaluator;
+import com.aspectran.aspectow.console.notification.alert.ResourceThresholds;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.component.bean.annotation.Action;
 import com.aspectran.core.component.bean.annotation.Autowired;
@@ -59,6 +62,8 @@ public class NotificationAdminActivity {
     private final NotificationService notificationService;
     private final WebPushManager webPushManager;
     private final UserService userService;
+    private SystemSettingService systemSettingService;
+    private MonitoringAlertEvaluator monitoringAlertEvaluator;
 
     @Autowired(required = false)
     public NotificationAdminActivity(NotificationService notificationService,
@@ -67,6 +72,16 @@ public class NotificationAdminActivity {
         this.notificationService = notificationService;
         this.webPushManager = webPushManager;
         this.userService = userService;
+    }
+
+    @Autowired(required = false)
+    public void setSystemSettingService(SystemSettingService systemSettingService) {
+        this.systemSettingService = systemSettingService;
+    }
+
+    @Autowired(required = false)
+    public void setMonitoringAlertEvaluator(MonitoringAlertEvaluator monitoringAlertEvaluator) {
+        this.monitoringAlertEvaluator = monitoringAlertEvaluator;
     }
 
     @Nullable
@@ -141,7 +156,59 @@ public class NotificationAdminActivity {
         boolean isSuperAdmin = (currentUser != null && currentUser.hasRole("SUPER_ADMIN"));
         model.put("permissions", Map.of("isSuperAdmin", isSuperAdmin));
 
+        // Global monitoring alert thresholds
+        ResourceThresholds thresholds = ResourceThresholds.resolve(systemSettingService);
+        model.put("cpuThreshold", thresholds.getCpuThreshold());
+        model.put("memoryThreshold", thresholds.getMemoryThreshold());
+
         return model;
+    }
+
+    /**
+     * Updates the global CPU and memory alert thresholds and invalidates the evaluator cache.
+     */
+    @RequestToPost("/save-thresholds")
+    public RestResponse saveThresholds(@NonNull Translet translet,
+                                       Integer cpuThreshold,
+                                       Integer memoryThreshold) {
+        UserInfo currentUser = getCurrentUser(translet);
+        if (currentUser == null) {
+            return new FailureResponse().unauthorized();
+        }
+        if (!currentUser.hasRole("SUPER_ADMIN")) {
+            return new FailureResponse().forbidden();
+        }
+        if (!ResourceThresholds.isValid(cpuThreshold) || !ResourceThresholds.isValid(memoryThreshold)) {
+            return new FailureResponse("INVALID_THRESHOLD",
+                    "Thresholds must be between " + ResourceThresholds.MIN_THRESHOLD +
+                            " and " + ResourceThresholds.MAX_THRESHOLD + ".").badRequest();
+        }
+        if (systemSettingService == null) {
+            return new FailureResponse("SERVICE_UNAVAILABLE", "SystemSettingService is not available.").badRequest();
+        }
+
+        try {
+            systemSettingService.saveSetting(
+                    ResourceThresholds.CPU_THRESHOLD_KEY,
+                    String.valueOf(cpuThreshold),
+                    "Global CPU usage alert threshold percentage (10-100)");
+            systemSettingService.saveSetting(
+                    ResourceThresholds.MEMORY_THRESHOLD_KEY,
+                    String.valueOf(memoryThreshold),
+                    "Global memory usage alert threshold percentage (10-100)");
+
+            if (monitoringAlertEvaluator != null) {
+                monitoringAlertEvaluator.invalidateThresholdCache();
+            }
+
+            Map<String, Object> data = new HashMap<>();
+            data.put("cpuThreshold", cpuThreshold);
+            data.put("memoryThreshold", memoryThreshold);
+            return new SuccessResponse(data).ok();
+        } catch (Exception e) {
+            logger.error("Failed to save global alert thresholds", e);
+            return new FailureResponse("SAVE_FAILED", "Failed to save thresholds: " + e.getMessage()).internalServerError();
+        }
     }
 
     /**

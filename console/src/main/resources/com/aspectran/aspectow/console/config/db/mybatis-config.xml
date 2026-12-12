@@ -51,6 +51,7 @@
         <mapper resource="com/aspectran/aspectow/console/config/db/mapper/VaultMapper.xml"/>
         <mapper resource="com/aspectran/aspectow/console/config/db/mapper/BuildHistoryMapper.xml"/>
         <mapper resource="com/aspectran/aspectow/console/config/db/mapper/NotificationMapper.xml"/>
+        <mapper resource="com/aspectran/aspectow/console/config/db/mapper/SystemSettingMapper.xml"/>
     </mappers>
 
 </configuration>

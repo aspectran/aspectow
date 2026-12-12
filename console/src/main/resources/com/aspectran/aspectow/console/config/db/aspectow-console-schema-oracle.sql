@@ -246,8 +246,6 @@ COMMENT ON TABLE asc_build_log IS 'Build and Deployment Console Output Logs';
 CREATE TABLE asc_user_notification_setting (
     user_id NUMBER(19) NOT NULL,
     push_enabled CHAR(1) DEFAULT 'Y' NOT NULL,
-    cpu_threshold NUMBER(10) DEFAULT 85 NOT NULL,
-    memory_threshold NUMBER(10) DEFAULT 85 NOT NULL,
     notify_node_status CHAR(1) DEFAULT 'Y' NOT NULL,
     notify_scheduler_fail CHAR(1) DEFAULT 'Y' NOT NULL,
     notify_build_result CHAR(1) DEFAULT 'Y' NOT NULL,
@@ -308,6 +306,18 @@ CREATE TABLE asc_vapid_key (
 );
 
 COMMENT ON TABLE asc_vapid_key IS 'Web Push VAPID Key Pair (Shared across cluster nodes)';
+
+-- System Global Settings
+CREATE TABLE asc_system_setting (
+    setting_key VARCHAR2(100) NOT NULL,
+    setting_value VARCHAR2(500),
+    description VARCHAR2(500),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    PRIMARY KEY (setting_key)
+);
+
+COMMENT ON TABLE asc_system_setting IS 'System Global Settings';
 
 -- Initial data
 MERGE INTO asc_role a USING (SELECT 'SUPER_ADMIN' role_name, 'Super administrator with full access' description FROM dual) b ON (a.role_name = b.role_name) WHEN NOT MATCHED THEN INSERT (role_name, description) VALUES (b.role_name, b.description);
@@ -375,3 +385,7 @@ MERGE INTO asc_user_role a USING (
      CROSS JOIN asc_role r
      WHERE u.username = 'admin' AND r.role_name = 'SUPER_ADMIN'
 ) b ON (a.user_id = b.user_id AND a.role_id = b.role_id) WHEN NOT MATCHED THEN INSERT (user_id, role_id) VALUES (b.user_id, b.role_id);
+
+-- Initial global system settings
+MERGE INTO asc_system_setting a USING (SELECT 'alert.cpu.threshold' setting_key, '85' setting_value, 'Global CPU usage alert threshold percentage (10-100)' description FROM dual) b ON (a.setting_key = b.setting_key) WHEN NOT MATCHED THEN INSERT (setting_key, setting_value, description) VALUES (b.setting_key, b.setting_value, b.description);
+MERGE INTO asc_system_setting a USING (SELECT 'alert.memory.threshold' setting_key, '85' setting_value, 'Global memory usage alert threshold percentage (10-100)' description FROM dual) b ON (a.setting_key = b.setting_key) WHEN NOT MATCHED THEN INSERT (setting_key, setting_value, description) VALUES (b.setting_key, b.setting_value, b.description);

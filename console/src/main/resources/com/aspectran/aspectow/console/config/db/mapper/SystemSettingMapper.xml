@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.aspectran.aspectow.console.common.db.mapper.SystemSettingMapper">
+
+    <resultMap id="SystemSettingResultMap" type="com.aspectran.aspectow.console.common.model.SystemSetting">
+        <id property="settingKey" column="setting_key" />
+        <result property="settingValue" column="setting_value" />
+        <result property="description" column="description" />
+        <result property="createdAt" column="created_at" />
+        <result property="updatedAt" column="updated_at" />
+    </resultMap>
+
+    <select id="getSetting" parameterType="string" resultMap="SystemSettingResultMap">
+        select * from asc_system_setting where setting_key = #{settingKey}
+    </select>
+
+    <select id="getAllSettings" resultMap="SystemSettingResultMap">
+        select * from asc_system_setting order by setting_key asc
+    </select>
+
+    <select id="getSettingsByPrefix" parameterType="string" resultMap="SystemSettingResultMap">
+        select * from asc_system_setting
+        where setting_key like concat(#{prefix}, '%')
+        order by setting_key asc
+    </select>
+
+    <insert id="insertSetting" parameterType="com.aspectran.aspectow.console.common.model.SystemSetting">
+        insert into asc_system_setting (
+            setting_key, setting_value, description, created_at, updated_at
+        ) values (
+            #{settingKey}, #{settingValue}, #{description}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateSetting" parameterType="com.aspectran.aspectow.console.common.model.SystemSetting">
+        update asc_system_setting
+        set setting_value = #{settingValue},
+            <if test="description != null">
+            description = #{description},
+            </if>
+            updated_at = #{updatedAt}
+        where setting_key = #{settingKey}
+    </update>
+
+    <delete id="deleteSetting" parameterType="string">
+        delete from asc_system_setting where setting_key = #{settingKey}
+    </delete>
+
+</mapper>

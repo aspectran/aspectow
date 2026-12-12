@@ -116,6 +116,15 @@ export function mount(container, routeContext = {}) {
             const testNoticeText = ref('');
             const testNoticeSuccess = ref(true);
 
+            // Global Monitoring Alert Thresholds
+            const thresholdForm = reactive({
+                cpuThreshold: 85,
+                memoryThreshold: 85
+            });
+            const savingThresholds = ref(false);
+            const thresholdsNoticeText = ref('');
+            const thresholdsNoticeSuccess = ref(true);
+
             // Subscriptions operations
             const refreshingSubs = ref(false);
             const pruningStale = ref(false);
@@ -136,6 +145,8 @@ export function mount(container, routeContext = {}) {
                 totalSubscriptions.value = data.totalSubscriptions ?? subscriptions.value.length;
                 userList.value = Array.isArray(data.userList) ? data.userList : [];
                 isSuperAdmin.value = Boolean(data.permissions && data.permissions.isSuperAdmin);
+                thresholdForm.cpuThreshold = data.cpuThreshold ?? 85;
+                thresholdForm.memoryThreshold = data.memoryThreshold ?? 85;
             }
 
             async function detectCurrentDeviceEndpoint() {
@@ -225,6 +236,48 @@ export function mount(container, routeContext = {}) {
                     testNoticeText.value = 'Error: ' + err.message;
                 } finally {
                     sendingTest.value = false;
+                }
+            }
+
+            async function saveGlobalThresholds() {
+                const cpu = Number(thresholdForm.cpuThreshold);
+                const mem = Number(thresholdForm.memoryThreshold);
+                if (!Number.isInteger(cpu) || cpu < 10 || cpu > 100 || !Number.isInteger(mem) || mem < 10 || mem > 100) {
+                    thresholdsNoticeSuccess.value = false;
+                    thresholdsNoticeText.value = 'Thresholds must be whole numbers between 10 and 100.';
+                    return;
+                }
+                if (savingThresholds.value) return;
+                savingThresholds.value = true;
+                thresholdsNoticeText.value = '';
+
+                try {
+                    const body = new URLSearchParams({
+                        cpuThreshold: String(cpu),
+                        memoryThreshold: String(mem)
+                    });
+                    const res = await fetch(`${basePath}/admin/notification/save-thresholds`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: body.toString()
+                    });
+                    const json = await res.json();
+                    if (json && (json.success || json.status === 200)) {
+                        if (json.data) {
+                            thresholdForm.cpuThreshold = json.data.cpuThreshold ?? cpu;
+                            thresholdForm.memoryThreshold = json.data.memoryThreshold ?? mem;
+                        }
+                        thresholdsNoticeSuccess.value = true;
+                        thresholdsNoticeText.value = 'Global thresholds saved.';
+                    } else {
+                        thresholdsNoticeSuccess.value = false;
+                        thresholdsNoticeText.value = getErrorMessage(json, 'Failed to save global thresholds.');
+                    }
+                } catch (err) {
+                    thresholdsNoticeSuccess.value = false;
+                    thresholdsNoticeText.value = 'Error: ' + err.message;
+                } finally {
+                    savingThresholds.value = false;
                 }
             }
 
@@ -440,6 +493,10 @@ export function mount(container, routeContext = {}) {
                 sendingTest,
                 testNoticeText,
                 testNoticeSuccess,
+                thresholdForm,
+                savingThresholds,
+                thresholdsNoticeText,
+                thresholdsNoticeSuccess,
                 refreshingSubs,
                 pruningStale,
                 pingingSubId,
@@ -449,6 +506,7 @@ export function mount(container, routeContext = {}) {
                 formatUtcToLocal: getRelativeTimeInfo,
                 copyPublicKey,
                 sendAdminTestPush,
+                saveGlobalThresholds,
                 refreshSubscriptions,
                 testSingleDevice,
                 deleteSubscription,
@@ -570,6 +628,57 @@ export function mount(container, routeContext = {}) {
                                 </form>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Middle Row: Global Monitoring Alert Thresholds -->
+                <div class="card shadow-sm mb-4">
+                    <div class="card-header bg-body-tertiary d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
+                        <span class="fw-bold"><i class="bi bi-speedometer2 text-primary me-1"></i> Monitoring Alert Thresholds</span>
+                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Cluster-wide Global Policy</span>
+                    </div>
+                    <div class="card-body">
+                        <form @submit.prevent="saveGlobalThresholds">
+                            <div class="row g-3 align-items-end">
+                                <div class="col-md-5">
+                                    <label for="admin-cpu-threshold" class="form-label small fw-semibold">CPU Usage Alert Threshold (%)</label>
+                                    <div class="input-group input-group-sm">
+                                        <input type="number" class="form-control" id="admin-cpu-threshold" min="10" max="100"
+                                               v-model.number="thresholdForm.cpuThreshold" :disabled="!isSuperAdmin || savingThresholds">
+                                        <span class="input-group-text">% or higher</span>
+                                    </div>
+                                </div>
+                                <div class="col-md-5">
+                                    <label for="admin-mem-threshold" class="form-label small fw-semibold">Memory Usage Alert Threshold (%)</label>
+                                    <div class="input-group input-group-sm">
+                                        <input type="number" class="form-control" id="admin-mem-threshold" min="10" max="100"
+                                               v-model.number="thresholdForm.memoryThreshold" :disabled="!isSuperAdmin || savingThresholds">
+                                        <span class="input-group-text">% or higher</span>
+                                    </div>
+                                </div>
+                                <div class="col-md-2 d-flex justify-content-md-end">
+                                    <button v-if="isSuperAdmin" class="btn btn-sm btn-primary w-100" type="submit" :disabled="savingThresholds">
+                                        <template v-if="savingThresholds">
+                                            <span class="spinner-border spinner-border-sm me-1"></span> Saving...
+                                        </template>
+                                        <template v-else>
+                                            <i class="bi bi-check-lg me-1"></i> Save
+                                        </template>
+                                    </button>
+                                    <span v-else class="badge bg-secondary-subtle text-secondary border border-secondary-subtle py-2 w-100 text-center">
+                                        Read-only
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mt-2">
+                                <div class="form-text mt-0" style="font-size: 0.75rem;">
+                                    Applies globally to all users subscribed to monitoring alerts. Fires once upon sustained violation, and once upon normal recovery.
+                                </div>
+                                <div v-if="thresholdsNoticeText" class="small text-nowrap" :class="thresholdsNoticeSuccess ? 'text-success' : 'text-danger'">
+                                    {{ thresholdsNoticeText }}
+                                </div>
+                            </div>
+                        </form>
                     </div>
                 </div>
 
