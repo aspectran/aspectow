@@ -635,6 +635,30 @@ export async function navigateTo(url, options = {}) {
     }
 }
 
+export function navigateIfSpa(url, options = {}) {
+    if (!url || !matchRoute(window.location.pathname)) {
+        return false;
+    }
+    try {
+        const parsedUrl = new URL(url, window.location.origin);
+        if (parsedUrl.origin !== window.location.origin) {
+            return false;
+        }
+        if (!matchRoute(parsedUrl.pathname)) {
+            return false;
+        }
+        const sameLocation = (parsedUrl.pathname === window.location.pathname &&
+            parsedUrl.search === window.location.search);
+        navigateTo(parsedUrl.href, {
+            pushHistory: !sameLocation,
+            ...options
+        });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 export function initConsoleShell() {
     document.addEventListener('click', (e) => {
         const link = e.target.closest('a[data-spa-route]');
@@ -672,6 +696,7 @@ export function initConsoleShell() {
 }
 
 installAuthFetchInterceptor();
+window.ConsoleShell = { navigateTo, navigateIfSpa };
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initConsoleShell);

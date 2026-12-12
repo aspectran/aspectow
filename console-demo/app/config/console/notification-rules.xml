@@ -6,6 +6,8 @@
     <environment>
         <!-- Master switch for the notification system (UI notification center, in-app history, and monitoring alerts) -->
         <property name="aspectow.console.notification.enabled" valueType="boolean">true</property>
+        <!-- Enables or disables optional foreground SSE real-time notifications and multi-tab unread sync -->
+        <property name="aspectow.console.notification.sse.enabled" valueType="boolean">true</property>
         <!-- Enables or disables external Web Push dispatching (set to false in air-gapped/firewalled environments to block FCM/APNs traffic) -->
         <property name="aspectow.console.notification.webPush.enabled" valueType="boolean">true</property>
         <!-- VAPID contact URI (RFC 8292 'sub' claim: mailto: or https:// URL) for push service operators -->

@@ -1526,12 +1526,18 @@ const NotificationClient = (function () {
     let userPermissions = null;
     let swRegistration = null;
     let webPushEnabled = true;
+    let sseEnabled = false;
+    let eventSource = null;
+    let sseDisconnectTimer = null;
+    let isModalOpen = false;
+    let suppressSseHistoryRefreshUntil = 0;
     let unreadCount = 0;
     let hasNewNotification = false;
     let registeredEndpoints = null;
     let badgeSyncSeq = 0;
     let lastUnreadCountFetchTime = 0;
     const UNREAD_COUNT_THROTTLE_MS = 1500;
+    const SSE_BACKGROUND_DISCONNECT_DELAY_MS = 20000;
 
     function getContextPath() {
         if (typeof CONTEXT_PATH !== 'undefined' && CONTEXT_PATH !== null) {
@@ -1620,7 +1626,8 @@ const NotificationClient = (function () {
     const NOTIF_IDB_NAME = 'aspectow-notification-db';
     const NOTIF_IDB_STORE = 'push-state';
     const RECENT_UNREAD_SYNC_WINDOW_MS = 30000;
-    let lastPushKey = null;
+    const DUPLICATE_NOTIFICATION_WINDOW_MS = 15000;
+    const recentNotificationKeys = new Map();
     let lastHandledIdbTimestamp = 0;
     const handledClickNotificationIds = new Set();
 
@@ -1737,60 +1744,175 @@ const NotificationClient = (function () {
     }
 
     function refreshHistoryIfModalOpen() {
+        if (!isModalOpen || Date.now() < suppressSseHistoryRefreshUntil) {
+            return;
+        }
         const modal = document.getElementById('notificationModal');
         if (modal && modal.classList.contains('show')) {
             loadHistory(true);
         }
     }
 
+    function getNotificationDedupKey(payload) {
+        if (!payload) {
+            return '';
+        }
+        if (payload.notificationId !== undefined && payload.notificationId !== null && payload.notificationId !== '') {
+            return 'id:' + String(payload.notificationId);
+        }
+        if (payload.tag) {
+            return 'tag:' + payload.tag + ':' + (payload.unreadCount ?? '');
+        }
+        return '';
+    }
+
     function isDuplicatePush(payload) {
-        const pushKey = payload
-            ? `${payload.notificationId || ''}:${payload.tag || ''}:${payload.unreadCount ?? ''}`
-            : '';
-        if (pushKey && pushKey === lastPushKey) {
+        const key = getNotificationDedupKey(payload);
+        if (!key) {
+            return false;
+        }
+        const now = Date.now();
+        for (const [existingKey, expiresAt] of recentNotificationKeys.entries()) {
+            if (expiresAt <= now) {
+                recentNotificationKeys.delete(existingKey);
+            }
+        }
+        const existingExpiry = recentNotificationKeys.get(key);
+        if (existingExpiry && existingExpiry > now) {
             return true;
         }
-        lastPushKey = pushKey;
-        setTimeout(() => {
-            if (lastPushKey === pushKey) {
-                lastPushKey = null;
-            }
-        }, 2000);
+        recentNotificationKeys.set(key, now + DUPLICATE_NOTIFICATION_WINDOW_MS);
         return false;
     }
 
-    // --- Service Worker Messaging & Lifecycle ---
+    // --- Service Worker Messaging, Foreground SSE & Lifecycle ---
+
+    function applyIncomingNotification(payload, source) {
+        if (isDuplicatePush(payload)) {
+            return;
+        }
+        console.log(`[NotificationClient] Realtime notification received (${source}):`, payload);
+        hasNewNotification = true;
+        if (payload && typeof payload.unreadCount === 'number') {
+            updateBadge(payload.unreadCount);
+        } else {
+            // Optimistically increment badge count immediately on arrival
+            updateBadge(Math.max(1, unreadCount + 1));
+            refreshUnreadCount();
+        }
+        animateBell();
+        refreshHistoryIfModalOpen();
+    }
+
+    function applyUnreadCountUpdate(count) {
+        if (typeof count === 'number') {
+            updateBadge(count);
+            if (count === 0) {
+                hasNewNotification = false;
+            }
+        } else {
+            refreshUnreadCount();
+        }
+        refreshHistoryIfModalOpen();
+    }
+
+    function parseSseJson(event) {
+        if (!event || !event.data) {
+            return null;
+        }
+        try {
+            return JSON.parse(event.data);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function isSseConnected() {
+        return !!(sseEnabled && eventSource && eventSource.readyState === EventSource.OPEN);
+    }
+
+    function clearSseDisconnectTimer() {
+        if (sseDisconnectTimer) {
+            clearTimeout(sseDisconnectTimer);
+            sseDisconnectTimer = null;
+        }
+    }
+
+    function closeSse() {
+        clearSseDisconnectTimer();
+        if (eventSource) {
+            try {
+                eventSource.close();
+            } catch (ignored) {
+            }
+            eventSource = null;
+        }
+    }
+
+    function scheduleBackgroundSseDisconnect() {
+        clearSseDisconnectTimer();
+        if (!eventSource) {
+            return;
+        }
+        sseDisconnectTimer = setTimeout(() => {
+            sseDisconnectTimer = null;
+            if (document.visibilityState === 'hidden') {
+                closeSse();
+            }
+        }, SSE_BACKGROUND_DISCONNECT_DELAY_MS);
+    }
+
+    function connectSse() {
+        if (!sseEnabled || typeof EventSource === 'undefined') {
+            return;
+        }
+        clearSseDisconnectTimer();
+        if (eventSource && eventSource.readyState !== EventSource.CLOSED) {
+            return;
+        }
+        closeSse();
+
+        const ctx = getContextPath();
+        const source = new EventSource(ctx + '/notification/stream');
+        eventSource = source;
+
+        source.addEventListener('connected', (event) => {
+            const payload = parseSseJson(event);
+            if (payload && typeof payload.unreadCount === 'number') {
+                updateBadge(payload.unreadCount);
+                if (payload.unreadCount === 0) {
+                    hasNewNotification = false;
+                }
+            }
+        });
+
+        source.addEventListener('notification', (event) => {
+            const payload = parseSseJson(event);
+            if (payload) {
+                applyIncomingNotification(payload, 'sse');
+            }
+        });
+
+        source.addEventListener('unread-count', (event) => {
+            const payload = parseSseJson(event);
+            applyUnreadCountUpdate(payload ? payload.unreadCount : undefined);
+        });
+
+        source.onerror = () => {
+            if (eventSource === source && source.readyState === EventSource.CLOSED) {
+                closeSse();
+            }
+        };
+    }
 
     function handleServiceWorkerMessage(msg) {
         if (!msg) {
             return;
         }
         if (msg.type === 'PUSH_NOTIFICATION_RECEIVED') {
-            const payload = msg.data;
-            if (isDuplicatePush(payload)) {
-                return;
-            }
-            console.log('[NotificationClient] Realtime push notification received:', msg);
-            hasNewNotification = true;
-            if (payload && typeof payload.unreadCount === 'number') {
-                updateBadge(payload.unreadCount);
-            } else {
-                // Optimistically increment badge count immediately on push arrival
-                updateBadge(Math.max(1, unreadCount + 1));
-                refreshUnreadCount();
-            }
-            animateBell();
-            refreshHistoryIfModalOpen();
+            applyIncomingNotification(msg.data, 'push');
         } else if (msg.type === 'UNREAD_COUNT_UPDATED') {
-            if (typeof msg.unreadCount === 'number') {
-                updateBadge(msg.unreadCount);
-                if (msg.unreadCount === 0) {
-                    hasNewNotification = false;
-                }
-            } else {
-                refreshUnreadCount();
-            }
-            refreshHistoryIfModalOpen();
+            applyUnreadCountUpdate(msg.unreadCount);
         } else if (msg.type === 'MARK_NOTIFICATION_READ') {
             if (msg.notificationId) {
                 markClickedNotificationAsRead(msg.notificationId);
@@ -1803,16 +1925,36 @@ const NotificationClient = (function () {
     function bindLifecycleEvents() {
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
+                clearSseDisconnectTimer();
+                const shouldSyncCount = !isSseConnected();
+                if (sseEnabled && (!eventSource || eventSource.readyState === EventSource.CLOSED)) {
+                    connectSse();
+                }
                 pollIndexedDbPushState(false);
-                refreshUnreadCount();
+                if (shouldSyncCount) {
+                    refreshUnreadCount();
+                }
+            } else if (document.visibilityState === 'hidden') {
+                scheduleBackgroundSseDisconnect();
             }
         });
         window.addEventListener('pageshow', (event) => {
             if (event.persisted) {
+                if (sseEnabled && (!eventSource || eventSource.readyState === EventSource.CLOSED)) {
+                    connectSse();
+                }
+                if (!isSseConnected()) {
+                    refreshUnreadCount();
+                }
+            }
+        });
+        window.addEventListener('focus', () => {
+            if (!isSseConnected()) {
                 refreshUnreadCount();
             }
         });
-        window.addEventListener('focus', () => refreshUnreadCount());
+        window.addEventListener('pagehide', closeSse);
+        window.addEventListener('beforeunload', closeSse);
 
         // Moderate-interval local IndexedDB sync when foregrounded (zero network overhead; iOS WebKit workaround)
         setInterval(() => {
@@ -1882,11 +2024,14 @@ const NotificationClient = (function () {
             .then(res => {
                 if (res && res.data) {
                     if (res.data.enabled === false) {
+                        sseEnabled = false;
+                        closeSse();
                         const notifBtn = document.getElementById('notif-btn');
                         if (notifBtn) notifBtn.classList.add('d-none');
                         return;
                     }
                     webPushEnabled = (res.data.webPushEnabled !== false);
+                    sseEnabled = (res.data.sseEnabled === true);
                     vapidPublicKey = res.data.vapidPublicKey;
                     currentSetting = res.data.setting;
                     if (res.data.permissions && Array.isArray(res.data.permissions)) {
@@ -1905,6 +2050,11 @@ const NotificationClient = (function () {
                         }
                     }
                     populateSettingsForm(currentSetting);
+                    if (sseEnabled && document.visibilityState !== 'hidden') {
+                        connectSse();
+                    } else if (!sseEnabled) {
+                        closeSse();
+                    }
                 }
             })
             .catch(err => {
@@ -2374,6 +2524,7 @@ const NotificationClient = (function () {
 
         hasNewNotification = false;
         updateBadge(0);
+        suppressSseHistoryRefreshUntil = Date.now() + 1500;
         const ctx = getContextPath();
         fetch(ctx + '/notification/clear', { method: 'POST' })
             .then(res => {
@@ -2398,6 +2549,11 @@ const NotificationClient = (function () {
     }
 
     function markRead(notificationId, targetUrl) {
+        const resolvedTargetUrl = targetUrl ? resolveTargetUrl(targetUrl) : null;
+        if (resolvedTargetUrl) {
+            // Suppress SSE-triggered history re-fetches while closing the modal to navigate
+            hideModal();
+        }
         const formData = new URLSearchParams();
         if (notificationId) {
             formData.append('notificationId', notificationId);
@@ -2417,12 +2573,9 @@ const NotificationClient = (function () {
                     hasNewNotification = false;
                 }
             }
-            if (targetUrl) {
-                const resolved = resolveTargetUrl(targetUrl);
-                if (resolved) {
-                    window.location.href = resolved;
-                    return;
-                }
+            if (resolvedTargetUrl) {
+                navigateToTargetUrl(resolvedTargetUrl);
+                return;
             }
             if (notificationId) {
                 loadHistory(true);
@@ -2432,6 +2585,7 @@ const NotificationClient = (function () {
 
     function markAllRead() {
         hasNewNotification = false;
+        suppressSseHistoryRefreshUntil = Date.now() + 1500;
         // Optimistic UI update: instantly clear unread styling without flickering
         const listContainer = document.getElementById('notif-history-list');
         if (listContainer) {
@@ -2473,6 +2627,16 @@ const NotificationClient = (function () {
             return ctx ? ctx + '/' : '/';
         }
         return (ctx ? ctx + '/' : '/') + cleanTarget;
+    }
+
+    function navigateToTargetUrl(url) {
+        hideModal();
+        if (window.ConsoleShell && typeof window.ConsoleShell.navigateIfSpa === 'function') {
+            if (window.ConsoleShell.navigateIfSpa(url)) {
+                return;
+            }
+        }
+        window.location.href = url;
     }
 
     function escapeHtml(str) {
@@ -2523,6 +2687,7 @@ const NotificationClient = (function () {
     }
 
     function hideModal() {
+        isModalOpen = false;
         const modalEl = document.getElementById('notificationModal');
         if (modalEl) {
             if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
@@ -2543,6 +2708,7 @@ const NotificationClient = (function () {
         const modal = document.getElementById('notificationModal');
         if (modal) {
             modal.addEventListener('show.bs.modal', () => {
+                isModalOpen = true;
                 resetClearButton();
                 if (hasNewNotification || unreadCount > 0) {
                     activateHistoryTab();
@@ -2551,7 +2717,11 @@ const NotificationClient = (function () {
                 loadHistory();
                 loadConfig().then(() => checkPushSubscriptionState());
             });
+            modal.addEventListener('hide.bs.modal', () => {
+                isModalOpen = false;
+            });
             modal.addEventListener('hidden.bs.modal', () => {
+                isModalOpen = false;
                 resetClearButton();
             });
         }

@@ -34,11 +34,15 @@ public abstract class NotificationSupport extends InstantActivitySupport {
 
     public static final String WEBPUSH_SUBJECT_PROPERTY = "aspectow.console.notification.webPush.subject";
 
+    public static final String SSE_ENABLED_PROPERTY = "aspectow.console.notification.sse.enabled";
+
     public static final String DEFAULT_VAPID_SUBJECT = "mailto:admin@aspectran.com";
 
     private Boolean notificationEnabled;
 
     private Boolean webPushEnabled;
+
+    private Boolean sseEnabled;
 
     private String webPushSubject;
 
@@ -52,6 +56,10 @@ public abstract class NotificationSupport extends InstantActivitySupport {
 
     public void setWebPushSubject(String webPushSubject) {
         this.webPushSubject = webPushSubject;
+    }
+
+    public void setSseEnabled(Boolean sseEnabled) {
+        this.sseEnabled = sseEnabled;
     }
 
     public String getWebPushSubject() {
@@ -93,6 +101,18 @@ public abstract class NotificationSupport extends InstantActivitySupport {
             return isNotificationEnabled() && webPushEnabled;
         }
         return isNotificationEnabled() && getBooleanProperty(WEBPUSH_ENABLED_PROPERTY, false);
+    }
+
+    /**
+     * Checks if optional foreground SSE notification streaming is enabled in the current environment.
+     * Requires notification to be enabled. Defaults to true unless explicitly disabled.
+     * @return true if enabled, false otherwise
+     */
+    public boolean isSseEnabled() {
+        if (sseEnabled != null) {
+            return isNotificationEnabled() && sseEnabled;
+        }
+        return isNotificationEnabled() && getBooleanProperty(SSE_ENABLED_PROPERTY, true);
     }
 
     private boolean getBooleanProperty(String name, boolean defaultValue) {

@@ -18,6 +18,7 @@ package com.aspectran.aspectow.console.notification;
 import com.aspectran.aspectow.console.common.model.NotificationHistory;
 import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
+import com.aspectran.web.sse.SseEmitter;
 
 import java.util.List;
 
@@ -39,6 +40,19 @@ public interface NotificationService {
      * @return true if enabled, false otherwise
      */
     boolean isWebPushEnabled();
+
+    /**
+     * Checks if foreground Server-Sent Events (SSE) notification streaming is enabled.
+     * @return true if enabled, false otherwise
+     */
+    boolean isSseEnabled();
+
+    /**
+     * Subscribes the specified user to a foreground SSE notification stream.
+     * @param userId the user ID
+     * @return a configured {@link SseEmitter} registered in the user's emitter group
+     */
+    SseEmitter subscribeStream(Long userId);
 
     /**
      * Retrieves notification preferences for a user, or null if not yet configured.

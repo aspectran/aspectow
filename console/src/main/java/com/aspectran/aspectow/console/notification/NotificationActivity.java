@@ -20,13 +20,16 @@ import com.aspectran.aspectow.console.common.model.NotificationHistory;
 import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.core.activity.Translet;
+import com.aspectran.core.activity.response.transform.CustomTransformResponse;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Component;
 import com.aspectran.core.component.bean.annotation.Profile;
 import com.aspectran.core.component.bean.annotation.Request;
+import com.aspectran.core.component.bean.annotation.RequestToGet;
 import com.aspectran.core.component.bean.annotation.RequestToPost;
 import com.aspectran.utils.StringUtils;
 import com.aspectran.web.activity.response.RestResponse;
+import com.aspectran.web.sse.SseEmitter;
 import com.aspectran.web.support.rest.response.FailureResponse;
 import com.aspectran.web.support.rest.response.SuccessResponse;
 import org.jspecify.annotations.NonNull;
@@ -62,6 +65,10 @@ public class NotificationActivity {
         return isNotificationEnabled() && notificationService.isWebPushEnabled();
     }
 
+    private boolean isSseEnabled() {
+        return isNotificationEnabled() && notificationService.isSseEnabled();
+    }
+
     private UserInfo getCurrentUser(@NonNull Translet translet) {
         return translet.getSessionAdapter().getAttribute(UserInfo.USERINFO_KEY);
     }
@@ -80,6 +87,7 @@ public class NotificationActivity {
             Map<String, Object> data = new HashMap<>();
             data.put("enabled", false);
             data.put("webPushEnabled", false);
+            data.put("sseEnabled", false);
             return new SuccessResponse(data).ok();
         }
 
@@ -99,6 +107,7 @@ public class NotificationActivity {
         Map<String, Object> data = new HashMap<>();
         data.put("enabled", true);
         data.put("webPushEnabled", webPushEnabled);
+        data.put("sseEnabled", isSseEnabled());
         data.put("vapidPublicKey", vapidPublicKey);
         data.put("setting", setting);
         data.put("unreadCount", unreadCount);
@@ -292,6 +301,25 @@ public class NotificationActivity {
 
         int sentCount = notificationService.sendTestNotification(userInfo.getUserId());
         return new SuccessResponse(Map.of("sentCount", sentCount)).ok();
+    }
+
+    /**
+     * Opens a foreground Server-Sent Events (SSE) stream for real-time in-app
+     * notification delivery and multi-tab unread count synchronization.
+     */
+    @RequestToGet("/stream")
+    public SseEmitter stream(@NonNull Translet translet) {
+        UserInfo userInfo = getCurrentUser(translet);
+        if (userInfo == null) {
+            translet.response(new CustomTransformResponse(new FailureResponse().unauthorized()));
+            return null;
+        }
+        if (!isNotificationEnabled() || !isSseEnabled()) {
+            translet.response(new CustomTransformResponse(
+                    new FailureResponse("Notification SSE stream is disabled").forbidden()));
+            return null;
+        }
+        return notificationService.subscribeStream(userInfo.getUserId());
     }
 
 }

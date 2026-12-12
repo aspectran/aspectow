@@ -21,16 +21,21 @@ import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Destroy;
+import com.aspectran.web.sse.SseEmitter;
+import com.aspectran.web.sse.SseEmitterGroup;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,9 +50,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     private static final Logger logger = LoggerFactory.getLogger(NotificationServiceImpl.class);
 
+    private static final int MAX_SSE_EMITTERS_PER_USER = 5;
+
     private final NotificationMapper notificationMapper;
     private final WebPushManager webPushManager;
     private final WebPushDispatcher webPushDispatcher;
+    private final SseEmitterGroup<Long> emitterGroup =
+            new SseEmitterGroup<>(MAX_SSE_EMITTERS_PER_USER, SseEmitterGroup.OverflowPolicy.CLOSE_OLDEST);
 
     @Autowired(required = false)
     public NotificationServiceImpl(@NonNull NotificationMapper notificationMapper, WebPushManager webPushManager) {
@@ -61,8 +70,26 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         return super.isWebPushEnabled() && (webPushManager != null && webPushManager.isWebPushEnabled());
     }
 
+    @Override
+    public SseEmitter subscribeStream(Long userId) {
+        if (userId == null) {
+            throw new IllegalArgumentException("User ID must not be null");
+        }
+        try {
+            return emitterGroup.add(userId, new SseEmitter(0L), emitter -> {
+                long unreadCount = getUnreadNotificationCount(userId);
+                emitter.send(SseEmitter.event()
+                        .name("connected")
+                        .data(Map.of("unreadCount", unreadCount)));
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to initialize SSE notification stream for user ID: " + userId, e);
+        }
+    }
+
     @Destroy
     public void destroy() {
+        emitterGroup.completeAll();
         webPushDispatcher.shutdown();
     }
 
@@ -160,16 +187,19 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
     @Override
     public void markAsRead(Long notificationId, Long userId) {
         notificationMapper.markNotificationAsRead(notificationId, userId);
+        publishUnreadCount(userId);
     }
 
     @Override
     public void markAllAsRead(Long userId) {
         notificationMapper.markAllNotificationsAsRead(userId);
+        publishUnreadCount(userId);
     }
 
     @Override
     public void clearNotificationHistory(Long userId) {
         notificationMapper.deleteAllNotificationHistory(userId);
+        publishUnreadCount(userId, 0L);
     }
 
     @Override
@@ -191,6 +221,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                 "Test Notification",
                 "Web Push test notification was successfully sent.",
                 "/");
+
+        if (notificationId != null && hasActiveSseSubscribers(userId)) {
+            long unreadCount = getUnreadNotificationCount(userId);
+            pushSseNotificationToUser(userId, notificationId, "TEST", "INFO",
+                    "Aspectow Console", "Test notification received successfully!",
+                    "./", "test-alert", unreadCount);
+        }
 
         if (!isWebPushEnabled() || webPushManager == null) {
             logger.info("Web Push is disabled; test notification recorded to in-app history only");
@@ -224,10 +261,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             try {
                 DispatchTargets targets = recordNotificationAndFindPushTargets(
                         category, severity, title, message, targetUrl);
-                if (targets != null && !targets.subscriptions().isEmpty() && isWebPushEnabled()) {
-                    webPushDispatcher.dispatchAsync(
-                            targets.subscriptions(), targets.notificationIdsByUser(),
-                            title, message, targetUrl, tag);
+                if (targets != null) {
+                    pushSseNotifications(targets, category, severity, title, message, targetUrl, tag);
+                    if (!targets.subscriptions().isEmpty() && isWebPushEnabled()) {
+                        webPushDispatcher.dispatchAsync(
+                                targets.subscriptions(), targets.notificationIdsByUser(),
+                                title, message, targetUrl, tag);
+                    }
                 }
             } catch (Exception e) {
                 logger.error("Error dispatching notification in current activity", e);
@@ -239,10 +279,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                 try {
                     DispatchTargets targets = recordNotificationAndFindPushTargets(
                             category, severity, title, message, targetUrl);
-                    if (targets != null && !targets.subscriptions().isEmpty() && isWebPushEnabled()) {
-                        webPushDispatcher.sendToSubscriptions(
-                                targets.subscriptions(), targets.notificationIdsByUser(),
-                                title, message, targetUrl, tag);
+                    if (targets != null) {
+                        pushSseNotifications(targets, category, severity, title, message, targetUrl, tag);
+                        if (!targets.subscriptions().isEmpty() && isWebPushEnabled()) {
+                            webPushDispatcher.sendToSubscriptions(
+                                    targets.subscriptions(), targets.notificationIdsByUser(),
+                                    title, message, targetUrl, tag);
+                        }
                     }
                 } catch (Exception e) {
                     logger.error("Error in asynchronous dispatchNotification task", e);
@@ -261,6 +304,9 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
             Set<Long> allowedUserIds = new HashSet<>();
             Map<Long, Long> notificationIdsByUser = new HashMap<>();
+            Map<Long, Long> unreadCountsByUser = new HashMap<>();
+            boolean sseEnabled = isSseEnabled();
+
             if (candidateUserIds != null) {
                 for (Long userId : candidateUserIds) {
                     UserNotificationSetting setting = notificationMapper.getNotificationSettingByUserId(userId);
@@ -270,12 +316,15 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                         if (notificationId != null) {
                             notificationIdsByUser.put(userId, notificationId);
                         }
+                        if (sseEnabled && emitterGroup.hasKey(userId)) {
+                            unreadCountsByUser.put(userId, notificationMapper.getUnreadNotificationCount(userId));
+                        }
                     }
                 }
             }
 
             if (allowedUserIds.isEmpty() || !isWebPushEnabled() || webPushManager == null) {
-                return new DispatchTargets(Collections.emptyList(), Collections.emptyMap());
+                return new DispatchTargets(Collections.emptyList(), notificationIdsByUser, unreadCountsByUser);
             }
 
             List<PushSubscription> targetsToSend = new ArrayList<>();
@@ -287,11 +336,13 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                     }
                 }
             }
-            return new DispatchTargets(targetsToSend, notificationIdsByUser);
+            return new DispatchTargets(targetsToSend, notificationIdsByUser, unreadCountsByUser);
         });
     }
 
-    private record DispatchTargets(List<PushSubscription> subscriptions, Map<Long, Long> notificationIdsByUser) {
+    private record DispatchTargets(List<PushSubscription> subscriptions,
+                                   Map<Long, Long> notificationIdsByUser,
+                                   Map<Long, Long> unreadCountsByUser) {
     }
 
     @Override
@@ -346,16 +397,28 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         }
 
         Map<Long, Long> notificationIdsByUser = new HashMap<>();
+        Map<Long, Long> unreadCountsByUser = new HashMap<>();
+        boolean sseEnabled = isSseEnabled();
         for (Long uid : targetUserIds) {
             try {
                 Long notificationId = executeInActivity(() ->
                         insertHistory(uid, "TEST", "INFO", finalTitle, finalMessage, "/admin/notification/"));
                 if (notificationId != null) {
                     notificationIdsByUser.put(uid, notificationId);
+                    if (sseEnabled && emitterGroup.hasKey(uid)) {
+                        unreadCountsByUser.put(uid,
+                                executeInActivity(() -> notificationMapper.getUnreadNotificationCount(uid)));
+                    }
                 }
             } catch (Exception e) {
                 logger.warn("Failed to record admin test notification history for user ID: {}", uid, e);
             }
+        }
+
+        if (sseEnabled && !notificationIdsByUser.isEmpty()) {
+            String tag = "aspectow-admin-test-" + System.currentTimeMillis();
+            pushSseNotifications(new DispatchTargets(Collections.emptyList(), notificationIdsByUser, unreadCountsByUser),
+                    "TEST", "INFO", finalTitle, finalMessage, "/admin/notification/", tag);
         }
 
         if (subscriptions == null || subscriptions.isEmpty()) {
@@ -397,13 +460,20 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             }
         }
 
+        String tag = "aspectow-device-ping-" + System.currentTimeMillis();
+        if (notificationId != null && hasActiveSseSubscribers(sub.getUserId())) {
+            Long unreadCount = executeInActivity(() -> notificationMapper.getUnreadNotificationCount(sub.getUserId()));
+            pushSseNotificationToUser(sub.getUserId(), notificationId, "TEST", "INFO",
+                    title, message, "/admin/notification/", tag, unreadCount);
+        }
+
         return webPushDispatcher.sendToSubscription(
                 sub,
                 notificationId,
                 title,
                 message,
                 "/admin/notification/",
-                "aspectow-device-ping-" + System.currentTimeMillis()
+                tag
         );
     }
 
@@ -425,6 +495,74 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             throw new IllegalStateException("WebPushManager is not configured");
         }
         return webPushManager.regenerateVapidKeyPair();
+    }
+
+    private boolean hasActiveSseSubscribers(Long userId) {
+        return (isSseEnabled() && userId != null && emitterGroup.hasKey(userId));
+    }
+
+    private void publishUnreadCount(Long userId) {
+        if (!hasActiveSseSubscribers(userId)) {
+            return;
+        }
+        long unreadCount = getUnreadNotificationCount(userId);
+        publishUnreadCount(userId, unreadCount);
+    }
+
+    private void publishUnreadCount(Long userId, long unreadCount) {
+        if (!hasActiveSseSubscribers(userId)) {
+            return;
+        }
+        emitterGroup.send(userId, event -> event
+                .name("unread-count")
+                .data(Map.of("unreadCount", Math.max(0L, unreadCount))));
+    }
+
+    private void pushSseNotifications(@NonNull DispatchTargets targets,
+                                      String category, String severity,
+                                      String title, String message,
+                                      String targetUrl, String tag) {
+        if (!isSseEnabled() || emitterGroup.isEmpty() || targets.notificationIdsByUser().isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, Long> entry : targets.notificationIdsByUser().entrySet()) {
+            Long userId = entry.getKey();
+            if (userId != null && emitterGroup.hasKey(userId)) {
+                Long unreadCount = targets.unreadCountsByUser().get(userId);
+                pushSseNotificationToUser(userId, entry.getValue(), category, severity,
+                        title, message, targetUrl, tag, unreadCount);
+            }
+        }
+    }
+
+    private void pushSseNotificationToUser(Long userId, Long notificationId,
+                                           String category, String severity,
+                                           String title, String message,
+                                           String targetUrl, String tag,
+                                           Long unreadCount) {
+        if (!hasActiveSseSubscribers(userId)) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if (notificationId != null) {
+            payload.put("notificationId", notificationId);
+        }
+        if (category != null) {
+            payload.put("category", category);
+        }
+        if (severity != null) {
+            payload.put("severity", severity);
+        }
+        payload.put("title", title != null ? title : "");
+        payload.put("body", message != null ? message : "");
+        payload.put("targetUrl", targetUrl != null ? targetUrl : "./");
+        payload.put("tag", tag != null ? tag : "aspectow-notification");
+        if (unreadCount != null) {
+            payload.put("unreadCount", Math.max(0L, unreadCount));
+        }
+        emitterGroup.send(userId, event -> event
+                .name("notification")
+                .data(payload));
     }
 
     private Long insertHistory(Long userId, String category, String severity,
