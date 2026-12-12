@@ -24,9 +24,11 @@ import com.aspectran.core.activity.Translet;
 import com.aspectran.core.activity.response.Response;
 import com.aspectran.core.activity.response.stream.ResponseStream;
 import com.aspectran.core.activity.response.transform.CustomTransformResponse;
+import com.aspectran.core.activity.response.transform.CustomTransformer;
 import com.aspectran.core.adapter.SessionAdapter;
 import com.aspectran.web.activity.response.RestResponse;
 import com.aspectran.web.sse.SseEmitter;
+import com.aspectran.web.support.rest.response.FailureResponse;
 import com.aspectran.web.support.rest.response.ResponsePayload;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -178,7 +180,9 @@ class NotificationServiceSseTest {
         AtomicReference<Response> reserved = new AtomicReference<>();
         Translet anonTranslet = createTransletProxy(null, reserved);
         assertNull(activity.stream(anonTranslet));
-        assertTrue(reserved.get() instanceof CustomTransformResponse);
+        assertTrue(reserved.get() instanceof CustomTransformResponse ctr
+                && ctr.getCustomTransformRule().getTransformer() instanceof FailureResponse fr
+                && fr.getStatus() == 401);
 
         // Authenticated -> returns valid SseEmitter and sseEnabled=true in /config
         UserInfo user = new UserInfo();
@@ -198,7 +202,9 @@ class NotificationServiceSseTest {
         AtomicReference<Response> forbidden = new AtomicReference<>();
         Translet disabledTranslet = createTransletProxy(user, forbidden);
         assertNull(activity.stream(disabledTranslet));
-        assertTrue(forbidden.get() instanceof CustomTransformResponse);
+        assertTrue(forbidden.get() instanceof CustomTransformResponse ctr
+                && ctr.getCustomTransformRule().getTransformer() instanceof FailureResponse fr
+                && fr.getStatus() == 403);
     }
 
     private static Translet createTransletProxy(UserInfo user, AtomicReference<Response> reservedResponse) {
@@ -223,6 +229,11 @@ class NotificationServiceSseTest {
                     }
                     if ("response".equals(name) && args != null && args.length == 1) {
                         reservedResponse.set((Response) args[0]);
+                        return null;
+                    }
+                    if ("transform".equals(name) && args != null && args.length == 1
+                            && args[0] instanceof CustomTransformer transformer) {
+                        reservedResponse.set(new CustomTransformResponse(transformer));
                         return null;
                     }
                     return null;

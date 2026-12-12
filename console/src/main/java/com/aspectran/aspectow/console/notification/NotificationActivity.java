@@ -22,7 +22,6 @@ import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.aspectow.console.common.service.SystemSettingService;
 import com.aspectran.aspectow.console.notification.alert.ResourceThresholds;
 import com.aspectran.core.activity.Translet;
-import com.aspectran.core.activity.response.transform.CustomTransformResponse;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Component;
 import com.aspectran.core.component.bean.annotation.Profile;
@@ -320,12 +319,11 @@ public class NotificationActivity {
     public SseEmitter stream(@NonNull Translet translet) {
         UserInfo userInfo = getCurrentUser(translet);
         if (userInfo == null) {
-            translet.response(new CustomTransformResponse(new FailureResponse().unauthorized()));
+            translet.transform(new FailureResponse().unauthorized());
             return null;
         }
         if (!isNotificationEnabled() || !isSseEnabled()) {
-            translet.response(new CustomTransformResponse(
-                    new FailureResponse("Notification SSE stream is disabled").forbidden()));
+            translet.transform(new FailureResponse("Notification SSE stream is disabled").forbidden());
             return null;
         }
         return notificationService.subscribeStream(userInfo.getUserId());
