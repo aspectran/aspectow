@@ -139,8 +139,7 @@ public class MonitoringAlertEvaluator extends NotificationSupport
             return;
         }
         try {
-            String nodeId = (nodeManager != null && nodeManager.getNodeId() != null)
-                    ? nodeManager.getNodeId() : "console";
+            String nodeId = nodeManager != null ? nodeManager.getNodeId() : "console";
 
             // 1. JVM Process CPU Load
             OperatingSystemMXBean osBean = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);

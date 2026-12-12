@@ -26,6 +26,7 @@ import com.aspectran.utils.PBEncryptionUtils;
 import com.aspectran.utils.apon.VariableParameters;
 import com.aspectran.utils.security.InvalidPBTokenException;
 import com.aspectran.utils.security.TimeLimitedPBTokenIssuer;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -77,7 +78,7 @@ public class NodeManager {
      * @param nodeInfoHolder the holder for node-specific information
      * @param groupInfoHolder the holder for group-specific information
      */
-    public NodeManager(String nodeId, String groupId, ClusterConfig clusterConfig,
+    public NodeManager(@NonNull String nodeId, String groupId, ClusterConfig clusterConfig,
                        NodeInfoHolder nodeInfoHolder, GroupInfoHolder groupInfoHolder) {
         this.nodeId = nodeId;
         this.groupId = groupId;
@@ -91,6 +92,7 @@ public class NodeManager {
      * Returns the unique identifier of the current node.
      * @return the node ID
      */
+    @NonNull
     public String getNodeId() {
         return nodeId;
     }
