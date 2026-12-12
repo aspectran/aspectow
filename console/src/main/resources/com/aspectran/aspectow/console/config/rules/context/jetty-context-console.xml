@@ -34,6 +34,7 @@
                     <value>/</value>
                 </property>
                 <property name="initOrder" valueType="int">2</property>
+                <property name="asyncSupported" valueType="boolean">true</property>
             </bean>
         </property>
         <property name="webSocketServerContainerInitializer">
@@ -59,5 +60,5 @@
             </bean>
         </property>
     </bean>
-    
+
 </aspectran>

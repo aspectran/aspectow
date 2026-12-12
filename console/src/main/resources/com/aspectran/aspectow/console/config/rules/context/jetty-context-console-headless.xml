@@ -28,6 +28,7 @@
                 <argument>webActivityServlet</argument>
                 <argument>com.aspectran.web.servlet.WebActivityServlet</argument>
                 <property name="initOrder" valueType="int">2</property>
+                <property name="asyncSupported" valueType="boolean">true</property>
             </bean>
         </property>
         <property name="webSocketServerContainerInitializer">
