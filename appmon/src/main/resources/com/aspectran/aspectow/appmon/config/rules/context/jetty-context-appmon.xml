@@ -18,7 +18,7 @@
         <property name="contextPath">/%{jetty.context.appmon.name}</property>
         <property name="tempDirectory">/work/_webapps/%{jetty.context.appmon.name}</property>
         <property name="tempDirectoryPersistent" valueType="boolean">true</property>
-        <property name="defaultsDescriptor">/config/server/jetty/webdefault-ee10.xml</property>
+        <property name="defaultsDescriptor">/config/server/jetty/webdefault-ee11.xml</property>
         <property name="sessionHandler">#{jetty.context.appmon.sessionHandler}</property>
         <property name="initParams" type="map">
             <entry name="aspectran:config">%{jetty.context.appmon.config}</entry>
@@ -34,6 +34,7 @@
                     <value>/</value>
                 </property>
                 <property name="initOrder" valueType="int">2</property>
+                <property name="asyncSupported" valueType="boolean">true</property>
             </bean>
         </property>
         <property name="webSocketServerContainerInitializer">
