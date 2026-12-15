@@ -30,6 +30,7 @@ import com.aspectran.aspectow.node.management.components.inspectors.SchedulerCom
 import com.aspectran.aspectow.node.management.components.inspectors.ServerComponentInspector;
 import com.aspectran.aspectow.node.management.components.inspectors.SessionManagerComponentInspector;
 import com.aspectran.aspectow.node.management.components.inspectors.SqlSessionFactoryComponentInspector;
+import com.aspectran.aspectow.node.management.components.inspectors.SseEmitterRegistryComponentInspector;
 import com.aspectran.aspectow.node.management.components.inspectors.TemplateRendererComponentInspector;
 import com.aspectran.aspectow.node.management.components.inspectors.ViewDispatcherComponentInspector;
 import com.aspectran.core.context.ActivityContext;
@@ -86,6 +87,7 @@ public class ComponentInspectorService {
         inspectors.add(new LocaleResolverComponentInspector());
         inspectors.add(new MultipartComponentInspector());
         inspectors.add(new CorsProcessorComponentInspector());
+        inspectors.add(new SseEmitterRegistryComponentInspector());
     }
 
     /**

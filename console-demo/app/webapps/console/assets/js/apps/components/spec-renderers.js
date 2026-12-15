@@ -991,6 +991,88 @@ function renderCorsProcessorView(items) {
     `).join('');
 }
 
+function renderSseEmitterRegistryView(items) {
+    if (!items || items.length === 0) return renderEmptyCard('No SSE Emitter Registry configured.');
+    return items.map((sse) => {
+        const capacityText = sse.maxEmitters > 0 ? Number(sse.maxEmitters).toLocaleString() : 'Unlimited';
+        const overflowPolicy = sse.overflowPolicy || 'REJECT';
+        const policyBadgeClass = (overflowPolicy === 'CLOSE_OLDEST')
+            ? 'bg-warning-subtle text-warning-emphasis border-warning-subtle'
+            : 'bg-info-subtle text-info-emphasis border-info-subtle';
+        const policyHint = (overflowPolicy === 'CLOSE_OLDEST')
+            ? 'Close oldest emitter when full'
+            : 'Reject new emitters when full';
+        const heartbeatCommentDisplay = (sse.heartbeatComment && sse.heartbeatComment.length > 0)
+            ? `:${sse.heartbeatComment}`
+            : 'Default (:)';
+        const heartbeatIntervalDetail = (sse.heartbeatIntervalMillis != null && sse.heartbeatIntervalMillis > 0)
+            ? `${Number(sse.heartbeatIntervalMillis).toLocaleString()} ms · ${sse.asyncHeartbeat ? 'Async' : 'Sync'} dispatch`
+            : 'Heartbeat disabled';
+        const defaultTimeoutDetail = (sse.defaultTimeoutMillis != null && sse.defaultTimeoutMillis > 0)
+            ? `${Number(sse.defaultTimeoutMillis).toLocaleString()} ms`
+            : (sse.defaultTimeoutMillis != null && sse.defaultTimeoutMillis <= 0 ? 'No automatic timeout' : 'Uses server connector default');
+
+        return `
+            <div class="spec-card shadow-sm mb-3">
+                <div class="spec-card-header">
+                    <span><i class="bi bi-broadcast-pin me-2"></i>${escapeHtml(sse.beanName || 'SseEmitterRegistry')}</span>
+                    <div class="d-flex align-items-center gap-1">
+                        ${sse.enabled ? '<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Enabled</span>' : '<span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Disabled</span>'}
+                        <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">${escapeHtml(sse.simpleClassName || '')}</span>
+                    </div>
+                </div>
+                <div class="spec-card-body">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <div class="p-3 bg-body-tertiary rounded border h-100">
+                                <div class="spec-label">Max Capacity</div>
+                                <div class="spec-value fs-4 text-primary">${escapeHtml(capacityText)}</div>
+                                <div class="small text-muted">${sse.maxEmitters > 0 ? escapeHtml(policyHint) : 'No emitter limit'}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 bg-body-tertiary rounded border h-100">
+                                <div class="spec-label">Heartbeat Interval</div>
+                                <div class="spec-value fs-4 text-success">${escapeHtml(sse.heartbeatIntervalFormatted || 'Disabled')}</div>
+                                <div class="small text-muted">${escapeHtml(heartbeatIntervalDetail)}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 bg-body-tertiary rounded border h-100">
+                                <div class="spec-label">Default Timeout</div>
+                                <div class="spec-value fs-4 text-info">${escapeHtml(sse.defaultTimeoutFormatted || 'Server Default')}</div>
+                                <div class="small text-muted">${escapeHtml(defaultTimeoutDetail)}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="spec-grid">
+                        <div>
+                            <div class="spec-label">Registry Class</div>
+                            <div class="spec-value spec-value-code small">${escapeHtml(sse.className || '')}</div>
+                        </div>
+                        <div>
+                            <div class="spec-label">Web Service / Context</div>
+                            <div class="spec-value spec-value-code small">${escapeHtml(sse.serviceName || sse.contextName || '(Default)')}${sse.serviceName && sse.contextName ? ` <span class="text-muted">(${escapeHtml(sse.contextName)})</span>` : ''}</div>
+                        </div>
+                        <div>
+                            <div class="spec-label">Overflow Policy</div>
+                            <div class="spec-value"><span class="badge border ${policyBadgeClass}">${escapeHtml(overflowPolicy)}</span></div>
+                        </div>
+                        <div>
+                            <div class="spec-label">Heartbeat Frame Comment</div>
+                            <div class="spec-value spec-value-code small">${escapeHtml(heartbeatCommentDisplay)}</div>
+                        </div>
+                        <div>
+                            <div class="spec-label">Async Heartbeat</div>
+                            <div class="spec-value">${sse.asyncHeartbeat ? '<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">true</span>' : '<span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">false</span>'}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
 function renderRedisClientView(items) {
     if (items.length === 0) return renderEmptyCard('No Redis Client or Pool configured.');
     return items.map((rc) => `
@@ -1287,6 +1369,7 @@ const RENDERERS = {
     sessionManager: (items) => renderSessionManagerView(items),
     localeResolver: (items) => renderLocaleResolverView(items),
     corsProcessor: (items) => renderCorsProcessorView(items),
+    sseEmitterRegistry: (items) => renderSseEmitterRegistryView(items),
     redisClient: (items) => renderRedisClientView(items),
     server: (items) => renderServerView(items)
 };
