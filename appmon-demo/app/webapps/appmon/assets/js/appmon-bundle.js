@@ -2534,10 +2534,24 @@ class DashboardViewer {
         this.rollupsByNode = {};
         this.rawActivityChartDataByApp = {};
         this.rawSessionChartDataByApp = {};
+
+        this.maxSessionCards = options.maxSessionCards || 500;
+        this.uiFlushFrameId = null;
+        this.pendingActivityStatus = {};
+        this.dirtyCurrentCounts = new Set();
+        this.pendingOverflowArrivals = {};
+        this.overflowArrivalTimer = null;
+        this.activityStatusDomCache = {};
+        this.sessionStateByElement = new WeakMap();
+        this.activeSessionStates = new Set();
+        this.sessionSweepTimer = null;
+        this.pendingSessionMetaDisplays = new Set();
+        this.sessionMetaFlushFrameId = null;
     }
 
     onNodeLeft(nodeId) {
         if (this.isGroupView && nodeId) {
+            const targetNodeId = String(nodeId);
             for (let exporterKey in this.activitiesByNode) {
                 delete this.activitiesByNode[exporterKey][nodeId];
                 this.printActivityStatus(exporterKey, this.aggregateActivities(exporterKey));
@@ -2557,12 +2571,21 @@ class DashboardViewer {
             for (let key in this.displays) {
                 if (key.includes(":event:session")) {
                     const $display = this.displays[key];
-                    const $sessions = $display.find("ul.sessions");
-                    $sessions.children(`li[data-node-id='${nodeId}']`).each(function () {
-                        const timer = $(this).data("timer");
-                        if (timer) clearTimeout(timer);
-                        $(this).remove();
-                    });
+                    const state = this.getSessionDisplayState($display);
+                    if (state && state.entries.size > 0) {
+                        const toRemove = [];
+                        for (const entry of state.entries.values()) {
+                            if (entry.nodeId === targetNodeId) {
+                                toRemove.push(entry);
+                            }
+                        }
+                        for (let i = 0; i < toRemove.length; i++) {
+                            this.removeSessionEntry(state, toRemove[i]);
+                        }
+                    } else {
+                        const $sessions = $display.find("ul.sessions");
+                        $sessions.children(`li[data-node-id='${nodeId}']`).remove();
+                    }
                     this.updateActiveUserCount($display);
                     this.updateSessionNodeFilterButtons($display);
                 }
@@ -2654,12 +2677,17 @@ class DashboardViewer {
         for (let key in this.displays) {
             if (key.includes(":event:session")) {
                 const $display = this.displays[key];
-                const $sessions = $display.find("ul.sessions");
-                $sessions.children("li").each(function () {
-                    const timer = $(this).data("timer");
-                    if (timer) clearTimeout(timer);
-                });
-                $sessions.empty();
+                const state = this.getSessionDisplayState($display);
+                if (state) {
+                    state.entries.clear();
+                    state.tempResidentByIpKey.clear();
+                    state.dirtyCountEntries.clear();
+                    if (state.sessionsEl) {
+                        state.sessionsEl.textContent = "";
+                    }
+                } else {
+                    $display.find("ul.sessions").empty();
+                }
                 this.updateActiveUserCount($display);
                 if (this.isGroupView) {
                     this.updateSessionNodeFilterButtons($display);
@@ -2803,20 +2831,23 @@ class DashboardViewer {
 
     appendToConsole($console) {
         if (!$console) return;
-        let timer = $console.data("timer");
-        if (timer) {
-            clearTimeout(timer);
+        if ($console.data("timer")) {
+            return;
         }
-        timer = setTimeout(() => {
+        const timer = setTimeout(() => {
+            $console.removeData("timer");
             const el = $console[0];
             if (!el) return;
 
             // Process Buffered Messages
             const buffer = $console.data("log-buffer");
             if (buffer && buffer.length > 0) {
+                if (buffer.length > 10000) {
+                    buffer.splice(0, buffer.length - 10000);
+                }
                 const fragment = document.createDocumentFragment();
-                while (buffer.length > 0) {
-                    const item = buffer.shift();
+                for (let i = 0; i < buffer.length; i++) {
+                    const item = buffer[i];
                     const div = document.createElement("div");
                     if (typeof item === "string") {
                         div.textContent = item;
@@ -2827,6 +2858,7 @@ class DashboardViewer {
                     }
                     fragment.appendChild(div);
                 }
+                buffer.length = 0;
                 el.appendChild(fragment);
             }
 
@@ -2836,14 +2868,12 @@ class DashboardViewer {
             }
 
             // Truncate old messages
-            const divList = el.getElementsByTagName("div");
-            if (divList.length > 11000) {
-                const removeCount = divList.length - 10000;
-                for (let i = 0; i < removeCount; i++) {
-                    el.removeChild(divList[0]);
+            if (el.childElementCount > 11000) {
+                while (el.childElementCount > 10000 && el.firstElementChild) {
+                    el.removeChild(el.firstElementChild);
                 }
             }
-        }, 300);
+        }, 200);
         $console.data("timer", timer);
     }
 
@@ -3003,36 +3033,44 @@ class DashboardViewer {
             case "activity":
                 this.indicate(nodeId, appId, exporterType, eventId);
                 if (eventData.activities) {
+                    let activities = eventData.activities;
                     if (this.isGroupView && nodeId) {
                         if (!this.activitiesByNode[exporterKey]) {
                             this.activitiesByNode[exporterKey] = {};
                         }
-                        this.activitiesByNode[exporterKey][nodeId] = eventData.activities;
-                        this.printActivityStatus(exporterKey, this.aggregateActivities(exporterKey));
-                    } else {
-                        this.printActivityStatus(exporterKey, eventData.activities);
+                        this.activitiesByNode[exporterKey][nodeId] = activities;
+                        activities = this.aggregateActivities(exporterKey);
                     }
+                    this.pendingActivityStatus[exporterKey] = activities;
+                    this.scheduleUiFlush();
                 }
                 if (this.visible) {
                     const $track = this.getDisplay$(exporterKey);
                     if ($track) {
                         const varName = exporterKey.replace(/:/g, '_');
-                        if (!this.currentActivityCounts[varName]) {
+                        if (this.currentActivityCounts[varName] === undefined) {
                             this.currentActivityCounts[varName] = 0;
-                            this.printCurrentActivityCount(exporterKey, 0);
+                            this.dirtyCurrentCounts.add(exporterKey);
+                            this.scheduleUiFlush();
                         }
                         this.launchBullet($track, eventData, () => {
                             this.currentActivityCounts[varName]++;
-                            this.printCurrentActivityCount(exporterKey, this.currentActivityCounts[varName]);
-                        }, () => {
-                            if (this.currentActivityCounts[varName] > 0) {
-                                this.currentActivityCounts[varName]--;
-                            }
-                            this.printCurrentActivityCount(exporterKey, this.currentActivityCounts[varName]);
-                        });
+                            this.dirtyCurrentCounts.add(exporterKey);
+                            this.scheduleUiFlush();
+                        }, (delta = 1) => {
+                            const curr = this.currentActivityCounts[varName] || 0;
+                            this.currentActivityCounts[varName] = curr > delta ? (curr - delta) : 0;
+                            this.dirtyCurrentCounts.add(exporterKey);
+                            this.scheduleUiFlush();
+                        }, exporterKey);
                     }
                 } else {
-                    this.printCurrentActivityCount(exporterKey, 0);
+                    const varName = exporterKey.replace(/:/g, '_');
+                    if (this.currentActivityCounts[varName]) {
+                        this.currentActivityCounts[varName] = 0;
+                    }
+                    this.dirtyCurrentCounts.add(exporterKey);
+                    this.scheduleUiFlush();
                 }
                 if (eventData.sessionId) {
                     this.updateActivityCount(
@@ -3062,36 +3100,135 @@ class DashboardViewer {
         }
     }
 
-    launchBullet($track, eventData, onLeaving, onArriving) {
+    scheduleUiFlush() {
+        if (this.uiFlushFrameId !== null) return;
+        const schedule = (typeof requestAnimationFrame === "function")
+            ? requestAnimationFrame
+            : (fn) => setTimeout(fn, 16);
+        this.uiFlushFrameId = schedule(() => {
+            this.uiFlushFrameId = null;
+            this.flushUiUpdates();
+        });
+    }
+
+    flushUiUpdates() {
+        for (const key in this.pendingActivityStatus) {
+            const activities = this.pendingActivityStatus[key];
+            delete this.pendingActivityStatus[key];
+            if (activities) {
+                this.printActivityStatus(key, activities);
+            }
+        }
+        if (this.dirtyCurrentCounts.size > 0) {
+            this.dirtyCurrentCounts.forEach((key) => {
+                const varName = key.replace(/:/g, '_');
+                const count = this.visible ? (this.currentActivityCounts[varName] || 0) : 0;
+                this.printCurrentActivityCount(key, count);
+            });
+            this.dirtyCurrentCounts.clear();
+        }
+        for (const state of this.activeSessionStates) {
+            if (state.dirtyCountEntries.size > 0) {
+                for (const entry of state.dirtyCountEntries) {
+                    if (entry.li.parentNode === state.sessionsEl) {
+                        const count = entry.activityCount || 0;
+                        if (entry.displayedCount !== count) {
+                            entry.displayedCount = count;
+                            entry.countEl.textContent = String(count);
+                            if (count > 1 && !entry.countEl.classList.contains("counting")) {
+                                entry.countEl.classList.add("counting");
+                            }
+                        }
+                    }
+                }
+                state.dirtyCountEntries.clear();
+            }
+        }
+    }
+
+    enqueueOverflowArrival(key, delay, onArriving) {
+        if (!onArriving) return;
+        const bucketTime = Math.ceil((Date.now() + delay) / 100) * 100;
+        let bucketMap = this.pendingOverflowArrivals[key];
+        if (!bucketMap) {
+            bucketMap = new Map();
+            this.pendingOverflowArrivals[key] = bucketMap;
+        }
+        const existing = bucketMap.get(bucketTime);
+        if (existing) {
+            existing.count++;
+        } else {
+            bucketMap.set(bucketTime, { count: 1, callback: onArriving });
+        }
+        if (!this.overflowArrivalTimer) {
+            this.overflowArrivalTimer = setInterval(() => {
+                this.flushOverflowArrivals();
+            }, 100);
+        }
+    }
+
+    flushOverflowArrivals() {
+        const now = Date.now();
+        let hasRemaining = false;
+        for (const key in this.pendingOverflowArrivals) {
+            const bucketMap = this.pendingOverflowArrivals[key];
+            if (!bucketMap || bucketMap.size === 0) {
+                delete this.pendingOverflowArrivals[key];
+                continue;
+            }
+            for (const [bucketTime, entry] of bucketMap.entries()) {
+                if (now >= bucketTime) {
+                    bucketMap.delete(bucketTime);
+                    entry.callback(entry.count);
+                }
+            }
+            if (bucketMap.size === 0) {
+                delete this.pendingOverflowArrivals[key];
+            } else {
+                hasRemaining = true;
+            }
+        }
+        if (!hasRemaining && this.overflowArrivalTimer) {
+            clearInterval(this.overflowArrivalTimer);
+            this.overflowArrivalTimer = null;
+        }
+    }
+
+    launchBullet($track, eventData, onLeaving, onArriving, exporterKey = null) {
         if (eventData.elapsedTime === undefined || eventData.elapsedTime === null) return;
 
         // Skip visualization and counting if tab is hidden
         if (document.hidden) return;
 
-        if (onLeaving) onLeaving();
-
         // Find the painter associated with this track-box
-        let painter = null;
-        for (let key in this.displays) {
-            if (this.displays[key][0] === $track[0]) {
-                painter = this.painters[key];
-                break;
+        let painterKey = exporterKey;
+        let painter = painterKey ? this.painters[painterKey] : null;
+        if (!painter) {
+            for (let key in this.displays) {
+                if (this.displays[key][0] === $track[0]) {
+                    painterKey = key;
+                    painter = this.painters[key];
+                    break;
+                }
             }
         }
 
-        if (painter) {
-            if (this.activeBulletCount < this.maxBullets) {
-                this.activeBulletCount++;
-                painter.addBullet(eventData, () => {
+        if (!painter) return;
+
+        if (onLeaving) onLeaving();
+
+        if (this.activeBulletCount < this.maxBullets) {
+            this.activeBulletCount++;
+            painter.addBullet(eventData, () => {
+                if (this.activeBulletCount > 0) {
                     this.activeBulletCount--;
-                    if (onArriving) onArriving();
-                });
-            } else {
-                // Still update counts via timer even if capped
-                setTimeout(() => {
-                    if (onArriving) onArriving();
-                }, eventData.elapsedTime + 900);
-            }
+                }
+                if (onArriving) onArriving(1);
+            });
+        } else {
+            // Coalesce count updates into 100ms buckets instead of spawning per-event timers
+            const delay = Math.max(eventData.elapsedTime || 0, 0) + 900;
+            this.enqueueOverflowArrival(painterKey || "__default__", delay, onArriving);
         }
     }
 
@@ -3100,6 +3237,20 @@ class DashboardViewer {
             this.painters[key].clear();
         }
         this.activeBulletCount = 0;
+        this.pendingOverflowArrivals = {};
+        if (this.overflowArrivalTimer) {
+            clearInterval(this.overflowArrivalTimer);
+            this.overflowArrivalTimer = null;
+        }
+        for (const varName in this.currentActivityCounts) {
+            this.currentActivityCounts[varName] = 0;
+        }
+        for (const key in this.indicators) {
+            if (key.includes(":event:activity")) {
+                this.dirtyCurrentCounts.add(key);
+            }
+        }
+        this.scheduleUiFlush();
     }
 
     indicate(nodeId, appId, exporterType, exporterName) {
@@ -3114,11 +3265,14 @@ class DashboardViewer {
     }
 
     blink($indicator) {
-        if ($indicator && !$indicator.hasClass("on")) {
-            $indicator.addClass("blink on");
-            setTimeout(() => {
-                $indicator.removeClass("blink on");
-            }, 500);
+        if ($indicator && $indicator.length) {
+            const el = $indicator[0];
+            if (!el.classList.contains("on")) {
+                el.classList.add("blink", "on");
+                setTimeout(() => {
+                    el.classList.remove("blink", "on");
+                }, 500);
+            }
         }
     }
 
@@ -3138,25 +3292,73 @@ class DashboardViewer {
         return { interim, errors, total };
     }
 
-    printActivityStatus(exporterKey, activities) {
+    getActivityStatusDom(exporterKey) {
         const $activityStatus = this.getIndicator$(exporterKey);
-        if ($activityStatus) {
-            const separator = (activities.errors > 0 ? " / " : (activities.interim > 0 ? "+" : "-"));
-            const $interim = $activityStatus.children(".interim");
-            $interim.children(".separator").text(separator);
-            $interim.children(".total").text(activities.interim > 0 ? activities.interim : "");
-            $interim.children(".errors").text(activities.errors > 0 ? activities.errors : "");
-            $activityStatus.children(".cumulative").children(".total").text(activities.total);
+        if (!$activityStatus || !$activityStatus.length) return null;
+        const root = $activityStatus[0];
+        let cache = this.activityStatusDomCache[exporterKey];
+        if (!cache || cache.root !== root) {
+            const interimEl = root.querySelector(":scope > .interim");
+            const cumulativeEl = root.querySelector(":scope > .cumulative");
+            const currentEl = root.querySelector(":scope > .current");
+            cache = {
+                root,
+                separatorEl: interimEl ? interimEl.querySelector(":scope > .separator") : null,
+                interimTotalEl: interimEl ? interimEl.querySelector(":scope > .total") : null,
+                errorsEl: interimEl ? interimEl.querySelector(":scope > .errors") : null,
+                cumulativeTotalEl: cumulativeEl ? cumulativeEl.querySelector(":scope > .total") : null,
+                currentTotalEl: currentEl ? currentEl.querySelector(":scope > .total") : null,
+                lastSeparator: null,
+                lastInterimTotal: null,
+                lastErrors: null,
+                lastCumulativeTotal: null,
+                lastCurrentTotal: null
+            };
+            this.activityStatusDomCache[exporterKey] = cache;
+        }
+        return cache;
+    }
+
+    printActivityStatus(exporterKey, activities) {
+        const dom = this.getActivityStatusDom(exporterKey);
+        if (!dom) return;
+        const separator = (activities.errors > 0 ? " / " : (activities.interim > 0 ? "+" : "-"));
+        const interimText = activities.interim > 0 ? String(activities.interim) : "";
+        const errorsText = activities.errors > 0 ? String(activities.errors) : "";
+        const totalText = String(activities.total);
+        if (dom.separatorEl && dom.lastSeparator !== separator) {
+            dom.lastSeparator = separator;
+            dom.separatorEl.textContent = separator;
+        }
+        if (dom.interimTotalEl && dom.lastInterimTotal !== interimText) {
+            dom.lastInterimTotal = interimText;
+            dom.interimTotalEl.textContent = interimText;
+        }
+        if (dom.errorsEl && dom.lastErrors !== errorsText) {
+            dom.lastErrors = errorsText;
+            dom.errorsEl.textContent = errorsText;
+        }
+        if (dom.cumulativeTotalEl && dom.lastCumulativeTotal !== totalText) {
+            dom.lastCumulativeTotal = totalText;
+            dom.cumulativeTotalEl.textContent = totalText;
         }
     }
 
     resetInterimActivityStatus(exporterKey) {
-        const $activityStatus = this.getIndicator$(exporterKey);
-        if ($activityStatus) {
-            const $interim = $activityStatus.children(".interim");
-            $interim.children(".separator").text("");
-            $interim.children(".total").text(0);
-            $interim.children(".errors").text("");
+        delete this.pendingActivityStatus[exporterKey];
+        const dom = this.getActivityStatusDom(exporterKey);
+        if (!dom) return;
+        if (dom.separatorEl) {
+            dom.lastSeparator = "";
+            dom.separatorEl.textContent = "";
+        }
+        if (dom.interimTotalEl) {
+            dom.lastInterimTotal = "0";
+            dom.interimTotalEl.textContent = "0";
+        }
+        if (dom.errorsEl) {
+            dom.lastErrors = "";
+            dom.errorsEl.textContent = "";
         }
     }
 
@@ -3214,9 +3416,13 @@ class DashboardViewer {
     }
 
     printCurrentActivityCount(exporterKey, count) {
-        const $activityStatus = this.getIndicator$(exporterKey);
-        if ($activityStatus) {
-            $activityStatus.children(".current").children(".total").text(count);
+        const dom = this.getActivityStatusDom(exporterKey);
+        if (dom && dom.currentTotalEl) {
+            const countText = String(count);
+            if (dom.lastCurrentTotal !== countText) {
+                dom.lastCurrentTotal = countText;
+                dom.currentTotalEl.textContent = countText;
+            }
         }
     }
     
@@ -3258,164 +3464,427 @@ class DashboardViewer {
         };
     }
 
+    getSessionDisplayState($display) {
+        if (!$display || !$display.length) return null;
+        const $sessionBox = $display.hasClass("session-box") ? $display : $display.closest(".session-box");
+        if (!$sessionBox.length) return null;
+        const boxEl = $sessionBox[0];
+        let state = this.sessionStateByElement.get(boxEl);
+        if (!state) {
+            const sessionsEl = boxEl.querySelector("ul.sessions");
+            const statsEl = boxEl.querySelector(".session-stats");
+            const uptimeEl = boxEl.querySelector(".uptime");
+            state = {
+                $display: $sessionBox,
+                boxEl,
+                sessionsEl,
+                $sessions: sessionsEl ? $(sessionsEl) : $(),
+                appId: $sessionBox.data("app-id") || $sessionBox.attr("data-app-id"),
+                eventId: $sessionBox.data("event-id") || $sessionBox.attr("data-event-id"),
+                stats: statsEl ? {
+                    numberOfUsersEl: statsEl.querySelector(".numberOfUsers"),
+                    numberOfCreatedEl: statsEl.querySelector(".numberOfCreated"),
+                    numberOfExpiredEl: statsEl.querySelector(".numberOfExpired"),
+                    numberOfActivesEl: statsEl.querySelector(".numberOfActives"),
+                    highestNumberOfActivesEl: statsEl.querySelector(".highestNumberOfActives"),
+                    numberOfRejectedEl: statsEl.querySelector(".numberOfRejected"),
+                    peakBarFillEl: statsEl.querySelector(".peak-bar-fill"),
+                    peakRatioEl: statsEl.querySelector(".peak-ratio"),
+                    rejectedItemEl: statsEl.querySelector(".rejected-item")
+                } : null,
+                uptimeEl,
+                $uptime: uptimeEl ? $(uptimeEl) : null,
+                filterEl: boxEl.querySelector(".session-node-filter"),
+                entries: new Map(),
+                tempResidentByIpKey: new Map(),
+                dirtyCountEntries: new Set(),
+                lastStats: {},
+                lastActiveUsersCount: null,
+                lastNodeVisibilityKey: null
+            };
+            this.sessionStateByElement.set(boxEl, state);
+            this.activeSessionStates.add(state);
+        } else if (state.sessionsEl && state.sessionsEl.children.length === 0 && state.entries.size > 0) {
+            state.entries.clear();
+            state.tempResidentByIpKey.clear();
+            state.dirtyCountEntries.clear();
+        }
+        return state;
+    }
+
+    getSessionLookupKey(nodeId, sessionId) {
+        return (this.isGroupView && nodeId) ? (nodeId + "\0" + sessionId) : String(sessionId);
+    }
+
+    getSessionEntry(state, nodeId, sessionId) {
+        const key = this.getSessionLookupKey(nodeId, sessionId);
+        const entry = state.entries.get(key);
+        if (!entry) return null;
+        if (entry.li.parentNode !== state.sessionsEl) {
+            this.unlinkSessionEntry(state, key, entry);
+            return null;
+        }
+        return entry;
+    }
+
+    unlinkSessionEntry(state, key, entry) {
+        state.entries.delete(key);
+        state.dirtyCountEntries.delete(entry);
+        if (entry.tempResident && entry.ipKey) {
+            const set = state.tempResidentByIpKey.get(entry.ipKey);
+            if (set) {
+                set.delete(entry);
+                if (set.size === 0) {
+                    state.tempResidentByIpKey.delete(entry.ipKey);
+                }
+            }
+        }
+    }
+
+    removeSessionEntry(state, entry) {
+        this.unlinkSessionEntry(state, entry.key, entry);
+        if (entry.li && entry.li.parentNode) {
+            entry.li.parentNode.removeChild(entry.li);
+        }
+    }
+
+    ensureSessionCapacity(state, isTempResident) {
+        if (state.entries.size < this.maxSessionCards) return true;
+        let victim = null;
+        if (isTempResident) {
+            for (const entry of state.entries.values()) {
+                if (entry.tempResident) {
+                    victim = entry;
+                    break;
+                }
+            }
+            if (!victim) return false;
+        } else {
+            let inactiveCandidate = null;
+            let oldestCandidate = null;
+            for (const entry of state.entries.values()) {
+                if (!oldestCandidate) oldestCandidate = entry;
+                if (entry.tempResident) {
+                    victim = entry;
+                    break;
+                }
+                if (!inactiveCandidate && entry.inactive) {
+                    inactiveCandidate = entry;
+                }
+            }
+            if (!victim) victim = inactiveCandidate || oldestCandidate;
+        }
+        if (victim) {
+            this.removeSessionEntry(state, victim);
+        }
+        return state.entries.size < this.maxSessionCards;
+    }
+
+    ensureSessionSweepTimer() {
+        if (this.sessionSweepTimer) return;
+        this.sessionSweepTimer = setInterval(() => {
+            this.sweepExpiredSessions();
+        }, 1000);
+    }
+
+    sweepExpiredSessions() {
+        const now = Date.now();
+        let hasPendingExpirations = false;
+        for (const state of this.activeSessionStates) {
+            if (state.entries.size === 0) continue;
+            let removedAny = false;
+            const toRemove = [];
+            for (const entry of state.entries.values()) {
+                if (entry.expiresAt > 0) {
+                    if (now >= entry.expiresAt) {
+                        toRemove.push(entry);
+                    } else {
+                        hasPendingExpirations = true;
+                    }
+                }
+            }
+            for (let i = 0; i < toRemove.length; i++) {
+                this.removeSessionEntry(state, toRemove[i]);
+                removedAny = true;
+            }
+            if (removedAny) {
+                this.scheduleSessionMetaUpdate(state.$display);
+            }
+        }
+        if (!hasPendingExpirations && this.sessionSweepTimer) {
+            clearInterval(this.sessionSweepTimer);
+            this.sessionSweepTimer = null;
+        }
+    }
+
+    scheduleSessionMetaUpdate($display) {
+        if (!$display || !$display.length) return;
+        this.pendingSessionMetaDisplays.add($display);
+        if (this.sessionMetaFlushFrameId !== null) return;
+        const schedule = (typeof requestAnimationFrame === "function")
+            ? requestAnimationFrame
+            : (fn) => setTimeout(fn, 16);
+        this.sessionMetaFlushFrameId = schedule(() => {
+            this.sessionMetaFlushFrameId = null;
+            const displays = Array.from(this.pendingSessionMetaDisplays);
+            this.pendingSessionMetaDisplays.clear();
+            for (let i = 0; i < displays.length; i++) {
+                this.updateActiveUserCount(displays[i]);
+                if (this.isGroupView) {
+                    this.updateSessionNodeFilterButtons(displays[i]);
+                }
+            }
+        });
+    }
+
     printSessionEventData(nodeId, exporterKey, eventData) {
         const $display = this.getDisplay$(exporterKey);
-        if ($display) {
-            const $stats = $display.find(".session-stats");
-            $stats.find(".numberOfUsers").text(eventData.numberOfUsers || 0);
-            $stats.find(".numberOfCreated").text(eventData.numberOfCreated);
-            $stats.find(".numberOfExpired").text(eventData.numberOfExpired);
-            $stats.find(".numberOfActives").text(eventData.numberOfActives);
-            $stats.find(".highestNumberOfActives").text(eventData.highestNumberOfActives);
-            $stats.find(".numberOfRejected").text(eventData.numberOfRejected);
+        if (!$display) return;
+        const state = this.getSessionDisplayState($display);
+        if (!state) return;
+
+        if (state.stats) {
+            const s = state.stats;
+            const last = state.lastStats;
+            const usersText = String(eventData.numberOfUsers || 0);
+            const createdText = String(eventData.numberOfCreated);
+            const expiredText = String(eventData.numberOfExpired);
+            const activesText = String(eventData.numberOfActives);
+            const highestText = String(eventData.highestNumberOfActives);
+            const rejectedText = String(eventData.numberOfRejected);
+
+            if (s.numberOfUsersEl && last.numberOfUsers !== usersText) {
+                last.numberOfUsers = usersText;
+                s.numberOfUsersEl.textContent = usersText;
+                state.lastActiveUsersCount = eventData.numberOfUsers || 0;
+            }
+            if (s.numberOfCreatedEl && last.numberOfCreated !== createdText) {
+                last.numberOfCreated = createdText;
+                s.numberOfCreatedEl.textContent = createdText;
+            }
+            if (s.numberOfExpiredEl && last.numberOfExpired !== expiredText) {
+                last.numberOfExpired = expiredText;
+                s.numberOfExpiredEl.textContent = expiredText;
+            }
+            if (s.numberOfActivesEl && last.numberOfActives !== activesText) {
+                last.numberOfActives = activesText;
+                s.numberOfActivesEl.textContent = activesText;
+            }
+            if (s.highestNumberOfActivesEl && last.highestNumberOfActives !== highestText) {
+                last.highestNumberOfActives = highestText;
+                s.highestNumberOfActivesEl.textContent = highestText;
+            }
+            if (s.numberOfRejectedEl && last.numberOfRejected !== rejectedText) {
+                last.numberOfRejected = rejectedText;
+                s.numberOfRejectedEl.textContent = rejectedText;
+            }
 
             const actives = Number(eventData.numberOfActives) || 0;
             const highest = Number(eventData.highestNumberOfActives) || 0;
             const ratio = highest > 0 ? Math.min(100, Math.round((actives / highest) * 100)) : 0;
-            $stats.find(".peak-bar-fill").css("width", ratio + "%");
-            $stats.find(".peak-ratio").text(ratio + "%");
-            $stats.find(".rejected-item").toggleClass("has-rejected", (Number(eventData.numberOfRejected) || 0) > 0);
+            const ratioText = ratio + "%";
+            if (last.ratioText !== ratioText) {
+                last.ratioText = ratioText;
+                if (s.peakBarFillEl) s.peakBarFillEl.style.width = ratioText;
+                if (s.peakRatioEl) s.peakRatioEl.textContent = ratioText;
+            }
+            const hasRejected = (Number(eventData.numberOfRejected) || 0) > 0;
+            if (s.rejectedItemEl && last.hasRejected !== hasRejected) {
+                last.hasRejected = hasRejected;
+                s.rejectedItemEl.classList.toggle("has-rejected", hasRejected);
+            }
+        }
 
-            if (eventData.startTime) {
-                const $uptime = $display.find(".uptime");
-                $uptime.attr("data-start-time", eventData.startTime);
-                if (typeof this.onRenderUptime === "function") {
-                    this.onRenderUptime($uptime, eventData.startTime);
+        if (eventData.startTime && state.$uptime) {
+            state.uptimeEl.setAttribute("data-start-time", eventData.startTime);
+            if (typeof this.onRenderUptime === "function") {
+                this.onRenderUptime(state.$uptime, eventData.startTime);
+            }
+        }
+
+        const $sessions = state.$sessions;
+        const parsedCreated = eventData.createdSessions
+            ? eventData.createdSessions.map(s => (typeof s === "string" ? JSON.parse(s) : s))
+            : null;
+
+        if (eventData.fullSync) {
+            const newSidSet = new Set();
+            if (parsedCreated) {
+                for (let i = 0; i < parsedCreated.length; i++) {
+                    newSidSet.add(parsedCreated[i].sessionId);
                 }
             }
-
-            const $sessions = $display.find("ul.sessions");
-
-            if (eventData.fullSync) {
-                const newSids = (eventData.createdSessions || []).map(s => {
-                    const session = (typeof s === "string" ? JSON.parse(s) : s);
-                    return session.sessionId;
-                });
-                $sessions.children("li").each(function () {
-                    const $li = $(this);
-                    const sid = $li.attr("data-sid") || $li.data("sid");
-                    const nid = $li.attr("data-node-id");
-                    if ((!nodeId || !nid || String(nid) === String(nodeId)) && !newSids.includes(sid)) {
-                        const timer = $li.data("timer");
-                        if (timer) clearTimeout(timer);
-                        $li.remove();
-                    }
-                });
-            }
-
-            if (eventData.createdSessions) {
-                eventData.createdSessions.forEach(session => this.addSession($sessions, typeof session === "string" ? JSON.parse(session) : session, nodeId));
-            }
-            if (eventData.destroyedSessions) {
-                eventData.destroyedSessions.forEach(sessionId => {
-                    const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-                    $sessions.children(`li[data-sid='${sessionId}']${nodeSelector}`).remove();
-                });
-            }
-            if (eventData.evictedSessions) {
-                const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-                eventData.evictedSessions.forEach(sessionId => {
-                    const $li = $sessions.children(`li[data-sid='${sessionId}']${nodeSelector}`);
-                    let timer = $li.data("timer");
-                    if (timer) clearTimeout(timer);
-                    if ($li.data("temp-resident")) {
-                        $li.remove(); // Temp resident session removed immediately upon eviction
-                        return;
-                    }
-                    $li.addClass("inactive");
-                    let inactiveInterval = $li.data("inactive-interval") || 0;
-                    inactiveInterval = (inactiveInterval <= 0 ? this.tempResidentInactiveSecs : Math.min(inactiveInterval, this.tempResidentInactiveSecs)) * 1000;
-                    timer = setTimeout(() => {
-                        $li.remove();
-                        this.updateActiveUserCount($display);
-                        if (this.isGroupView) {
-                            this.updateSessionNodeFilterButtons($display);
-                        }
-                    }, inactiveInterval);
-                    $li.data("timer", timer);
-                });
-            }
-            if (eventData.residedSessions) {
-                eventData.residedSessions.forEach(session => this.addSession($sessions, typeof session === "string" ? JSON.parse(session) : session, nodeId));
-            }
-            if (eventData.changedSessions) {
-                for (let oldSessionId in eventData.changedSessions) {
-                    const session = eventData.changedSessions[oldSessionId];
-                    this.changeSessionId($sessions, oldSessionId, typeof session === "string" ? JSON.parse(session) : session, nodeId);
+            const targetNodeId = nodeId ? String(nodeId) : null;
+            const toRemove = [];
+            for (const entry of state.entries.values()) {
+                if ((!targetNodeId || !entry.nodeId || entry.nodeId === targetNodeId) && !newSidSet.has(entry.sessionId)) {
+                    toRemove.push(entry);
                 }
             }
-            this.updateActiveUserCount($display);
-            if (this.isGroupView) {
-                this.updateSessionNodeFilterButtons($display);
+            for (let i = 0; i < toRemove.length; i++) {
+                this.removeSessionEntry(state, toRemove[i]);
+            }
+        }
+
+        if (parsedCreated && parsedCreated.length > 0) {
+            this.addSessionsBatch($sessions, parsedCreated, nodeId, state);
+        }
+
+        if (eventData.destroyedSessions) {
+            for (let i = 0; i < eventData.destroyedSessions.length; i++) {
+                const entry = this.getSessionEntry(state, nodeId, eventData.destroyedSessions[i]);
+                if (entry) {
+                    this.removeSessionEntry(state, entry);
+                }
+            }
+        }
+
+        if (eventData.evictedSessions) {
+            const now = Date.now();
+            for (let i = 0; i < eventData.evictedSessions.length; i++) {
+                const entry = this.getSessionEntry(state, nodeId, eventData.evictedSessions[i]);
+                if (!entry) continue;
+                if (entry.tempResident) {
+                    this.removeSessionEntry(state, entry); // Temp resident session removed immediately upon eviction
+                    continue;
+                }
+                entry.inactive = true;
+                entry.li.classList.add("inactive");
+                const rawInterval = entry.inactiveInterval || 0;
+                const inactiveMs = (rawInterval <= 0 ? this.tempResidentInactiveSecs : Math.min(rawInterval, this.tempResidentInactiveSecs)) * 1000;
+                entry.expiresAt = now + inactiveMs;
+                this.ensureSessionSweepTimer();
+            }
+        }
+
+        if (eventData.residedSessions && eventData.residedSessions.length > 0) {
+            const parsedResided = eventData.residedSessions.map(s => (typeof s === "string" ? JSON.parse(s) : s));
+            this.addSessionsBatch($sessions, parsedResided, nodeId, state);
+        }
+
+        if (eventData.changedSessions) {
+            for (let oldSessionId in eventData.changedSessions) {
+                const session = eventData.changedSessions[oldSessionId];
+                this.changeSessionId($sessions, oldSessionId, typeof session === "string" ? JSON.parse(session) : session, nodeId);
+            }
+        }
+
+        this.scheduleSessionMetaUpdate($display);
+    }
+
+    addSessionsBatch($sessions, sessions, nodeId, state) {
+        let sessionsToAdd = sessions;
+        if (sessionsToAdd.length > this.maxSessionCards) {
+            const regular = [];
+            const temp = [];
+            for (let i = 0; i < sessionsToAdd.length; i++) {
+                if (sessionsToAdd[i].tempResident) {
+                    temp.push(sessionsToAdd[i]);
+                } else {
+                    regular.push(sessionsToAdd[i]);
+                }
+            }
+            if (regular.length >= this.maxSessionCards) {
+                sessionsToAdd = regular.slice(0, this.maxSessionCards);
+            } else {
+                sessionsToAdd = regular.concat(temp.slice(0, this.maxSessionCards - regular.length));
+            }
+        }
+        const insertBatches = {
+            prependFrag: document.createDocumentFragment(),
+            appendFrag: document.createDocumentFragment()
+        };
+        for (let i = 0; i < sessionsToAdd.length; i++) {
+            this.addSession($sessions, sessionsToAdd[i], nodeId, insertBatches, state);
+        }
+        if (state.sessionsEl) {
+            if (insertBatches.prependFrag.childNodes.length > 0) {
+                state.sessionsEl.prepend(insertBatches.prependFrag);
+            }
+            if (insertBatches.appendFrag.childNodes.length > 0) {
+                state.sessionsEl.appendChild(insertBatches.appendFrag);
             }
         }
     }
 
     changeSessionId($sessions, oldSessionId, session, nodeId) {
-        const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-        $sessions.children(`li[data-sid='${oldSessionId}']${nodeSelector}`).each(function () {
-            const timer = $(this).data("timer");
-            if (timer) clearTimeout(timer);
-        }).remove();
-        this.addSession($sessions, session, nodeId);
+        const state = this.getSessionDisplayState($sessions.closest(".session-box"));
+        if (state) {
+            const oldEntry = this.getSessionEntry(state, nodeId, oldSessionId);
+            if (oldEntry) {
+                this.removeSessionEntry(state, oldEntry);
+            }
+        } else {
+            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
+            $sessions.children(`li[data-sid='${oldSessionId}']${nodeSelector}`).remove();
+        }
+        this.addSession($sessions, session, nodeId, null, state);
     }
 
-    addSession($sessions, session, nodeId) {
-        const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-        $sessions.children(`li[data-sid='${session.sessionId}']${nodeSelector}`).each(function () {
-            const timer = $(this).data("timer");
-            if (timer) clearTimeout(timer);
-        }).remove();
+    addSession($sessions, session, nodeId, insertBatches = null, cachedState = null) {
+        const state = cachedState || this.getSessionDisplayState($sessions.closest(".session-box"));
+        if (!state || !state.sessionsEl) return;
+
+        const existingEntry = this.getSessionEntry(state, nodeId, session.sessionId);
+        if (existingEntry) {
+            this.removeSessionEntry(state, existingEntry);
+        }
 
         // If promoting a temp-resident session with matching IP, remove previous anonymous card
         if (!session.tempResident && session.ipAddress) {
-            $sessions.children(`li[data-temp-resident='true'][data-user-key='i:${session.ipAddress}']${nodeSelector}`).each(function () {
-                const timer = $(this).data("timer");
-                if (timer) clearTimeout(timer);
-            }).remove();
-        }
-
-        const $count = $("<div class='count'></div>").text(session.activityCount || 0);
-        if (session.activityCount > 0) $count.text(session.activityCount);
-        if (session.activityCount > 0 && !session.tempResident || !session.countryCode) $count.addClass("counting");
-        if (session.username) $count.addClass("active");
-
-        const $li = $("<li/>")
-            .attr("data-sid", session.sessionId)
-            .attr("data-inactive-interval", session.inactiveInterval)
-            .append($count);
-
-        const userKey = session.username ? ("u:" + session.username) :
-            (session.ipAddress ? ("i:" + session.ipAddress) : ("s:" + session.sessionId));
-        $li.attr("data-user-key", userKey);
-
-        if (this.isGroupView && nodeId) {
-            $li.attr("data-node-id", nodeId);
-            const $sessionBox = $sessions.closest(".session-box");
-            const appId = $sessionBox.data("app-id");
-            const eventId = $sessionBox.data("event-id");
-            const key = appId + ":event:" + eventId;
-            const currentFilter = this.sessionFilterByDisplay[key];
-            if (currentFilter && String(currentFilter) !== String(nodeId)) {
-                $li.addClass("filtered-out");
+            const ipKey = (this.isGroupView && nodeId ? nodeId + "\0" : "") + "i:" + session.ipAddress;
+            const matchingEntries = state.tempResidentByIpKey.get(ipKey);
+            if (matchingEntries && matchingEntries.size > 0) {
+                const list = Array.from(matchingEntries);
+                for (let i = 0; i < list.length; i++) {
+                    this.removeSessionEntry(state, list[i]);
+                }
             }
         }
 
-        const inactiveInterval = session.inactiveInterval;
-        if (inactiveInterval && inactiveInterval > 0) {
-            $li.attr("data-inactive-interval", inactiveInterval);
-            const timer = setTimeout(() => {
-                $li.remove();
-                this.updateActiveUserCount($sessions.closest(".session-box"));
-                if (this.isGroupView) {
-                    this.updateSessionNodeFilterButtons($sessions.closest(".session-box"));
-                }
-            }, inactiveInterval * 1000);
-            $li.data("timer", timer);
+        if (!this.ensureSessionCapacity(state, !!session.tempResident)) {
+            return;
+        }
+
+        const li = document.createElement("li");
+        li.setAttribute("data-sid", session.sessionId);
+        if (session.inactiveInterval !== undefined && session.inactiveInterval !== null) {
+            li.setAttribute("data-inactive-interval", String(session.inactiveInterval));
+        }
+
+        const countEl = document.createElement("div");
+        countEl.className = "count";
+        const initialCount = session.activityCount || 0;
+        countEl.textContent = String(initialCount);
+        if ((initialCount > 0 && !session.tempResident) || !session.countryCode) {
+            countEl.classList.add("counting");
+        }
+        if (session.username) {
+            countEl.classList.add("active");
+        }
+        li.appendChild(countEl);
+
+        const userKey = session.username ? ("u:" + session.username) :
+            (session.ipAddress ? ("i:" + session.ipAddress) : ("s:" + session.sessionId));
+        li.setAttribute("data-user-key", userKey);
+
+        if (this.isGroupView && nodeId) {
+            li.setAttribute("data-node-id", nodeId);
+            const key = state.appId + ":event:" + state.eventId;
+            const currentFilter = this.sessionFilterByDisplay[key];
+            if (currentFilter && String(currentFilter) !== String(nodeId)) {
+                li.classList.add("filtered-out");
+            }
+        }
+
+        const inactiveInterval = session.inactiveInterval || 0;
+        if (inactiveInterval > 0) {
+            li.setAttribute("data-inactive-interval", String(inactiveInterval));
         }
 
         if (session.tempResident) {
-            $li.attr("data-temp-resident", true).addClass("inactive");
+            li.setAttribute("data-temp-resident", "true");
+            li.classList.add("inactive");
         }
 
         if (session.countryCode) {
@@ -3423,51 +3892,107 @@ class DashboardViewer {
             const countryInfo = (typeof countries !== "undefined" && countries[session.countryCode])
                 ? countries[session.countryCode]
                 : null;
-            $("<img class='flag' alt=''/>")
-                .attr("src", this.flagsUrl + code + ".png")
-                .attr("alt", session.countryCode)
-                .attr("title", countryInfo ? countryInfo.name : session.countryCode)
-                .appendTo($li);
+            const img = document.createElement("img");
+            img.className = "flag";
+            img.src = this.flagsUrl + code + ".png";
+            img.alt = session.countryCode;
+            img.title = countryInfo ? countryInfo.name : session.countryCode;
+            li.appendChild(img);
         }
+
         if (session.username) {
-            $("<div class='username'/>").text(session.username).appendTo($li);
+            const usernameEl = document.createElement("div");
+            usernameEl.className = "username";
+            usernameEl.textContent = session.username;
+            li.appendChild(usernameEl);
         }
 
-        const $detail = $("<div class='detail'/>")
-            .append($("<p/>").text(session.sessionId))
-            .append($("<p/>").text(dayjs.utc(session.createAt).local().format("LLL")));
-        if (session.ipAddress) $detail.append($("<p/>").text(session.ipAddress));
-        $detail.appendTo($li);
+        const detailEl = document.createElement("div");
+        detailEl.className = "detail";
+        const pSid = document.createElement("p");
+        pSid.textContent = session.sessionId;
+        detailEl.appendChild(pSid);
+        const pDate = document.createElement("p");
+        pDate.textContent = dayjs.utc(session.createAt).local().format("LLL");
+        detailEl.appendChild(pDate);
+        if (session.ipAddress) {
+            const pIp = document.createElement("p");
+            pIp.textContent = session.ipAddress;
+            detailEl.appendChild(pIp);
+        }
+        li.appendChild(detailEl);
 
-        if (session.tempResident) $li.appendTo($sessions);
-        else $li.prependTo($sessions);
+        const lookupKey = this.getSessionLookupKey(nodeId, session.sessionId);
+        const ipKey = (session.tempResident && session.ipAddress)
+            ? ((this.isGroupView && nodeId ? nodeId + "\0" : "") + "i:" + session.ipAddress)
+            : null;
+
+        const entry = {
+            key: lookupKey,
+            sessionId: String(session.sessionId),
+            nodeId: nodeId ? String(nodeId) : "",
+            userKey,
+            ipKey,
+            tempResident: !!session.tempResident,
+            inactive: !!session.tempResident,
+            inactiveInterval,
+            activityCount: initialCount,
+            displayedCount: initialCount,
+            expiresAt: inactiveInterval > 0 ? (Date.now() + inactiveInterval * 1000) : 0,
+            li,
+            countEl
+        };
+        state.entries.set(lookupKey, entry);
+
+        if (ipKey) {
+            let set = state.tempResidentByIpKey.get(ipKey);
+            if (!set) {
+                set = new Set();
+                state.tempResidentByIpKey.set(ipKey, set);
+            }
+            set.add(entry);
+        }
+
+        if (entry.expiresAt > 0) {
+            this.ensureSessionSweepTimer();
+        }
+
+        if (insertBatches) {
+            if (session.tempResident) {
+                insertBatches.appendFrag.appendChild(li);
+            } else {
+                // Keep most recently added regular sessions at the front (matching prepend order)
+                insertBatches.prependFrag.insertBefore(li, insertBatches.prependFrag.firstChild);
+            }
+        } else if (session.tempResident) {
+            state.sessionsEl.appendChild(li);
+        } else {
+            state.sessionsEl.prepend(li);
+        }
     }
 
     updateActivityCount(nodeId, exporterKey, sessionId, activityCount) {
         if (!sessionId) return;
         const $display = this.getDisplay$(exporterKey);
-        if ($display) {
-            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-            const $sessions = $display.find("ul.sessions");
-            const $li = $sessions.children(`li[data-sid='${sessionId}']${nodeSelector}`);
-            if ($li.length === 0) return;
-            const $count = $li.children(".count").text(activityCount);
-            if (activityCount > 1 && !$count.hasClass("counting")) {
-                $count.addClass("counting");
-            }
-            const inactiveInterval = $li.data("inactive-interval");
-            if (inactiveInterval) {
-                let timer = $li.data("timer");
-                if (timer) clearTimeout(timer);
-                timer = setTimeout(() => {
-                    $li.remove();
-                    this.updateActiveUserCount($display);
-                    if (this.isGroupView) {
-                        this.updateSessionNodeFilterButtons($display);
-                    }
-                }, inactiveInterval * 1000);
-                $li.data("timer", timer);
-            }
+        if (!$display) return;
+        const state = this.getSessionDisplayState($display);
+        if (!state || !state.sessionsEl) return;
+
+        const entry = this.getSessionEntry(state, nodeId, sessionId);
+        if (!entry) return;
+
+        const count = activityCount || 0;
+        if (entry.activityCount !== count) {
+            entry.activityCount = count;
+            state.dirtyCountEntries.add(entry);
+            this.scheduleUiFlush();
+        }
+
+        state.entries.delete(entry.key);
+        state.entries.set(entry.key, entry);
+        if (entry.inactiveInterval > 0) {
+            entry.expiresAt = Date.now() + entry.inactiveInterval * 1000;
+            this.ensureSessionSweepTimer();
         }
     }
 
@@ -3475,43 +4000,31 @@ class DashboardViewer {
         const clientKey = eventData.clientKey;
         if (!clientKey) return;
         const $display = this.getDisplay$(exporterKey);
-        if ($display) {
-            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-            const $sessions = $display.find("ul.sessions");
-            let $li = $sessions.children(`li[data-sid='${clientKey}']${nodeSelector}`);
-            if ($li.length > 0) {
-                let currentCount = parseInt($li.children(".count").text().trim(), 10) || 0;
-                currentCount++;
-                const $count = $li.children(".count").text(currentCount);
-                if (currentCount > 1 && !$count.hasClass("counting")) {
-                    $count.addClass("counting");
-                }
-                let timer = $li.data("timer");
-                if (timer) clearTimeout(timer);
-                timer = setTimeout(() => {
-                    $li.remove();
-                    this.updateActiveUserCount($display);
-                    if (this.isGroupView) {
-                        this.updateSessionNodeFilterButtons($display);
-                    }
-                }, this.tempResidentInactiveSecs * 1000);
-                $li.data("timer", timer);
-            } else {
-                const session = {
-                    sessionId: clientKey,
-                    ipAddress: eventData.ipAddress,
-                    countryCode: eventData.countryCode,
-                    activityCount: 1,
-                    createAt: eventData.startTime || Date.now(),
-                    inactiveInterval: this.tempResidentInactiveSecs,
-                    tempResident: true
-                };
-                this.addSession($sessions, session, nodeId);
-                this.updateActiveUserCount($display);
-                if (this.isGroupView) {
-                    this.updateSessionNodeFilterButtons($display);
-                }
-            }
+        if (!$display) return;
+        const state = this.getSessionDisplayState($display);
+        if (!state || !state.sessionsEl) return;
+
+        const entry = this.getSessionEntry(state, nodeId, clientKey);
+        if (entry) {
+            entry.activityCount = (entry.activityCount || 0) + 1;
+            state.dirtyCountEntries.add(entry);
+            state.entries.delete(entry.key);
+            state.entries.set(entry.key, entry);
+            entry.expiresAt = Date.now() + this.tempResidentInactiveSecs * 1000;
+            this.ensureSessionSweepTimer();
+            this.scheduleUiFlush();
+        } else {
+            const session = {
+                sessionId: clientKey,
+                ipAddress: eventData.ipAddress,
+                countryCode: eventData.countryCode,
+                activityCount: 1,
+                createAt: eventData.startTime || Date.now(),
+                inactiveInterval: this.tempResidentInactiveSecs,
+                tempResident: true
+            };
+            this.addSession(state.$sessions, session, nodeId, null, state);
+            this.scheduleSessionMetaUpdate($display);
         }
     }
 
@@ -3525,73 +4038,127 @@ class DashboardViewer {
     }
 
     applySessionFilter($display, targetNodeId) {
-        const $sessions = $display.find("ul.sessions");
-        if (!targetNodeId) {
-            $sessions.children("li").removeClass("filtered-out");
+        const state = this.getSessionDisplayState($display);
+        if (state && state.sessionsEl) {
+            const target = targetNodeId ? String(targetNodeId) : null;
+            const children = state.sessionsEl.children;
+            for (let i = 0; i < children.length; i++) {
+                const li = children[i];
+                if (!target) {
+                    li.classList.remove("filtered-out");
+                } else {
+                    const nid = li.getAttribute("data-node-id");
+                    li.classList.toggle("filtered-out", String(nid) !== target);
+                }
+            }
         } else {
-            $sessions.children("li").each(function () {
-                const nid = $(this).attr("data-node-id");
-                $(this).toggleClass("filtered-out", String(nid) !== String(targetNodeId));
-            });
+            const $sessions = $display.find("ul.sessions");
+            if (!targetNodeId) {
+                $sessions.children("li").removeClass("filtered-out");
+            } else {
+                $sessions.children("li").each(function () {
+                    const nid = $(this).attr("data-node-id");
+                    $(this).toggleClass("filtered-out", String(nid) !== String(targetNodeId));
+                });
+            }
         }
     }
 
     updateSessionNodeFilterButtons($display) {
         if (!this.isGroupView || !$display || !$display.length) return;
-        const $sessionBox = $display.hasClass("session-box") ? $display : $display.closest(".session-box");
-        if (!$sessionBox.length) return;
+        const state = this.getSessionDisplayState($display);
+        if (!state || !state.filterEl) return;
 
-        const $filter = $sessionBox.find(".session-node-filter");
-        if (!$filter.length) return;
-
-        const $sessions = $sessionBox.find("ul.sessions");
         const nodeCounts = {};
-        $sessions.children("li").each(function () {
-            const nid = $(this).attr("data-node-id");
-            if (nid) {
-                nodeCounts[nid] = (nodeCounts[nid] || 0) + 1;
+        if (state.entries.size > 0) {
+            for (const entry of state.entries.values()) {
+                if (entry.nodeId) {
+                    nodeCounts[entry.nodeId] = (nodeCounts[entry.nodeId] || 0) + 1;
+                }
             }
-        });
+        } else if (state.sessionsEl && state.sessionsEl.children.length > 0) {
+            const children = state.sessionsEl.children;
+            for (let i = 0; i < children.length; i++) {
+                const nid = children[i].getAttribute("data-node-id");
+                if (nid) {
+                    nodeCounts[nid] = (nodeCounts[nid] || 0) + 1;
+                }
+            }
+        }
 
-        const appId = $sessionBox.data("app-id") || $sessionBox.attr("data-app-id");
-        const eventId = $sessionBox.data("event-id") || $sessionBox.attr("data-event-id");
+        const appId = state.appId;
+        const eventId = state.eventId;
         const key = appId + ":event:" + eventId;
         const currentFilterNodeId = this.sessionFilterByDisplay[key];
 
-        $filter.children(".btn-node").each(function () {
-            const nid = $(this).attr("data-node-id");
-            if (!nid) {
-                return; // "All" button remains visible
+        const buttons = state.filterEl.querySelectorAll(":scope > .btn-node");
+        const visibilityParts = [];
+        for (let i = 0; i < buttons.length; i++) {
+            const nid = buttons[i].getAttribute("data-node-id");
+            if (nid) {
+                visibilityParts.push(nid + ":" + (nodeCounts[nid] > 0 ? 1 : 0));
             }
-            const count = nodeCounts[nid] || 0;
-            if (count > 0) {
-                $(this).show();
-            } else {
-                $(this).hide();
+        }
+        const visibilityKey = visibilityParts.join(",");
+        if (state.lastNodeVisibilityKey !== visibilityKey) {
+            state.lastNodeVisibilityKey = visibilityKey;
+            for (let i = 0; i < buttons.length; i++) {
+                const btn = buttons[i];
+                const nid = btn.getAttribute("data-node-id");
+                if (!nid) continue; // "All" button remains visible
+                const count = nodeCounts[nid] || 0;
+                if (count > 0) {
+                    $(btn).show();
+                } else {
+                    $(btn).hide();
+                }
             }
-        });
+        }
 
         if (currentFilterNodeId && (!nodeCounts[currentFilterNodeId] || nodeCounts[currentFilterNodeId] <= 0)) {
-            $filter.children(".btn-node").removeClass("on");
-            $filter.children(".btn-node").filter(function () {
-                return !$(this).attr("data-node-id");
-            }).addClass("on");
+            for (let i = 0; i < buttons.length; i++) {
+                const btn = buttons[i];
+                if (!btn.getAttribute("data-node-id")) {
+                    btn.classList.add("on");
+                } else {
+                    btn.classList.remove("on");
+                }
+            }
             this.setSessionFilter(appId, eventId, null);
         }
     }
 
     updateActiveUserCount($display) {
         if (!$display || !$display.length) return;
-        const $sessionBox = $display.hasClass("session-box") ? $display : $display.closest(".session-box");
-        const $sessions = $sessionBox.find("ul.sessions");
+        const state = this.getSessionDisplayState($display);
+        if (!state) return;
+
         const userKeys = new Set();
-        $sessions.children("li:not(.inactive)").each(function () {
-            const ukey = $(this).attr("data-user-key");
-            if (ukey) {
-                userKeys.add(ukey);
+        if (state.entries.size > 0) {
+            for (const entry of state.entries.values()) {
+                if (!entry.inactive && entry.userKey) {
+                    userKeys.add(entry.userKey);
+                }
             }
-        });
-        $sessionBox.find(".numberOfUsers").text(userKeys.size);
+        } else if (state.sessionsEl && state.sessionsEl.children.length > 0) {
+            const children = state.sessionsEl.children;
+            for (let i = 0; i < children.length; i++) {
+                const li = children[i];
+                if (!li.classList.contains("inactive")) {
+                    const ukey = li.getAttribute("data-user-key");
+                    if (ukey) userKeys.add(ukey);
+                }
+            }
+        }
+
+        if (state.lastActiveUsersCount !== userKeys.size) {
+            state.lastActiveUsersCount = userKeys.size;
+            if (state.stats && state.stats.numberOfUsersEl) {
+                state.stats.numberOfUsersEl.textContent = String(userKeys.size);
+            } else {
+                state.$display.find(".numberOfUsers").text(userKeys.size);
+            }
+        }
     }
 
     toggleSessionTableView($sessionBox) {
@@ -4139,6 +4706,36 @@ class DashboardViewer {
     destroy() {
         this.enable = false;
         this.visible = false;
+        if (this.uiFlushFrameId !== null) {
+            if (typeof cancelAnimationFrame === "function") {
+                cancelAnimationFrame(this.uiFlushFrameId);
+            } else {
+                clearTimeout(this.uiFlushFrameId);
+            }
+            this.uiFlushFrameId = null;
+        }
+        if (this.sessionMetaFlushFrameId !== null) {
+            if (typeof cancelAnimationFrame === "function") {
+                cancelAnimationFrame(this.sessionMetaFlushFrameId);
+            } else {
+                clearTimeout(this.sessionMetaFlushFrameId);
+            }
+            this.sessionMetaFlushFrameId = null;
+        }
+        if (this.overflowArrivalTimer) {
+            clearInterval(this.overflowArrivalTimer);
+            this.overflowArrivalTimer = null;
+        }
+        if (this.sessionSweepTimer) {
+            clearInterval(this.sessionSweepTimer);
+            this.sessionSweepTimer = null;
+        }
+        this.pendingActivityStatus = {};
+        this.dirtyCurrentCounts.clear();
+        this.pendingOverflowArrivals = {};
+        this.pendingSessionMetaDisplays.clear();
+        this.activityStatusDomCache = {};
+        this.activeSessionStates.clear();
         Object.values(this.painters).forEach((painter) => {
             if (painter && typeof painter.destroy === "function") {
                 painter.destroy();
