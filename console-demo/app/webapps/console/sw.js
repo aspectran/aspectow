@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v38';
+const CACHE_NAME = 'aspectow-console-v39';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
 
@@ -28,7 +28,6 @@ const PRECACHE_URLS = [
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/utc.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/localizedFormat.js',
-    'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/js/theme-toggler.js',
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/countries/countries.js'
 ];
 
