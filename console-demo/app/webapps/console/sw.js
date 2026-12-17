@@ -9,11 +9,9 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v40';
+const CACHE_NAME = 'aspectow-console-v41';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
-const NOTIF_IDB_LATEST_KEY = 'latest';
-const NOTIF_IDB_NAV_KEY = 'pending-navigation';
 
 // Pre-cached critical assets
 const PRECACHE_URLS = [
@@ -196,7 +194,7 @@ self.addEventListener('fetch', (event) => {
 
 // --- Web Push & Notification Handlers ---
 
-function savePushStateToIdb(state, key = NOTIF_IDB_LATEST_KEY) {
+function savePushStateToIdb(state) {
     if (typeof indexedDB === 'undefined') {
         return Promise.resolve();
     }
@@ -213,7 +211,7 @@ function savePushStateToIdb(state, key = NOTIF_IDB_LATEST_KEY) {
                 const db = event.target.result;
                 try {
                     const tx = db.transaction(NOTIF_IDB_STORE, 'readwrite');
-                    tx.objectStore(NOTIF_IDB_STORE).put(state, key);
+                    tx.objectStore(NOTIF_IDB_STORE).put(state, 'latest');
                     tx.oncomplete = () => {
                         db.close();
                         resolve();
@@ -385,7 +383,7 @@ function markNotificationAsRead(notificationId, pendingIdbPromise) {
         });
 }
 
-function readPushStateFromIdb(key = NOTIF_IDB_LATEST_KEY) {
+function readPushStateFromIdb() {
     if (typeof indexedDB === 'undefined') {
         return Promise.resolve(null);
     }
@@ -407,7 +405,7 @@ function readPushStateFromIdb(key = NOTIF_IDB_LATEST_KEY) {
                         return;
                     }
                     const tx = db.transaction(NOTIF_IDB_STORE, 'readonly');
-                    const getReq = tx.objectStore(NOTIF_IDB_STORE).get(key);
+                    const getReq = tx.objectStore(NOTIF_IDB_STORE).get('latest');
                     let result = null;
                     getReq.onsuccess = () => {
                         result = getReq.result || null;
@@ -450,29 +448,6 @@ function appendNotifReadParam(urlString, notificationId) {
     }
 }
 
-function createNavigationId() {
-    return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function navigateClientWithTimeout(client, url, timeoutMs = 1500) {
-    if (!client || typeof client.navigate !== 'function') {
-        return Promise.resolve(client);
-    }
-    let timer = null;
-    const navPromise = Promise.resolve()
-        .then(() => client.navigate(url))
-        .then((navigatedClient) => navigatedClient || client)
-        .catch(() => client);
-    const timeoutPromise = new Promise((resolve) => {
-        timer = setTimeout(() => resolve(client), timeoutMs);
-    });
-    return Promise.race([navPromise, timeoutPromise]).finally(() => {
-        if (timer !== null) {
-            clearTimeout(timer);
-        }
-    });
-}
-
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
 
@@ -491,49 +466,29 @@ self.addEventListener('notificationclick', (event) => {
 
     const openWindowPromise = resolveNotificationId.then((notificationId) => {
         const navigationUrl = appendNotifReadParam(absoluteUrl, notificationId);
-        return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-            const matchedClient = clientList.find((client) => client.url && client.url.startsWith(self.location.origin));
-            if (matchedClient) {
-                const navigationId = createNavigationId();
-                const navPayload = {
-                    navigationId: navigationId,
-                    targetUrl: absoluteUrl,
-                    notificationId: notificationId || null,
-                    timestamp: Date.now()
-                };
-                // Persist pending navigation to IndexedDB as an iOS WebKit fallback
-                // because client.focus() / client.navigate() and postMessage can fail or be dropped when resuming a PWA
-                const pendingNavPromise = savePushStateToIdb(navPayload, NOTIF_IDB_NAV_KEY);
-                const focusPromise = (typeof matchedClient.focus === 'function')
-                    ? matchedClient.focus().then((focused) => focused || matchedClient).catch(() => matchedClient)
-                    : Promise.resolve(matchedClient);
+        return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+            .catch(() => [])
+            .then((clientList) => {
+                const matchedClient = clientList.find((client) => client.url && client.url.startsWith(self.location.origin));
+                if (matchedClient) {
+                    const focusPromise = (typeof matchedClient.focus === 'function')
+                        ? matchedClient.focus().then((focusedClient) => focusedClient || matchedClient).catch(() => matchedClient)
+                        : Promise.resolve(matchedClient);
 
-                return Promise.all([pendingNavPromise, focusPromise]).then(([, activeClient]) => {
-                    const shouldNavigate = Boolean(targetUrl && activeClient.url !== absoluteUrl);
-                    const navAttemptPromise = shouldNavigate
-                        ? navigateClientWithTimeout(activeClient, navigationUrl)
-                        : Promise.resolve(activeClient);
-
-                    return navAttemptPromise.then((targetClient) => {
-                        const recipient = targetClient || activeClient;
-                        if (recipient && typeof recipient.postMessage === 'function') {
-                            recipient.postMessage({
-                                type: 'NAVIGATE_TO_URL',
-                                navigationId: navigationId,
-                                targetUrl: absoluteUrl,
-                                notificationId: notificationId || null,
-                                timestamp: navPayload.timestamp
-                            });
+                    return focusPromise.then((activeClient) => {
+                        if (targetUrl && typeof activeClient.navigate === 'function' && activeClient.url !== absoluteUrl) {
+                            return activeClient.navigate(navigationUrl)
+                                .then((navigatedClient) => navigatedClient || activeClient)
+                                .catch(() => activeClient);
                         }
-                        return recipient;
+                        return activeClient;
                     });
-                });
-            }
-            if (self.clients.openWindow) {
-                return self.clients.openWindow(navigationUrl);
-            }
-            return null;
-        });
+                }
+                if (self.clients.openWindow) {
+                    return self.clients.openWindow(navigationUrl).catch(() => null);
+                }
+                return null;
+            });
     }).catch(() => null);
 
     const markReadFlow = resolveNotificationId.then((notificationId) => {

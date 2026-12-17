@@ -1518,7 +1518,7 @@ class ConsoleClient {
  * Aspectow Console Notification & Web Push Client
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-11
  */
 const NotificationClient = (function () {
     let vapidPublicKey = null;
@@ -1627,17 +1627,11 @@ const NotificationClient = (function () {
 
     const NOTIF_IDB_NAME = 'aspectow-notification-db';
     const NOTIF_IDB_STORE = 'push-state';
-    const NOTIF_IDB_LATEST_KEY = 'latest';
-    const NOTIF_IDB_NAV_KEY = 'pending-navigation';
-    const NAV_STORAGE_KEY = 'aspectow.lastNotifNavId';
     const RECENT_UNREAD_SYNC_WINDOW_MS = 30000;
-    const RECENT_NAVIGATION_WINDOW_MS = 30000;
     const DUPLICATE_NOTIFICATION_WINDOW_MS = 15000;
     const recentNotificationKeys = new Map();
     let lastHandledIdbTimestamp = 0;
-    let idbFollowUpTimer = null;
     const handledClickNotificationIds = new Set();
-    const handledNavigationIds = new Set();
 
     function markClickedNotificationAsRead(notificationId) {
         if (!notificationId) {
@@ -1655,9 +1649,9 @@ const NotificationClient = (function () {
 
     // --- IndexedDB Push Sync (iOS WebKit Workaround) ---
 
-    function withIdbStore(mode, operation, fallbackValue) {
+    function readPushStateFromIdb() {
         if (typeof indexedDB === 'undefined') {
-            return Promise.resolve(fallbackValue);
+            return Promise.resolve(null);
         }
         return new Promise((resolve) => {
             try {
@@ -1683,124 +1677,32 @@ const NotificationClient = (function () {
                     };
                     try {
                         if (!db.objectStoreNames.contains(NOTIF_IDB_STORE)) {
-                            finish(fallbackValue);
+                            finish(null);
                             return;
                         }
-                        const tx = db.transaction(NOTIF_IDB_STORE, mode);
-                        const store = tx.objectStore(NOTIF_IDB_STORE);
-                        let result = fallbackValue;
-                        const req = operation(store);
-                        if (req) {
-                            req.onsuccess = () => {
-                                result = (req.result !== undefined && req.result !== null) ? req.result : fallbackValue;
-                            };
-                        }
+                        const tx = db.transaction(NOTIF_IDB_STORE, 'readonly');
+                        const getReq = tx.objectStore(NOTIF_IDB_STORE).get('latest');
+                        let result = null;
+                        getReq.onsuccess = () => {
+                            result = getReq.result || null;
+                        };
                         tx.oncomplete = () => finish(result);
-                        tx.onerror = () => finish(fallbackValue);
-                        tx.onabort = () => finish(fallbackValue);
+                        tx.onerror = () => finish(null);
+                        tx.onabort = () => finish(null);
                     } catch (e) {
-                        finish(fallbackValue);
+                        finish(null);
                     }
                 };
-                request.onerror = () => resolve(fallbackValue);
-                request.onblocked = () => resolve(fallbackValue);
+                request.onerror = () => resolve(null);
+                request.onblocked = () => resolve(null);
             } catch (e) {
-                resolve(fallbackValue);
+                resolve(null);
             }
         });
-    }
-
-    function readPushStateFromIdb(key = NOTIF_IDB_LATEST_KEY) {
-        return withIdbStore('readonly', (store) => store.get(key), null);
-    }
-
-    function deletePushStateFromIdb(key) {
-        return withIdbStore('readwrite', (store) => store.delete(key), undefined);
-    }
-
-    function hasHandledNavigation(navigationId) {
-        if (!navigationId) {
-            return false;
-        }
-        const key = String(navigationId);
-        if (handledNavigationIds.has(key)) {
-            return true;
-        }
-        try {
-            return Boolean(window.sessionStorage && window.sessionStorage.getItem(NAV_STORAGE_KEY) === key);
-        } catch (e) {
-            return false;
-        }
-    }
-
-    function markNavigationHandled(navigationId) {
-        if (!navigationId) {
-            return;
-        }
-        const key = String(navigationId);
-        handledNavigationIds.add(key);
-        try {
-            if (window.sessionStorage) {
-                window.sessionStorage.setItem(NAV_STORAGE_KEY, key);
-            }
-        } catch (e) {
-        }
-    }
-
-    function normalizeUrlForComparison(urlString) {
-        try {
-            const parsed = new URL(urlString, window.location.origin);
-            parsed.searchParams.delete('_notifRead');
-            const search = parsed.searchParams.toString();
-            return parsed.origin + parsed.pathname + (search ? '?' + search : '') + (parsed.hash || '');
-        } catch (e) {
-            return urlString;
-        }
-    }
-
-    function isSameNavigationTarget(currentUrl, targetUrl) {
-        if (!currentUrl || !targetUrl) {
-            return false;
-        }
-        return normalizeUrlForComparison(currentUrl) === normalizeUrlForComparison(targetUrl);
-    }
-
-    function handleNavigationRequest(payload) {
-        if (!payload || !payload.targetUrl) {
-            return;
-        }
-        if (typeof payload.timestamp === 'number' &&
-            (Date.now() - payload.timestamp) >= RECENT_NAVIGATION_WINDOW_MS) {
-            deletePushStateFromIdb(NOTIF_IDB_NAV_KEY);
-            return;
-        }
-        const navId = payload.navigationId ? String(payload.navigationId) : null;
-        if (navId && hasHandledNavigation(navId)) {
-            return;
-        }
-        if (navId) {
-            markNavigationHandled(navId);
-        }
-        deletePushStateFromIdb(NOTIF_IDB_NAV_KEY);
-
-        const resolvedTargetUrl = resolveTargetUrl(payload.targetUrl);
-        if (!resolvedTargetUrl) {
-            return;
-        }
-        if (isSameNavigationTarget(window.location.href, resolvedTargetUrl)) {
-            hideModal();
-            return;
-        }
-        navigateToTargetUrl(resolvedTargetUrl);
     }
 
     function pollIndexedDbPushState(initializeOnly) {
-        readPushStateFromIdb(NOTIF_IDB_NAV_KEY).then((navRecord) => {
-            if (navRecord && navRecord.targetUrl) {
-                handleNavigationRequest(navRecord);
-            }
-        });
-        readPushStateFromIdb(NOTIF_IDB_LATEST_KEY).then((record) => {
+        readPushStateFromIdb().then((record) => {
             if (!record || typeof record.timestamp !== 'number') {
                 return;
             }
@@ -2017,8 +1919,6 @@ const NotificationClient = (function () {
             if (msg.notificationId) {
                 markClickedNotificationAsRead(msg.notificationId);
             }
-        } else if (msg.type === 'NAVIGATE_TO_URL') {
-            handleNavigationRequest(msg);
         } else if (msg.type === 'REFRESH_UNREAD_COUNT') {
             refreshUnreadCount(true);
         }
@@ -2033,24 +1933,10 @@ const NotificationClient = (function () {
                     connectSse();
                 }
                 pollIndexedDbPushState(false);
-                if (idbFollowUpTimer) {
-                    clearTimeout(idbFollowUpTimer);
-                }
-                // Re-check shortly after becoming visible in case SW IDB write finishes right after wakeup
-                idbFollowUpTimer = setTimeout(() => {
-                    idbFollowUpTimer = null;
-                    if (document.visibilityState === 'visible') {
-                        pollIndexedDbPushState(false);
-                    }
-                }, 350);
                 if (shouldSyncCount) {
                     refreshUnreadCount();
                 }
             } else if (document.visibilityState === 'hidden') {
-                if (idbFollowUpTimer) {
-                    clearTimeout(idbFollowUpTimer);
-                    idbFollowUpTimer = null;
-                }
                 scheduleBackgroundSseDisconnect();
             }
         });
@@ -2066,7 +1952,6 @@ const NotificationClient = (function () {
             }
         });
         window.addEventListener('focus', () => {
-            pollIndexedDbPushState(false);
             if (!isSseConnected()) {
                 refreshUnreadCount();
             }
