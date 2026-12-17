@@ -19,12 +19,12 @@
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-10
+ * @last-modified 2026-12-17
  */
 class DashboardBuilder {
     constructor(options = {}) {
         this.options = options;
-        this.options.onRenderUptime = ($el, startTime) => this.renderUptime($el, startTime);
+        this.options.onRenderUptime = (el, startTime) => this.renderUptime(el, startTime);
         this.uptimeMode = "uptime";
         this.uptimeTimer = null;
         this.settings = {};
@@ -42,7 +42,8 @@ class DashboardBuilder {
         this.currentGroupId = null;
         this.selectedNodeIdByGroup = {};
         this.metricsExpandedByGroup = {};
-        this.currentAjax = null;
+        this.currentFetchController = null;
+        this.eventsAbortController = null;
         this.nodeJoinedTimer = null;
         this.refreshTimer = null;
         this.refreshChartTimer = null;
@@ -67,161 +68,185 @@ class DashboardBuilder {
         this.currentBaseDate = dayjs();
         this.consoleWideMode = false;
 
-        if (this.currentAjax) {
-            this.currentAjax.abort();
-            this.currentAjax = null;
+        if (this.currentFetchController) {
+            this.currentFetchController.abort();
+            this.currentFetchController = null;
         }
 
         this.suspendMonitoring();
         this.showLoadingMessage();
-        this.currentAjax = $.ajax({
-            url: baseUrl + "/appmon/config/data",
-            type: "get",
-            dataType: "json",
-            data: {
-                nodeToSubscribe: nodeToSubscribe || null,
-                appsToSubscribe: appsToSubscribe || null
-            },
-            success: (data) => {
-                this.currentAjax = null;
-                if (data) {
-                    if (!data.nodes || !data.nodes.length || !data.appsToSubscribe || !data.apps || !data.apps.length) {
-                        this.showEmptyAppMessage();
-                        return;
-                    }
-                    if (appsToSubscribe) {
-                        this.appsToSubscribe = data.appsToSubscribe;
-                    }
 
-                    this.settings = { ...data.settings };
-                    this.clusterMode = this.settings.clusterMode || "direct";
-                    this.isGatewayMode = (this.settings.clusterMode === "gateway");
-                    this.counterPersistInterval = this.settings.counterPersistInterval || 5;
-                    this.groups = [];
-                    this.nodes = [];
-                    this.apps = [];
-                    this.viewers = [];
-                    this.groupViewers = {};
-                    this.metricsViewer.clear();
-                    this.clients = [];
+        const abortController = new AbortController();
+        this.currentFetchController = abortController;
 
-                    let index = 0;
-                    data.nodes.forEach(nodeInfo => {
-                        if (this.nodeToSubscribe && this.nodeToSubscribe !== nodeInfo.id) {
-                            return;
-                        }
-                        const isOffline = (nodeInfo.status && nodeInfo.status.toLowerCase() === "offline");
-                        const node = {
-                            ...nodeInfo,
-                            index: index++,
-                            active: false,
-                            alive: !isOffline,
-                            primary: false,
-                            subscribed: false,
-                            subscribeAttempts: 0
-                        };
-                        node.endpoint.mode = node.endpoint.mode || "auto";
-                        node.endpoint.path = baseUrl + node.endpoint.path;
-                        node.endpoint.token = data.token;
-                        this.nodes.push(node);
-                        this.viewers[node.index] = new DashboardViewer(this.counterPersistInterval * 60, this.options);
-                        console.log(index, "node", node);
-                    });
+        const params = new URLSearchParams();
+        if (nodeToSubscribe) {
+            params.append("nodeToSubscribe", nodeToSubscribe);
+        }
+        if (appsToSubscribe) {
+            params.append("appsToSubscribe", appsToSubscribe);
+        }
+        const qs = params.toString();
+        const url = baseUrl + "/appmon/config/data" + (qs ? "?" + qs : "");
 
-                    // Assign group-specific logical numbers to each node
-                    const groupNodeCounts = {};
-                    this.nodes.forEach(node => {
-                        const groupId = node.group;
-                        if (!groupNodeCounts[groupId]) {
-                            groupNodeCounts[groupId] = 0;
-                        }
-                        groupNodeCounts[groupId]++;
-                        node.nodeNoInGroup = groupNodeCounts[groupId];
-                    });
-
-                    if (data.groups) {
-                        data.groups.forEach(groupInfo => {
-                            if (this.nodes.some(node => node.group === groupInfo.id)) {
-                                const group = { ...groupInfo, active: false };
-                                if (data.myGroupId && groupInfo.id === data.myGroupId) {
-                                    this.groups.unshift(group);
-                                } else {
-                                    this.groups.push(group);
-                                }
-                            }
-                        });
-                    }
-
-                    // Create a Group DashboardViewer for each group
-                    this.groups.forEach(group => {
-                        const groupViewer = new DashboardViewer(this.counterPersistInterval * 60, this.options);
-                        groupViewer.setIsGroupView(true, group.id);
-                        this.groupViewers[group.id] = groupViewer;
-                    });
-
-                    data.apps.forEach(appInfo => {
-                        const app = { ...appInfo, active: false };
-                        this.apps.push(app);
-                        console.log("app", app);
-                    });
-
-                    this.clearView();
-                    this.buildView();
-                    this.bindEvents();
-
-                    // Select the initial group and app synchronously before connecting
-                    if (this.groups.length > 0) {
-                        let initialGroupId = null;
-                        if (this.nodeToSubscribe) {
-                            const targetNode = data.nodes.find(n => n.id === this.nodeToSubscribe);
-                            if (targetNode && targetNode.group) {
-                                initialGroupId = targetNode.group;
-                            }
-                        }
-                        if (!initialGroupId) {
-                            initialGroupId = this.groups[0].id;
-                        }
-                        this.changeGroup(initialGroupId);
-                    } else {
-                        this.changeApp();
-                    }
-
-                    if (location.hash) {
-                        const appId = location.hash.substring(1);
-                        const targetApp = this.apps.find(app => app.id === appId);
-                        if (targetApp) {
-                            if (targetApp.group && targetApp.group !== this.currentGroupId) {
-                                this.changeGroup(targetApp.group);
-                            }
-                            this.changeApp(appId);
-                        }
-                    }
-
-                    if (this.nodes.length) {
-                        let initialNodeIndex = 0;
-                        if (this.isGatewayMode && data.myNodeId) {
-                            const myIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
-                            if (myIndex !== -1) {
-                                initialNodeIndex = myIndex;
-                            }
-                        }
-                        console.log("cluster mode:", this.clusterMode);
-                        console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
-                        this.connect(initialNodeIndex);
-                    }
-                }
-            },
-            error: (xhr, status) => {
-                this.currentAjax = null;
-                if (status === "abort") {
-                    return;
-                }
-                if (xhr.status === 403) {
+        fetch(url, {
+            method: "GET",
+            headers: { "Accept": "application/json" },
+            signal: abortController.signal
+        })
+            .then(async (response) => {
+                if (response.status === 403) {
                     alert("Authentication has expired. You will be redirected to the main page.");
                     window.location.href = baseUrl;
+                    return null;
                 }
-            }
-        });
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                const text = await response.text();
+                return text ? JSON.parse(text) : null;
+            })
+            .then((data) => {
+                if (this.currentFetchController === abortController) {
+                    this.currentFetchController = null;
+                }
+                if (this.destroyed || !data) {
+                    return;
+                }
+                if (!data.nodes || !data.nodes.length || !data.appsToSubscribe || !data.apps || !data.apps.length) {
+                    this.showEmptyAppMessage();
+                    return;
+                }
+                if (appsToSubscribe) {
+                    this.appsToSubscribe = data.appsToSubscribe;
+                }
+
+                this.settings = { ...data.settings };
+                this.clusterMode = this.settings.clusterMode || "direct";
+                this.isGatewayMode = (this.settings.clusterMode === "gateway");
+                this.counterPersistInterval = this.settings.counterPersistInterval || 5;
+                this.groups = [];
+                this.nodes = [];
+                this.apps = [];
+                this.viewers = [];
+                this.groupViewers = {};
+                this.metricsViewer.clear();
+                this.clients = [];
+
+                let index = 0;
+                data.nodes.forEach(nodeInfo => {
+                    if (this.nodeToSubscribe && this.nodeToSubscribe !== nodeInfo.id) {
+                        return;
+                    }
+                    const isOffline = (nodeInfo.status && nodeInfo.status.toLowerCase() === "offline");
+                    const node = {
+                        ...nodeInfo,
+                        index: index++,
+                        active: false,
+                        alive: !isOffline,
+                        primary: false,
+                        subscribed: false,
+                        subscribeAttempts: 0
+                    };
+                    node.endpoint.mode = node.endpoint.mode || "auto";
+                    node.endpoint.path = baseUrl + node.endpoint.path;
+                    node.endpoint.token = data.token;
+                    this.nodes.push(node);
+                    this.viewers[node.index] = new DashboardViewer(this.counterPersistInterval * 60, this.options);
+                    console.log(index, "node", node);
+                });
+
+                // Assign group-specific logical numbers to each node
+                const groupNodeCounts = {};
+                this.nodes.forEach(node => {
+                    const groupId = node.group;
+                    if (!groupNodeCounts[groupId]) {
+                        groupNodeCounts[groupId] = 0;
+                    }
+                    groupNodeCounts[groupId]++;
+                    node.nodeNoInGroup = groupNodeCounts[groupId];
+                });
+
+                if (data.groups) {
+                    data.groups.forEach(groupInfo => {
+                        if (this.nodes.some(node => node.group === groupInfo.id)) {
+                            const group = { ...groupInfo, active: false };
+                            if (data.myGroupId && groupInfo.id === data.myGroupId) {
+                                this.groups.unshift(group);
+                            } else {
+                                this.groups.push(group);
+                            }
+                        }
+                    });
+                }
+
+                // Create a Group DashboardViewer for each group
+                this.groups.forEach(group => {
+                    const groupViewer = new DashboardViewer(this.counterPersistInterval * 60, this.options);
+                    groupViewer.setIsGroupView(true, group.id);
+                    this.groupViewers[group.id] = groupViewer;
+                });
+
+                data.apps.forEach(appInfo => {
+                    const app = { ...appInfo, active: false };
+                    this.apps.push(app);
+                    console.log("app", app);
+                });
+
+                this.clearView();
+                this.buildView();
+                this.bindEvents();
+
+                // Select the initial group and app synchronously before connecting
+                if (this.groups.length > 0) {
+                    let initialGroupId = null;
+                    if (this.nodeToSubscribe) {
+                        const targetNode = data.nodes.find(n => n.id === this.nodeToSubscribe);
+                        if (targetNode && targetNode.group) {
+                            initialGroupId = targetNode.group;
+                        }
+                    }
+                    if (!initialGroupId) {
+                        initialGroupId = this.groups[0].id;
+                    }
+                    this.changeGroup(initialGroupId);
+                } else {
+                    this.changeApp();
+                }
+
+                if (location.hash) {
+                    const appId = location.hash.substring(1);
+                    const targetApp = this.apps.find(app => app.id === appId);
+                    if (targetApp) {
+                        if (targetApp.group && targetApp.group !== this.currentGroupId) {
+                            this.changeGroup(targetApp.group);
+                        }
+                        this.changeApp(appId);
+                    }
+                }
+
+                if (this.nodes.length) {
+                    let initialNodeIndex = 0;
+                    if (this.isGatewayMode && data.myNodeId) {
+                        const myIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
+                        if (myIndex !== -1) {
+                            initialNodeIndex = myIndex;
+                        }
+                    }
+                    console.log("cluster mode:", this.clusterMode);
+                    console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
+                    this.connect(initialNodeIndex);
+                }
+            })
+            .catch((error) => {
+                if (this.currentFetchController === abortController) {
+                    this.currentFetchController = null;
+                }
+                if (error && error.name === "AbortError") {
+                    return;
+                }
+                console.error("Failed to load AppMon config data:", error);
+            });
     }
 
     rebuild() {
@@ -446,14 +471,21 @@ class DashboardBuilder {
     }
 
     showNewNodeNotification(nodeId) {
-        const $notification = $("#new-node-notification");
-        if ($notification.length > 0) {
-            $notification.find(".node-id").text(nodeId);
-            $notification.find(".refresh-btn").off("click").on("click", () => {
-                $notification.hide();
-                this.rebuild();
-            });
-            $notification.fadeIn();
+        const notification = document.getElementById("new-node-notification");
+        if (notification) {
+            const nodeIdEl = notification.querySelector(".node-id");
+            if (nodeIdEl) nodeIdEl.textContent = nodeId;
+            const refreshBtn = notification.querySelector(".refresh-btn");
+            if (refreshBtn) {
+                refreshBtn.onclick = () => {
+                    notification.style.display = "none";
+                    this.rebuild();
+                };
+            }
+            notification.style.display = "";
+            if (typeof notification.animate === "function") {
+                notification.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" });
+            }
         } else {
             const result = confirm("A new node '" + nodeId + "' has joined the cluster. Would you like to refresh the dashboard?");
             if (result) {
@@ -506,33 +538,37 @@ class DashboardBuilder {
         }
     }
 
-    scrollTabIntoView($tab) {
-        if (!$tab || !$tab.length) return;
-        const tabEl = $tab[0];
-        const container = tabEl.closest('.tabs');
+    scrollTabIntoView(tabEl) {
+        if (!tabEl) return;
+        const container = tabEl.closest(".tabs");
         if (!container || container.scrollWidth <= container.clientWidth) return;
         const tabRect = tabEl.getBoundingClientRect();
         const containerRect = container.getBoundingClientRect();
         if (tabRect.left < containerRect.left) {
             container.scrollTo({
                 left: container.scrollLeft + (tabRect.left - containerRect.left),
-                behavior: 'smooth'
+                behavior: "smooth"
             });
         } else if (tabRect.right > containerRect.right) {
             container.scrollTo({
                 left: container.scrollLeft + (tabRect.right - containerRect.right),
-                behavior: 'smooth'
+                behavior: "smooth"
             });
         }
     }
 
     updateNodeTabs() {
-        const availableTabs = $(`.node.tabs .tabs-title[data-group-id=${this.currentGroupId}]`);
-        availableTabs.removeClass("active");
+        const groupAttr = this.currentGroupId ? this.esc(this.currentGroupId) : "";
+        const availableTabs = document.querySelectorAll(`.node.tabs .tabs-title[data-group-id="${groupAttr}"]`);
+        for (let i = 0; i < availableTabs.length; i++) {
+            availableTabs[i].classList.remove("active");
+        }
         this.nodes.filter(d => d.active && d.group === this.currentGroupId).forEach(d => {
-            const $tab = $(".node.tabs .tabs-title[data-node-index=" + d.index + "]");
-            $tab.addClass("active");
-            this.scrollTabIntoView($tab);
+            const tabEl = document.querySelector(`.node.tabs .tabs-title[data-node-index="${d.index}"]`);
+            if (tabEl) {
+                tabEl.classList.add("active");
+                this.scrollTabIntoView(tabEl);
+            }
         });
     }
 
@@ -543,29 +579,28 @@ class DashboardBuilder {
         const selectedNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : this.selectedNodeIdByGroup[groupId];
         const isGroupView = !isSingleNodeGroup && !selectedNodeId;
 
-        // Control Group-view DOM
-        const groupSelector = `[data-group-id=${groupId}][data-app-id=${appId}]`;
-        if (isGroupView) {
-            $(`.event-box.group-view${groupSelector}`).show();
-            $(`.charts-box.group-view${groupSelector}`).show();
-            $(`.console-box.group-view${groupSelector}`).show();
+        const escGroup = groupId ? this.esc(groupId) : "";
+        const escApp = appId ? this.esc(appId) : "";
+        const groupSelector = `[data-group-id="${escGroup}"][data-app-id="${escApp}"]`;
 
-            $(`.event-box.group-view:not(${groupSelector})`).hide();
-            $(`.charts-box.group-view:not(${groupSelector})`).hide();
-            $(`.console-box.group-view:not(${groupSelector})`).hide();
+        // Control Group-view DOM
+        if (isGroupView) {
+            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
+            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
 
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(true);
-                $(`.console-box.group-view${groupSelector}`).each((_, el) => {
-                    const $console = $(el).find(".console");
-                    if (!$console.data("pause")) {
-                        this.groupViewers[groupId].refreshConsole($console);
+                const groupConsoles = document.querySelectorAll(`.console-box.group-view${groupSelector} .console`);
+                for (let i = 0; i < groupConsoles.length; i++) {
+                    const consoleEl = groupConsoles[i];
+                    if (consoleEl.dataset.pause !== "true") {
+                        this.groupViewers[groupId].refreshConsole(consoleEl);
                     }
-                });
+                }
                 this.groupViewers[groupId].updateCanvasWidth();
             }
         } else {
-            $(`.event-box.group-view, .charts-box.group-view, .console-box.group-view`).hide();
+            this.hideAll(".event-box.group-view, .charts-box.group-view, .console-box.group-view");
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(false);
             }
@@ -574,23 +609,26 @@ class DashboardBuilder {
         // Control Node-view DOM
         this.nodes.forEach(node => {
             const isNodeVisible = (!isGroupView && node.group === groupId && (isSingleNodeGroup || node.id === selectedNodeId));
-            const action = isNodeVisible ? "show" : "hide";
+            const nodeSelector = `[data-node-index="${node.index}"][data-app-id="${escApp}"]`;
+            const otherAppSelector = `[data-node-index="${node.index}"]:not([data-app-id="${escApp}"])`;
 
-            const nodeSelector = `[data-node-index=${node.index}][data-app-id=${appId}]`;
-            const otherAppSelector = `[data-node-index=${node.index}][data-app-id!=${appId}]`;
-
-            $(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`).hide();
-            $(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`)[action]();
+            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
+            if (isNodeVisible) {
+                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+            } else {
+                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+            }
 
             this.viewers[node.index].setVisible(isNodeVisible);
             if (isNodeVisible) {
-                $(`.track-box[data-node-index=${node.index}] .bullet`).remove();
-                $(`.console-box:not(.group-view)${nodeSelector}`).each((_, el) => {
-                    const $console = $(el).find(".console");
-                    if (!$console.data("pause")) {
-                        this.viewers[node.index].refreshConsole($console);
+                this.removeAll(`.track-box[data-node-index="${node.index}"] .bullet`);
+                const nodeConsoles = document.querySelectorAll(`.console-box:not(.group-view)${nodeSelector} .console`);
+                for (let i = 0; i < nodeConsoles.length; i++) {
+                    const consoleEl = nodeConsoles[i];
+                    if (consoleEl.dataset.pause !== "true") {
+                        this.viewers[node.index].refreshConsole(consoleEl);
                     }
-                });
+                }
                 this.viewers[node.index].updateCanvasWidth();
             }
         });
@@ -617,62 +655,91 @@ class DashboardBuilder {
         const isSingleNodeGroup = (nodesInGroup.length <= 1);
         const selectedNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : this.selectedNodeIdByGroup[groupId];
         const isGroupView = !isSingleNodeGroup && !selectedNodeId;
-        const $metricsOptions = $(".metrics-options");
-        const $metricsToggle = $(".metrics-options .metrics-toggle");
 
         if (isGroupView) {
-            $metricsOptions.show();
+            this.showAll(".metrics-options");
             const isExpanded = this.isMetricsExpanded(groupId);
+            const toggles = document.querySelectorAll(".metrics-options .metrics-toggle");
+            for (let i = 0; i < toggles.length; i++) {
+                toggles[i].classList.toggle("on", isExpanded);
+            }
+            this.hideAll(".node.metrics-bar");
             if (isExpanded) {
-                $metricsToggle.addClass("on");
-                $(`.node.metrics-bar`).hide();
-                $(`.node.metrics-bar[data-has-metrics=true]`).each((_, el) => {
-                    const nodeIdx = $(el).data("node-index");
+                const bars = document.querySelectorAll('.node.metrics-bar[data-has-metrics="true"]');
+                for (let i = 0; i < bars.length; i++) {
+                    const bar = bars[i];
+                    const nodeIdx = Number(bar.dataset.nodeIndex);
                     const node = this.nodes[nodeIdx];
                     if (node && node.group === groupId) {
-                        $(el).show();
-                        $(el).find(".app-metrics").hide();
+                        this.showEl(bar);
+                        this.hideAll(".app-metrics", bar);
                     }
-                });
-            } else {
-                $metricsToggle.removeClass("on");
-                $(`.node.metrics-bar`).hide();
+                }
             }
         } else {
-            $metricsOptions.hide();
-            $(`.node.metrics-bar`).hide();
+            this.hideAll(".metrics-options");
+            this.hideAll(".node.metrics-bar");
             const targetNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : selectedNodeId;
             const selectedNode = this.nodes.find(n => n.id === targetNodeId && n.group === groupId);
             if (selectedNode) {
-                const $bar = $(`.node.metrics-bar[data-node-index=${selectedNode.index}][data-has-metrics=true]`).show();
-                if (appId) {
-                    const $currentAppMetrics = $bar.find(`.app-metrics .metric[data-app-id=${appId}]`);
-                    $bar.find(`.app-metrics .metric[data-app-id!=${appId}]`).hide();
-                    if ($currentAppMetrics.length > 0) {
-                        $currentAppMetrics.show();
-                        $bar.find(".app-metrics").show();
+                const bar = document.querySelector(`.node.metrics-bar[data-node-index="${selectedNode.index}"][data-has-metrics="true"]`);
+                if (bar) {
+                    this.showEl(bar);
+                    if (appId) {
+                        const escApp = this.esc(appId);
+                        const currentAppMetrics = bar.querySelectorAll(`.app-metrics .metric[data-app-id="${escApp}"]`);
+                        this.hideAll(`.app-metrics .metric:not([data-app-id="${escApp}"])`, bar);
+                        if (currentAppMetrics.length > 0) {
+                            for (let i = 0; i < currentAppMetrics.length; i++) {
+                                this.showEl(currentAppMetrics[i]);
+                            }
+                            this.showAll(".app-metrics", bar);
+                        } else {
+                            this.hideAll(".app-metrics", bar);
+                        }
                     } else {
-                        $bar.find(".app-metrics").hide();
+                        this.hideAll(".app-metrics", bar);
                     }
-                } else {
-                    $bar.find(".app-metrics").hide();
                 }
             }
+        }
+        if (this.metricsViewer && typeof this.metricsViewer.refreshExpandedBars === "function") {
+            this.metricsViewer.refreshExpandedBars();
         }
     }
 
     changeNodeState(node, errorOccurred) {
-        const $indicator = $(`.node.tabs .tabs-title[data-node-index=${node.index}] .indicator`);
-        $indicator.removeClass($indicator.data("icon-connected") + " connected " +
-                           $indicator.data("icon-disconnected") + " disconnected " +
-                           $indicator.data("icon-error") + " error");
+        const indicator = document.querySelector(`.node.tabs .tabs-title[data-node-index="${node.index}"] .indicator`);
+        if (!indicator) return;
+
+        const iconConnected = indicator.dataset.iconConnected || "";
+        const iconDisconnected = indicator.dataset.iconDisconnected || "";
+        const iconError = indicator.dataset.iconError || "";
+
+        const toRemove = ["connected", "disconnected", "error"];
+        if (iconConnected) toRemove.push(...iconConnected.split(/\s+/));
+        if (iconDisconnected) toRemove.push(...iconDisconnected.split(/\s+/));
+        if (iconError) toRemove.push(...iconError.split(/\s+/));
+        for (let i = 0; i < toRemove.length; i++) {
+            if (toRemove[i]) indicator.classList.remove(toRemove[i]);
+        }
+
         const isOffline = (node.status && node.status.toLowerCase() === "offline");
+        let classesToAdd;
         if (errorOccurred) {
-            $indicator.addClass($indicator.data("icon-error") + " error");
+            classesToAdd = [iconError, "error"];
         } else if (!isOffline && node.subscribed && node.alive) {
-            $indicator.addClass($indicator.data("icon-connected") + " connected");
+            classesToAdd = [iconConnected, "connected"];
         } else {
-            $indicator.addClass($indicator.data("icon-disconnected") + " disconnected");
+            classesToAdd = [iconDisconnected, "disconnected"];
+        }
+        for (let i = 0; i < classesToAdd.length; i++) {
+            const cls = classesToAdd[i];
+            if (cls) {
+                cls.split(/\s+/).forEach(c => {
+                    if (c) indicator.classList.add(c);
+                });
+            }
         }
     }
 
@@ -681,14 +748,18 @@ class DashboardBuilder {
         this.currentGroupId = groupId;
 
         this.groups.forEach(group => {
-            const $tabTitle = $(".group.tabs .tabs-title[data-group-id=" + group.id + "]");
+            const tabTitle = document.querySelector(`.group.tabs .tabs-title[data-group-id="${this.esc(group.id)}"]`);
             if (group.id === groupId) {
                 group.active = true;
-                $tabTitle.addClass("active");
-                this.scrollTabIntoView($tabTitle);
+                if (tabTitle) {
+                    tabTitle.classList.add("active");
+                    this.scrollTabIntoView(tabTitle);
+                }
             } else {
                 group.active = false;
-                $tabTitle.removeClass("active");
+                if (tabTitle) {
+                    tabTitle.classList.remove("active");
+                }
             }
         });
 
@@ -701,8 +772,10 @@ class DashboardBuilder {
         }
 
         this.nodes.forEach(node => {
-            const $tab = $(".node.tabs .tabs-title[data-node-index=" + node.index + "]");
-            if (!groupId || node.group === groupId) $tab.show(); else $tab.hide();
+            const tab = document.querySelector(`.node.tabs .tabs-title[data-node-index="${node.index}"]`);
+            if (tab) {
+                tab.style.display = (!groupId || node.group === groupId) ? "" : "none";
+            }
             if (selectedNodeId) {
                 node.active = (node.id === selectedNodeId);
             } else {
@@ -712,8 +785,10 @@ class DashboardBuilder {
 
         // Filter App Tabs
         this.apps.forEach(app => {
-            const $tab = $(".app.tabs .tabs-title[data-app-id=" + app.id + "]");
-            if (!groupId || !app.group || app.group === groupId) $tab.show(); else $tab.hide();
+            const tab = document.querySelector(`.app.tabs .tabs-title[data-app-id="${this.esc(app.id)}"]`);
+            if (tab) {
+                tab.style.display = (!groupId || !app.group || app.group === groupId) ? "" : "none";
+            }
         });
 
         // Select first available app in the new group context
@@ -729,13 +804,15 @@ class DashboardBuilder {
         let exists = false;
         this.apps.forEach(app => {
             if (!appId) appId = app.id;
-            const $tabTitle = $(".app.tabs .tabs-title[data-app-id=" + app.id + "]");
+            const tabTitle = document.querySelector(`.app.tabs .tabs-title[data-app-id="${this.esc(app.id)}"]`);
             if (app.id === appId) {
                 app.active = true;
                 this.showNodeApp(appId);
                 this.resetDateOffsetOptions(appId);
-                $tabTitle.addClass("active");
-                this.scrollTabIntoView($tabTitle);
+                if (tabTitle) {
+                    tabTitle.classList.add("active");
+                    this.scrollTabIntoView(tabTitle);
+                }
                 exists = true;
                 const activeNode = this.nodes.find(n => n.primary) || this.nodes.find(n => n.subscribed);
                 if (activeNode) {
@@ -749,7 +826,9 @@ class DashboardBuilder {
                 }
             } else {
                 app.active = false;
-                $tabTitle.removeClass("active");
+                if (tabTitle) {
+                    tabTitle.classList.remove("active");
+                }
             }
         });
         if (!exists && appId) return this.changeApp();
@@ -764,81 +843,130 @@ class DashboardBuilder {
     updateSpeedOptionsVisibility() {
         const isPolling = this.nodes.some(d => d.endpoint && d.endpoint.mode === "polling") ||
             this.clients.some(c => c && c.constructor.name === "PollingClient");
-        if (isPolling) {
-            $(".speed-options").removeClass("d-none hide").show();
-        } else {
-            $(".speed-options").addClass("d-none").hide();
+        const speedOptions = document.querySelectorAll(".speed-options");
+        for (let i = 0; i < speedOptions.length; i++) {
+            const el = speedOptions[i];
+            if (isPolling) {
+                el.classList.remove("d-none", "hide");
+                el.style.display = "";
+            } else {
+                el.classList.add("d-none");
+                el.style.display = "none";
+            }
         }
     }
 
     initView() {
-        if (this.groups.length) $(".group-bar").show();
+        if (this.groups.length) this.showAll(".group-bar");
         this.updateSpeedOptionsVisibility();
         this.updateDateNavigator();
         this.apps.forEach(app => {
-            const $eventBox = $(`.event-box[data-app-id=${app.id}]`);
-            const $chartsBox = $(`.charts-box[data-app-id=${app.id}]`);
-            if ($eventBox.length && $chartsBox.length && $eventBox.find(".session-box.available").length === 0) {
-                $eventBox.removeClass("col-lg-6").addClass("fixed-layout");
-                $chartsBox.removeClass("col-lg-6").addClass("fixed-layout");
+            const escApp = this.esc(app.id);
+            const eventBoxes = document.querySelectorAll(`.event-box[data-app-id="${escApp}"]`);
+            const chartsBoxes = document.querySelectorAll(`.charts-box[data-app-id="${escApp}"]`);
+            let hasSessionBox = false;
+            for (let i = 0; i < eventBoxes.length; i++) {
+                if (eventBoxes[i].querySelector(".session-box.available")) {
+                    hasSessionBox = true;
+                    break;
+                }
+            }
+            if (eventBoxes.length && chartsBoxes.length && !hasSessionBox) {
+                for (let i = 0; i < eventBoxes.length; i++) {
+                    eventBoxes[i].classList.remove("col-lg-6");
+                    eventBoxes[i].classList.add("fixed-layout");
+                }
+                for (let i = 0; i < chartsBoxes.length; i++) {
+                    chartsBoxes[i].classList.remove("col-lg-6");
+                    chartsBoxes[i].classList.add("fixed-layout");
+                }
             }
         });
     }
 
     bindEvents() {
-        $(".group.tabs .tabs-title.available a").off("click").on("click", (e) => {
-            const groupId = $(e.currentTarget).closest(".tabs-title").data("group-id");
-            this.changeGroup(groupId);
+        if (this.eventsAbortController) {
+            this.eventsAbortController.abort();
+        }
+        this.eventsAbortController = new AbortController();
+        const signal = this.eventsAbortController.signal;
+
+        const onAll = (selector, eventName, handler) => {
+            const els = document.querySelectorAll(selector);
+            for (let i = 0; i < els.length; i++) {
+                els[i].addEventListener(eventName, handler, { signal });
+            }
+        };
+
+        onAll(".group.tabs .tabs-title.available a", "click", (e) => {
+            const tab = e.currentTarget.closest(".tabs-title");
+            if (tab) this.changeGroup(tab.dataset.groupId);
         });
-        $(".node.tabs .tabs-title.available a").off("click").on("click", (e) => {
-            const nodeIndex = $(e.currentTarget).closest(".tabs-title").data("node-index");
-            this.changeNode(nodeIndex);
+        onAll(".node.tabs .tabs-title.available a", "click", (e) => {
+            const tab = e.currentTarget.closest(".tabs-title");
+            if (tab) this.changeNode(Number(tab.dataset.nodeIndex));
         });
-        $(".app.tabs .tabs-title.available a").off("click").on("click", (e) => {
-            const appId = $(e.currentTarget).closest(".tabs-title").data("app-id");
-            this.changeApp(appId);
+        onAll(".app.tabs .tabs-title.available a", "click", (e) => {
+            const tab = e.currentTarget.closest(".tabs-title");
+            if (tab) this.changeApp(tab.dataset.appId);
         });
-        $(".date-unit-options .btn").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const appId = $btn.closest(".charts-box").data("app-id");
-            const period = $btn.data("period") || "live";
+        onAll(".date-unit-options .btn", "click", (e) => {
+            const btn = e.currentTarget;
+            const chartsBox = btn.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
+            const period = btn.dataset.period || "live";
             this.currentPeriod = period;
             this.dateUnit = (period === "live" ? null : period);
 
-            const $chartsBoxes = $(".charts-box.available");
-            $chartsBoxes.find(".date-unit-options .btn").removeClass("on");
-            $chartsBoxes.find(`.date-unit-options .btn[data-period="${period}"]`).addClass("on");
-
+            const chartsBoxes = document.querySelectorAll(".charts-box.available");
+            for (let i = 0; i < chartsBoxes.length; i++) {
+                const box = chartsBoxes[i];
+                const unitBtns = box.querySelectorAll(".date-unit-options .btn");
+                for (let j = 0; j < unitBtns.length; j++) {
+                    unitBtns[j].classList.toggle("on", unitBtns[j].dataset.period === period);
+                }
+                if (period === "live") {
+                    this.showAll(".date-offset-options", box);
+                    this.hideAll(".date-navigator", box);
+                } else {
+                    this.hideAll(".date-offset-options", box);
+                    this.showAll(".date-navigator", box);
+                }
+            }
             if (period === "live") {
-                $chartsBoxes.find(".date-offset-options").show();
-                $chartsBoxes.find(".date-navigator").hide();
                 this.resetDateOffsetOptions(appId);
             } else {
-                $chartsBoxes.find(".date-offset-options").hide();
-                $chartsBoxes.find(".date-navigator").show();
                 this.updateDateNavigator();
             }
             this.viewers.forEach(v => v.updateCanvasWidth());
             Object.values(this.groupViewers).forEach(v => v.updateCanvasWidth());
             this.refreshChartData(appId);
         });
-        $(".date-offset-options .btn").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            if ($btn.hasClass("disabled")) return;
-            const appId = $btn.closest(".charts-box").data("app-id");
-            const offset = $btn.data("offset") || "";
-            const $dateOffsetOptions = $(`.charts-box[data-app-id=${appId}] .date-offset-options`);
-            if (offset === "previous") {
-                $dateOffsetOptions.find(".btn.current").removeClass("disabled");
-            } else if (offset === "current") {
-                $dateOffsetOptions.find(".btn.current").addClass("disabled");
-                $dateOffsetOptions.find(".btn.previous").removeClass("disabled");
+        onAll(".date-offset-options .btn", "click", (e) => {
+            const btn = e.currentTarget;
+            if (btn.classList.contains("disabled")) return;
+            const chartsBox = btn.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
+            const offset = btn.dataset.offset || "";
+            if (appId) {
+                const dateOffsetOptions = document.querySelectorAll(`.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options`);
+                for (let i = 0; i < dateOffsetOptions.length; i++) {
+                    const opt = dateOffsetOptions[i];
+                    const curBtn = opt.querySelector(".btn.current");
+                    const prevBtn = opt.querySelector(".btn.previous");
+                    if (offset === "previous") {
+                        if (curBtn) curBtn.classList.remove("disabled");
+                    } else if (offset === "current") {
+                        if (curBtn) curBtn.classList.add("disabled");
+                        if (prevBtn) prevBtn.classList.remove("disabled");
+                    }
+                }
             }
             this.refreshChartData(appId, offset);
         });
-        $(".date-navigator .btn-prev").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const appId = $btn.closest(".charts-box").data("app-id");
+        onAll(".date-navigator .btn-prev", "click", (e) => {
+            const chartsBox = e.currentTarget.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             if (this.currentPeriod === "day") {
                 this.currentBaseDate = this.currentBaseDate.subtract(1, "day");
             } else if (this.currentPeriod === "week") {
@@ -851,10 +979,11 @@ class DashboardBuilder {
             this.updateDateNavigator();
             this.refreshChartData(appId);
         });
-        $(".date-navigator .btn-next").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            if ($btn.hasClass("disabled")) return;
-            const appId = $btn.closest(".charts-box").data("app-id");
+        onAll(".date-navigator .btn-next", "click", (e) => {
+            const btn = e.currentTarget;
+            if (btn.classList.contains("disabled")) return;
+            const chartsBox = btn.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             if (this.currentPeriod === "day") {
                 this.currentBaseDate = this.currentBaseDate.add(1, "day");
             } else if (this.currentPeriod === "week") {
@@ -867,53 +996,58 @@ class DashboardBuilder {
             this.updateDateNavigator();
             this.refreshChartData(appId);
         });
-        $(".date-navigator .btn-today").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const appId = $btn.closest(".charts-box").data("app-id");
+        onAll(".date-navigator .btn-today", "click", (e) => {
+            const chartsBox = e.currentTarget.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             this.currentBaseDate = dayjs();
             this.updateDateNavigator();
             this.refreshChartData(appId);
         });
-        $(".date-navigator .btn-date").off().on("click", (e) => {
-            const $picker = $(e.currentTarget).find(".date-picker-input");
-            if ($picker.length) {
-                if (typeof $picker[0].showPicker === "function") {
+        onAll(".date-navigator .btn-date", "click", (e) => {
+            const picker = e.currentTarget.querySelector(".date-picker-input");
+            if (picker) {
+                if (typeof picker.showPicker === "function") {
                     try {
-                        $picker[0].showPicker();
+                        picker.showPicker();
                     } catch (err) {
                         // ignore if already open or unsupported (e.g. WebKit bug #261703)
                     }
                 } else {
-                    $picker[0].focus();
+                    picker.focus();
                 }
             }
         });
-        $(".date-navigator .date-picker-input").off().on("change", (e) => {
-            const val = $(e.currentTarget).val();
-            const appId = $(e.currentTarget).closest(".charts-box").data("app-id");
+        onAll(".date-navigator .date-picker-input", "change", (e) => {
+            const input = e.currentTarget;
+            const val = input.value;
+            const chartsBox = input.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             if (val) {
                 this.currentBaseDate = dayjs(val);
                 this.updateDateNavigator();
                 this.refreshChartData(appId);
             }
         });
-        $(".metrics-options .metrics-toggle").off("click").on("click", (e) => {
+        onAll(".metrics-options .metrics-toggle", "click", () => {
             const groupId = this.currentGroupId;
             const currentExpanded = this.isMetricsExpanded(groupId);
             this.metricsExpandedByGroup[groupId] = !currentExpanded;
             this.updateMetricsVisibility();
         });
-        $(".speed-options .btn").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const faster = !$btn.hasClass("on");
-            $(".speed-options .btn").toggleClass("on", faster);
+        onAll(".speed-options .btn", "click", (e) => {
+            const btn = e.currentTarget;
+            const faster = !btn.classList.contains("on");
+            const speedBtns = document.querySelectorAll(".speed-options .btn");
+            for (let i = 0; i < speedBtns.length; i++) {
+                speedBtns[i].classList.toggle("on", faster);
+            }
             [...new Set(this.clients)].forEach(client => {
                 if (client && typeof client.changePollingInterval === "function") {
                     client.changePollingInterval(faster ? 1 : 0);
                 }
             });
         });
-        $(".open-popup").off("click").on("click", (e) => {
+        onAll(".open-popup", "click", () => {
             let url = this.baseUrl + "/appmon/dashboard/popup/" + (this.appsToSubscribe || "");
             if (this.nodeToSubscribe) {
                 url += "?nodeId=" + encodeURIComponent(this.nodeToSubscribe);
@@ -927,189 +1061,295 @@ class DashboardBuilder {
                 popup.focus();
             }
         });
-        $(document).off("click.appmonDashboard", ".session-box .status-panel")
-            .on("click.appmonDashboard", ".session-box .status-panel", function(e) {
-                if ($(e.target).closest(".uptime, .stat-card").length) return;
 
-                const $panel = $(this);
-                const isMobile = $panel.find(".knob-bar").is(":visible");
-                if (!isMobile) return;
+        // Delegated clicks on document
+        document.addEventListener("click", (e) => {
+            const target = e.target;
+            if (!target || typeof target.closest !== "function") return;
 
-                if (!$panel.hasClass("expanded")) {
-                    $panel.addClass("expanded");
-                } else if ($(e.target).closest(".knob-bar").length) {
-                    $panel.removeClass("expanded");
+            const closePopoverBtn = target.closest("#metric-popover .btn-close-popover");
+            if (closePopoverBtn) {
+                e.stopPropagation();
+                this.metricsViewer.hideMetricPopover();
+                return;
+            }
+
+            const toggleChartsBtn = target.closest(".node.metrics-bar .btn-toggle-charts");
+            if (toggleChartsBtn) {
+                e.stopPropagation();
+                const barEl = toggleChartsBtn.closest(".node.metrics-bar");
+                if (barEl) {
+                    this.metricsViewer.toggleBarCharts(barEl);
                 }
-            });
-        $(document).off("click.appmonDashboard", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)")
-            .on("click.appmonDashboard", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)", (e) => {
+                return;
+            }
+
+            const metricItem = target.closest(".metrics-bar .metric.available");
+            if (metricItem) {
+                e.stopPropagation();
+                const nodeIndex = metricItem.dataset.nodeIndex;
+                const exporterKey = metricItem.dataset.exporterKey;
+                const node = (nodeIndex !== undefined) ? this.nodes[Number(nodeIndex)] : null;
+                const nodeId = node ? node.id : null;
+                this.metricsViewer.toggleMetricPopover(exporterKey, metricItem, nodeId);
+                return;
+            }
+
+            if (!target.closest("#metric-popover, .metrics-bar .metric.available")) {
+                this.metricsViewer.hideMetricPopover();
+            }
+
+            const statCard = target.closest(".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)");
+            if (statCard) {
                 e.preventDefault();
                 e.stopPropagation();
-                const $card = $(e.currentTarget);
-                const $sessionBox = $card.closest(".session-box");
-                const groupId = $sessionBox.data("group-id");
-                const nodeIndex = $sessionBox.data("node-index");
+                const sessionBox = statCard.closest(".session-box");
+                if (sessionBox) {
+                    const groupId = sessionBox.dataset.groupId;
+                    const nodeIndex = sessionBox.dataset.nodeIndex;
+                    let viewer = null;
+                    if (groupId && this.groupViewers[groupId]) {
+                        viewer = this.groupViewers[groupId];
+                    } else if (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]) {
+                        viewer = this.viewers[Number(nodeIndex)];
+                    }
+                    if (viewer && typeof viewer.toggleSessionTableView === "function") {
+                        viewer.toggleSessionTableView(sessionBox);
+                    }
+                }
+                return;
+            }
 
-                let viewer = null;
-                if (groupId && this.groupViewers[groupId]) {
-                    viewer = this.groupViewers[groupId];
-                } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                    viewer = this.viewers[nodeIndex];
-                }
-
-                if (viewer && typeof viewer.toggleSessionTableView === "function") {
-                    viewer.toggleSessionTableView($sessionBox);
-                }
-            });
-        $(document).off("keydown.sessionTable.appmonDashboard")
-            .on("keydown.sessionTable.appmonDashboard", (e) => {
-                if (e.key === "Escape") {
-                    $(".session-box.is-table-view").each((_, el) => {
-                        const $box = $(el);
-                        const groupId = $box.data("group-id");
-                        const nodeIndex = $box.data("node-index");
-                        const viewer = (groupId && this.groupViewers[groupId]) || (nodeIndex !== undefined && this.viewers[nodeIndex]);
-                        if (viewer && typeof viewer.closeSessionTableView === "function") {
-                            viewer.closeSessionTableView($box);
-                        }
-                    });
-                }
-            });
-        $(document).off("click.appmonDashboard", ".session-box .status-panel .uptime")
-            .on("click.appmonDashboard", ".session-box .status-panel .uptime", (e) => {
+            const uptimeEl = target.closest(".session-box .status-panel .uptime");
+            if (uptimeEl) {
                 e.preventDefault();
                 this.uptimeMode = (this.uptimeMode === "uptime" ? "since" : "uptime");
                 this.renderUptime();
-            });
-        $(document).off("click.appmonDashboard", ".session-box .session-node-filter .btn")
-            .on("click.appmonDashboard", ".session-box .session-node-filter .btn", (e) => {
-                const $btn = $(e.currentTarget);
-                const $filter = $btn.closest(".session-node-filter");
-                const $sessionBox = $btn.closest(".session-box");
-                const groupId = $sessionBox.data("group-id");
-                const appId = $sessionBox.data("app-id");
-                const eventId = $sessionBox.data("event-id");
-                const nodeId = $btn.attr("data-node-id") || "";
+                return;
+            }
 
-                $filter.find(".btn").removeClass("on");
-                $btn.addClass("on");
+            const filterBtn = target.closest(".session-box .session-node-filter .btn");
+            if (filterBtn) {
+                const filter = filterBtn.closest(".session-node-filter");
+                const sessionBox = filterBtn.closest(".session-box");
+                if (filter && sessionBox) {
+                    const groupId = sessionBox.dataset.groupId;
+                    const appId = sessionBox.dataset.appId;
+                    const eventId = sessionBox.dataset.eventId;
+                    const nodeId = filterBtn.getAttribute("data-node-id") || "";
 
-                if (groupId && this.groupViewers[groupId]) {
-                    this.groupViewers[groupId].setSessionFilter(appId, eventId, nodeId);
+                    const btns = filter.querySelectorAll(".btn");
+                    for (let i = 0; i < btns.length; i++) {
+                        btns[i].classList.remove("on");
+                    }
+                    filterBtn.classList.add("on");
+
+                    if (groupId && this.groupViewers[groupId]) {
+                        this.groupViewers[groupId].setSessionFilter(appId, eventId, nodeId);
+                    }
                 }
-            });
-        $(document).off("click.appmonDashboard", ".session-box ul.sessions li")
-            .on("click.appmonDashboard", ".session-box ul.sessions li", function() {
-                $(this).toggleClass("designated");
-            });
-        $(".console-box .tailing-switch").off("click").on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const $consoleBox = $btn.closest(".console-box");
-            const $console = $consoleBox.find(".console");
-            const nodeIndex = $consoleBox.data("node-index");
-            const groupId = $consoleBox.data("group-id");
-            const isTailing = !!$console.data("tailing");
+                return;
+            }
+
+            const sessionLi = target.closest(".session-box ul.sessions li");
+            if (sessionLi) {
+                sessionLi.classList.toggle("designated");
+                return;
+            }
+
+            const statusPanel = target.closest(".session-box .status-panel");
+            if (statusPanel) {
+                if (target.closest(".uptime, .stat-card")) return;
+                const knobBar = statusPanel.querySelector(".knob-bar");
+                const isMobile = knobBar ? (knobBar.getClientRects().length > 0) : false;
+                if (!isMobile) return;
+
+                if (!statusPanel.classList.contains("expanded")) {
+                    statusPanel.classList.add("expanded");
+                } else if (target.closest(".knob-bar")) {
+                    statusPanel.classList.remove("expanded");
+                }
+            }
+        }, { signal });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                const tableBoxes = document.querySelectorAll(".session-box.is-table-view");
+                for (let i = 0; i < tableBoxes.length; i++) {
+                    const box = tableBoxes[i];
+                    const groupId = box.dataset.groupId;
+                    const nodeIndex = box.dataset.nodeIndex;
+                    const viewer = (groupId && this.groupViewers[groupId]) ||
+                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                    if (viewer && typeof viewer.closeSessionTableView === "function") {
+                        viewer.closeSessionTableView(box);
+                    }
+                }
+                this.metricsViewer.hideMetricPopover();
+            }
+        }, { signal });
+
+        onAll(".console-box .tailing-switch", "click", (e) => {
+            const btn = e.currentTarget;
+            const consoleBox = btn.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            if (!consoleEl) return;
+
+            const nodeIndex = consoleBox.dataset.nodeIndex;
+            const groupId = consoleBox.dataset.groupId;
+            const isTailing = (consoleEl.dataset.tailing === "true");
             const newTailingState = !isTailing;
 
-            $console.data("tailing", newTailingState);
-            $consoleBox.find(".tailing-status").toggleClass("on", newTailingState);
-            $btn.attr("title", newTailingState ? $btn.data("title-on") : $btn.data("title-off"));
+            consoleEl.dataset.tailing = newTailingState ? "true" : "false";
+            const statusEl = consoleBox.querySelector(".tailing-status");
+            if (statusEl) statusEl.classList.toggle("on", newTailingState);
+            btn.setAttribute("title", newTailingState ? (btn.dataset.titleOn || "") : (btn.dataset.titleOff || ""));
 
             if (newTailingState) {
                 if (groupId && this.groupViewers[groupId]) {
-                    this.groupViewers[groupId].refreshConsole($console);
-                } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                    this.viewers[nodeIndex].refreshConsole($console);
+                    this.groupViewers[groupId].refreshConsole(consoleEl);
+                } else if (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]) {
+                    this.viewers[Number(nodeIndex)].refreshConsole(consoleEl);
                 }
             }
         });
-        $(".console-box .pause-switch").off("click").on("click", function() {
-            const $btn = $(this);
-            const $icon = $btn.find(".icon");
-            const $console = $btn.closest(".console-box").find(".console");
-            const isPause = !!$console.data("pause");
+
+        onAll(".console-box .pause-switch", "click", (e) => {
+            const btn = e.currentTarget;
+            const icon = btn.querySelector(".icon");
+            const consoleBox = btn.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            if (!consoleEl) return;
+
+            const isPause = (consoleEl.dataset.pause === "true");
             const newPauseState = !isPause;
 
-            $console.data("pause", newPauseState);
-            $btn.toggleClass("on", newPauseState);
+            consoleEl.dataset.pause = newPauseState ? "true" : "false";
+            btn.classList.toggle("on", newPauseState);
 
             if (newPauseState) {
-                $btn.attr("title", $btn.data("title-resume"));
-                $icon.removeClass($icon.data("icon-pause")).addClass($icon.data("icon-resume"));
+                btn.setAttribute("title", btn.dataset.titleResume || "");
+                if (icon) {
+                    if (icon.dataset.iconPause) icon.classList.remove(icon.dataset.iconPause);
+                    if (icon.dataset.iconResume) icon.classList.add(icon.dataset.iconResume);
+                }
             } else {
-                $btn.attr("title", $btn.data("title-pause"));
-                $icon.removeClass($icon.data("icon-resume")).addClass($icon.data("icon-pause"));
+                btn.setAttribute("title", btn.dataset.titlePause || "");
+                if (icon) {
+                    if (icon.dataset.iconResume) icon.classList.remove(icon.dataset.iconResume);
+                    if (icon.dataset.iconPause) icon.classList.add(icon.dataset.iconPause);
+                }
             }
         });
-        $(".console-box .wide-switch").off("click").on("click", () => {
+
+        onAll(".console-box .wide-switch", "click", () => {
             this.setConsoleWideMode(!this.consoleWideMode);
         });
-        $(".console-box .expand-switch").off("click").on("click", function() {
-            const $btn = $(this);
-            const $icon = $btn.find(".icon");
-            const $consoleBox = $btn.closest(".console-box");
-            const isMaximized = $consoleBox.hasClass("maximized");
+
+        onAll(".console-box .expand-switch", "click", (e) => {
+            const btn = e.currentTarget;
+            const icon = btn.querySelector(".icon");
+            const consoleBox = btn.closest(".console-box");
+            if (!consoleBox) return;
+
+            const isMaximized = consoleBox.classList.contains("maximized");
             const newMaximizedState = !isMaximized;
 
-            $consoleBox.toggleClass("maximized", newMaximizedState);
-            $btn.toggleClass("on", newMaximizedState);
+            consoleBox.classList.toggle("maximized", newMaximizedState);
+            btn.classList.toggle("on", newMaximizedState);
 
+            const wideSwitch = consoleBox.querySelector(".wide-switch");
             if (newMaximizedState) {
-                $btn.attr("title", $btn.data("title-compress"));
-                $icon.removeClass($icon.data("icon-expand")).addClass($icon.data("icon-compress"));
-                $consoleBox.find(".wide-switch").removeClass("d-lg-inline-block").hide();
-                $("body").css("overflow", "hidden");
+                btn.setAttribute("title", btn.dataset.titleCompress || "");
+                if (icon) {
+                    if (icon.dataset.iconExpand) icon.classList.remove(icon.dataset.iconExpand);
+                    if (icon.dataset.iconCompress) icon.classList.add(icon.dataset.iconCompress);
+                }
+                if (wideSwitch) {
+                    wideSwitch.classList.remove("d-lg-inline-block");
+                    wideSwitch.style.display = "none";
+                }
+                document.body.style.overflow = "hidden";
             } else {
-                $btn.attr("title", $btn.data("title-expand"));
-                $icon.removeClass($icon.data("icon-compress")).addClass($icon.data("icon-expand"));
-                $consoleBox.find(".wide-switch").addClass("d-lg-inline-block").css("display", "");
-                $("body").css("overflow", "");
+                btn.setAttribute("title", btn.dataset.titleExpand || "");
+                if (icon) {
+                    if (icon.dataset.iconCompress) icon.classList.remove(icon.dataset.iconCompress);
+                    if (icon.dataset.iconExpand) icon.classList.add(icon.dataset.iconExpand);
+                }
+                if (wideSwitch) {
+                    wideSwitch.classList.add("d-lg-inline-block");
+                    wideSwitch.style.display = "";
+                }
+                document.body.style.overflow = "";
             }
         });
-        $(".console-box .clear-screen").off("click").on("click", (e) => {
-            const $consoleBox = $(e.currentTarget).closest(".console-box");
-            const groupId = $consoleBox.data("group-id");
-            const nodeIndex = $consoleBox.data("node-index");
+
+        onAll(".console-box .clear-screen", "click", (e) => {
+            const consoleBox = e.currentTarget.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            const groupId = consoleBox.dataset.groupId;
+            const nodeIndex = consoleBox.dataset.nodeIndex;
             if (groupId && this.groupViewers[groupId]) {
-                this.groupViewers[groupId].clearConsole($consoleBox.find(".console"));
-            } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                this.viewers[nodeIndex].clearConsole($consoleBox.find(".console"));
+                this.groupViewers[groupId].clearConsole(consoleEl);
+            } else if (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]) {
+                this.viewers[Number(nodeIndex)].clearConsole(consoleEl);
             }
         });
-        $(".console-box .console").off("scroll").on("scroll", (e) => {
-            const $console = $(e.currentTarget);
-            const $consoleBox = $console.closest(".console-box");
-            if ($console.scrollTop() === 0) {
-                $consoleBox.find(".load-previous").fadeIn();
+
+        onAll(".console-box .console", "scroll", (e) => {
+            const consoleEl = e.currentTarget;
+            const consoleBox = consoleEl.closest(".console-box");
+            const loadPrev = consoleBox ? consoleBox.querySelector(".load-previous") : null;
+            if (!loadPrev) return;
+
+            const shouldShow = (consoleEl.scrollTop === 0);
+            const isShown = (loadPrev.dataset.scrollShown !== "false");
+            if (shouldShow === isShown) return;
+
+            loadPrev.dataset.scrollShown = shouldShow ? "true" : "false";
+            if (shouldShow) {
+                loadPrev.style.display = "";
+                if (typeof loadPrev.animate === "function") {
+                    loadPrev.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+                }
             } else {
-                $consoleBox.find(".load-previous").fadeOut();
+                loadPrev.style.display = "none";
             }
-        });
-        $(".console-box .load-previous").off("click").on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const $consoleBox = $btn.closest(".console-box");
-            const $console = $consoleBox.find(".console");
-            const nodeIndex = $consoleBox.data("node-index");
-            const groupId = $consoleBox.data("group-id");
-            const appId = $consoleBox.data("app-id");
-            const logId = $consoleBox.data("log-id");
+        }, { passive: true });
+
+        onAll(".console-box .load-previous", "click", (e) => {
+            const consoleBox = e.currentTarget.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            const nodeIndex = consoleBox.dataset.nodeIndex;
+            const groupId = consoleBox.dataset.groupId;
+            const appId = consoleBox.dataset.appId;
+            const logId = consoleBox.dataset.logId;
 
             if (groupId && this.groupViewers[groupId]) {
-                const loadedLines = this.groupViewers[groupId].prepareToLoadPrevious($console);
+                const loadedLines = this.groupViewers[groupId].prepareToLoadPrevious(consoleEl);
                 const aliveNodes = this.nodes.filter(n => n.group === groupId && n.alive);
                 aliveNodes.forEach(node => {
                     this.clients[node.index].loadPrevious(appId, logId, loadedLines, node.id);
                 });
-            } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                const loadedLines = this.viewers[nodeIndex].prepareToLoadPrevious($console);
-                this.clients[nodeIndex].loadPrevious(appId, logId, loadedLines, this.nodes[nodeIndex].id);
+            } else if (nodeIndex !== undefined) {
+                const idx = Number(nodeIndex);
+                if (this.viewers[idx]) {
+                    const loadedLines = this.viewers[idx].prepareToLoadPrevious(consoleEl);
+                    this.clients[idx].loadPrevious(appId, logId, loadedLines, this.nodes[idx].id);
+                }
             }
         });
-        $(window).off("resize.appmonDashboard").on("resize.appmonDashboard", () => {
+
+        window.addEventListener("resize", () => {
             this.viewers.forEach(v => v.updateCanvasWidth());
             Object.values(this.groupViewers).forEach(v => v.updateCanvasWidth());
-        });
-        $(document).off("visibilitychange.appmonDashboard").on("visibilitychange.appmonDashboard", () => {
+        }, { signal });
+
+        document.addEventListener("visibilitychange", () => {
             if (!document.hidden && !this.destroyed) {
                 this.viewers.forEach(v => {
                     v.resetCurrentActivityCounts();
@@ -1123,34 +1363,7 @@ class DashboardBuilder {
                     }
                 });
             }
-        });
-        $(document).off("click.metricPopover.appmonDashboard", ".metrics-bar .metric.available")
-            .on("click.metricPopover.appmonDashboard", ".metrics-bar .metric.available", (e) => {
-                e.stopPropagation();
-                const $metric = $(e.currentTarget);
-                const nodeIndex = $metric.data("node-index");
-                const exporterKey = $metric.data("exporter-key");
-                const node = (nodeIndex !== undefined) ? this.nodes[nodeIndex] : null;
-                const nodeId = node ? node.id : null;
-                this.metricsViewer.toggleMetricPopover(exporterKey, $metric, nodeId);
-            });
-        $(document).off("click.metricPopoverClose.appmonDashboard", "#metric-popover .btn-close-popover")
-            .on("click.metricPopoverClose.appmonDashboard", "#metric-popover .btn-close-popover", (e) => {
-                e.stopPropagation();
-                this.metricsViewer.hideMetricPopover();
-            });
-        $(document).off("click.metricPopoverOutside.appmonDashboard")
-            .on("click.metricPopoverOutside.appmonDashboard", (e) => {
-                if (!$(e.target).closest("#metric-popover, .metrics-bar .metric.available").length) {
-                    this.metricsViewer.hideMetricPopover();
-                }
-            });
-        $(document).off("keydown.metricPopover.appmonDashboard")
-            .on("keydown.metricPopover.appmonDashboard", (e) => {
-                if (e.key === "Escape") {
-                    this.metricsViewer.hideMetricPopover();
-                }
-            });
+        }, { signal });
     }
 
     formatUptime(startTime) {
@@ -1188,26 +1401,28 @@ class DashboardBuilder {
         return `up ${parts.join(", ")}`;
     }
 
-    renderUptime($uptime, startTime) {
-        const $targets = ($uptime && $uptime.length) ? $uptime : $(".session-box .status-panel .uptime");
+    renderUptime(uptimeEl, startTime) {
+        const unwrapped = uptimeEl && uptimeEl.nodeType ? uptimeEl : (uptimeEl && uptimeEl[0] ? uptimeEl[0] : null);
+        const targets = unwrapped ? [unwrapped] : document.querySelectorAll(".session-box .status-panel .uptime");
         const mode = this.uptimeMode || "uptime";
 
-        $targets.each((_, el) => {
-            const $el = $(el);
-            const time = startTime || $el.attr("data-start-time");
-            if (!time) return;
+        for (let i = 0; i < targets.length; i++) {
+            const el = targets[i];
+            const time = startTime || el.getAttribute("data-start-time");
+            if (!time) continue;
 
             const uptimeStr = this.formatUptime(time);
             const sinceStr = "Since " + dayjs.utc(time).local().format("LLL");
+            const textEl = el.querySelector(".uptime-text");
 
             if (mode === "uptime") {
-                $el.find(".uptime-text").text(uptimeStr);
-                $el.attr("title", `${sinceStr} (Click to toggle)`);
+                if (textEl) textEl.textContent = uptimeStr;
+                el.setAttribute("title", `${sinceStr} (Click to toggle)`);
             } else {
-                $el.find(".uptime-text").text(sinceStr);
-                $el.attr("title", `${uptimeStr} (Click to toggle)`);
+                if (textEl) textEl.textContent = sinceStr;
+                el.setAttribute("title", `${uptimeStr} (Click to toggle)`);
             }
-        });
+        }
 
         if (!this.uptimeTimer && typeof window !== "undefined") {
             this.uptimeTimer = setInterval(() => {
@@ -1240,10 +1455,17 @@ class DashboardBuilder {
             isTodayOrFuture = !this.currentBaseDate.isBefore(now, "year");
         }
 
-        const $boxes = $(".charts-box.available");
-        $boxes.find(".date-navigator .date-label").text(label);
-        $boxes.find(".date-navigator .date-picker-input").val(this.currentBaseDate.format("YYYY-MM-DD"));
-        $boxes.find(".date-navigator .btn-next").toggleClass("disabled", isTodayOrFuture);
+        const dateStr = this.currentBaseDate.format("YYYY-MM-DD");
+        const boxes = document.querySelectorAll(".charts-box.available");
+        for (let i = 0; i < boxes.length; i++) {
+            const box = boxes[i];
+            const dateLabel = box.querySelector(".date-navigator .date-label");
+            if (dateLabel) dateLabel.textContent = label;
+            const datePicker = box.querySelector(".date-navigator .date-picker-input");
+            if (datePicker) datePicker.value = dateStr;
+            const nextBtn = box.querySelector(".date-navigator .btn-next");
+            if (nextBtn) nextBtn.classList.toggle("disabled", isTodayOrFuture);
+        }
     }
 
     getDateUnit() {
@@ -1254,11 +1476,16 @@ class DashboardBuilder {
     }
 
     resetDateOffsetOptions(appId) {
-        const $options = appId
-            ? $(`.charts-box[data-app-id=${appId}] .date-offset-options`)
-            : $(".charts-box.available .date-offset-options");
-        $options.find(".btn.current").addClass("disabled");
-        $options.find(".btn.previous").removeClass("disabled");
+        const selector = appId
+            ? `.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options`
+            : ".charts-box.available .date-offset-options";
+        const options = document.querySelectorAll(selector);
+        for (let i = 0; i < options.length; i++) {
+            const cur = options[i].querySelector(".btn.current");
+            const prev = options[i].querySelector(".btn.previous");
+            if (cur) cur.classList.add("disabled");
+            if (prev) prev.classList.remove("disabled");
+        }
         this.updateDateNavigator();
     }
 
@@ -1297,7 +1524,10 @@ class DashboardBuilder {
             if (maxStartDate) {
                 options.push("dateOffset:" + maxStartDate);
             } else {
-                $(`.charts-box[data-app-id=${appId}] .date-offset-options .btn.previous`).addClass("disabled");
+                const prevBtns = document.querySelectorAll(`.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options .btn.previous`);
+                for (let i = 0; i < prevBtns.length; i++) {
+                    prevBtns[i].classList.add("disabled");
+                }
                 return;
             }
         }
@@ -1371,7 +1601,10 @@ class DashboardBuilder {
             if (maxStartDate) {
                 options.push("dateOffset:" + maxStartDate);
             } else {
-                $(`.charts-box[data-app-id=${appId}] .date-offset-options .btn.previous`).addClass("disabled");
+                const prevBtns = document.querySelectorAll(`.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options .btn.previous`);
+                for (let i = 0; i < prevBtns.length; i++) {
+                    prevBtns[i].classList.add("disabled");
+                }
                 return;
             }
         }
@@ -1452,118 +1685,143 @@ class DashboardBuilder {
 
     showLoadingMessage() {
         this.clearView();
-        $("#appmon-loading-message").show();
+        this.showEl(document.getElementById("appmon-loading-message"));
     }
 
     showEmptyAppMessage() {
         this.clearView();
-        const $emptyBox = $("#appmon-empty-message");
-        if ($emptyBox.length > 0) {
-            $emptyBox.find(".retry-btn").off("click").on("click", () => {
-                $emptyBox.hide();
-                this.rebuild();
-            });
-            $emptyBox.show();
+        const emptyBox = document.getElementById("appmon-empty-message");
+        if (emptyBox) {
+            const retryBtn = emptyBox.querySelector(".retry-btn");
+            if (retryBtn) {
+                retryBtn.onclick = () => {
+                    emptyBox.style.display = "none";
+                    this.rebuild();
+                };
+            }
+            emptyBox.style.display = "";
         }
     }
 
     showPopupModeMessage() {
         this.clearView();
-        const $messageBox = $("#appmon-popup-message");
-        if ($messageBox.length > 0) {
-            $messageBox.find(".resume-here").off("click").on("click", () => {
-                location.reload();
-            });
-            $messageBox.show();
+        const messageBox = document.getElementById("appmon-popup-message");
+        if (messageBox) {
+            const resumeBtn = messageBox.querySelector(".resume-here");
+            if (resumeBtn) {
+                resumeBtn.onclick = () => {
+                    location.reload();
+                };
+            }
+            messageBox.style.display = "";
         }
     }
 
     clearView() {
-        $("#appmon-loading-message").hide();
-        $("#appmon-empty-message").hide();
-        $("#appmon-popup-message").hide();
-        $(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .dashboard-grid").hide();
-        $(".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
-          ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
-          ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available").remove();
-        $(".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
-          ".node.metrics-bar:not(.available), .console-box:not(.available)").hide();
+        this.hideEl(document.getElementById("appmon-loading-message"));
+        this.hideEl(document.getElementById("appmon-empty-message"));
+        this.hideEl(document.getElementById("appmon-popup-message"));
+        this.hideAll(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .dashboard-grid");
+        this.removeAll(
+            ".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
+            ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
+            ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available"
+        );
+        this.hideAll(
+            ".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
+            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .console-box:not(.available)"
+        );
     }
 
     clearConsole(nodeIndex) {
-        $(`.console-box[data-node-index=${nodeIndex}] .console`).each((_, el) => {
+        const consoleEls = document.querySelectorAll(`.console-box[data-node-index="${nodeIndex}"] .console`);
+        for (let i = 0; i < consoleEls.length; i++) {
+            const el = consoleEls[i];
             if (this.viewers[nodeIndex]) {
-                this.viewers[nodeIndex].clearConsole($(el));
+                this.viewers[nodeIndex].clearConsole(el);
             } else {
-                $(el).empty();
+                el.textContent = "";
             }
-        });
+        }
     }
 
     clearSessions(nodeIndex) {
-        $(`.session-box[data-node-index=${nodeIndex}] .sessions`).empty();
+        const sessionsEls = document.querySelectorAll(`.session-box[data-node-index="${nodeIndex}"] .sessions`);
+        for (let i = 0; i < sessionsEls.length; i++) {
+            sessionsEls[i].textContent = "";
+        }
+    }
+
+    applyWideSwitchState(consoleBoxes, isWide) {
+        for (let i = 0; i < consoleBoxes.length; i++) {
+            const box = consoleBoxes[i];
+            box.classList.toggle("col-lg-6", !isWide);
+            box.classList.toggle("col-lg-12", isWide);
+            const switches = box.querySelectorAll(".wide-switch");
+            for (let j = 0; j < switches.length; j++) {
+                const sw = switches[j];
+                sw.classList.toggle("on", isWide);
+                sw.setAttribute("title", isWide ? (sw.dataset.titleNormal || "Half width") : (sw.dataset.titleWide || "Full width"));
+                const icons = sw.querySelectorAll(".icon");
+                for (let k = 0; k < icons.length; k++) {
+                    const ic = icons[k];
+                    if (isWide) {
+                        if (ic.dataset.iconWide) ic.classList.remove(ic.dataset.iconWide);
+                        if (ic.dataset.iconNormal) ic.classList.add(ic.dataset.iconNormal);
+                    } else {
+                        if (ic.dataset.iconNormal) ic.classList.remove(ic.dataset.iconNormal);
+                        if (ic.dataset.iconWide) ic.classList.add(ic.dataset.iconWide);
+                    }
+                }
+            }
+        }
     }
 
     setConsoleWideMode(isWide) {
         this.consoleWideMode = isWide;
         this.apps.forEach(app => {
             if (app.logs && app.logs.length > 1) {
-                const $boxes = $(`.console-box.available[data-app-id=${app.id}]`);
-                $boxes.toggleClass("col-lg-6", !isWide).toggleClass("col-lg-12", isWide);
-                const $switches = $boxes.find(".wide-switch");
-                $switches.toggleClass("on", isWide);
-                if (isWide) {
-                    $switches.attr("title", function() { return $(this).data("title-normal") || "Half width"; })
-                        .find(".icon").each(function() {
-                        const $ic = $(this);
-                        $ic.removeClass($ic.data("icon-wide")).addClass($ic.data("icon-normal"));
-                    });
-                } else {
-                    $switches.attr("title", function() { return $(this).data("title-wide") || "Full width"; })
-                        .find(".icon").each(function() {
-                        const $ic = $(this);
-                        $ic.removeClass($ic.data("icon-normal")).addClass($ic.data("icon-wide"));
-                    });
-                }
+                const boxes = document.querySelectorAll(`.console-box.available[data-app-id="${this.esc(app.id)}"]`);
+                this.applyWideSwitchState(boxes, isWide);
             }
         });
     }
 
     buildView() {
-        $(".node-bar, .app-bar, .app.tabs, .dashboard-grid").show();
+        this.showAll(".node-bar, .app-bar, .app.tabs, .dashboard-grid");
         if (this.groups.length > 0) {
-            $(".group-bar").show();
+            this.showAll(".group-bar");
             this.groups.forEach(group => {
-                const $groupTab = this.addGroupTab(group);
-                const $groupIndicator = $groupTab.find(".indicator");
+                const groupTab = this.addGroupTab(group);
+                const groupIndicator = groupTab ? groupTab.querySelector(".indicator") : null;
                 const groupViewer = this.groupViewers[group.id];
                 if (groupViewer) {
-                    groupViewer.putIndicator$("group", "event", "", $groupIndicator);
+                    groupViewer.putIndicator("group", "event", "", groupIndicator);
                 }
                 this.nodes.forEach(node => {
                     if (node.group === group.id) {
-                        this.viewers[node.index].putIndicator$("group", "event", "", $groupIndicator);
+                        this.viewers[node.index].putIndicator("group", "event", "", groupIndicator);
                     }
                 });
             });
         } else {
-            $(".group-bar").hide();
+            this.hideAll(".group-bar");
         }
 
         this.nodes.forEach(node => {
-            const $nodeTab = this.addNodeTab(node);
-            const $nodeIndicator = $nodeTab.find(".indicator");
+            const nodeTab = this.addNodeTab(node);
+            const nodeIndicator = nodeTab ? nodeTab.querySelector(".indicator") : null;
             this.changeNodeState(node);
-            this.viewers[node.index].putIndicator$("node", "event", node.id, $nodeIndicator);
+            this.viewers[node.index].putIndicator("node", "event", node.id, nodeIndicator);
             if (node.group && this.groupViewers[node.group]) {
-                this.groupViewers[node.group].putIndicator$("node", "event", node.id, $nodeIndicator);
+                this.groupViewers[node.group].putIndicator("node", "event", node.id, nodeIndicator);
             }
             this.addNodeMetricsBar(node);
         });
 
         this.apps.forEach(app => {
-            const $appTab = this.addAppTab(app);
-            const $appIndicator = $appTab.find(".indicator");
+            const appTab = this.addAppTab(app);
+            const appIndicator = appTab ? appTab.querySelector(".indicator") : null;
 
             // Setup Group-level DOM and Viewers for multi-node groups
             this.groups.forEach(group => {
@@ -1571,33 +1829,37 @@ class DashboardBuilder {
                 if (nodesInGroup.length > 1 && (!app.group || app.group === group.id)) {
                     const groupViewer = this.groupViewers[group.id];
                     if (groupViewer) {
-                        groupViewer.putIndicator$("app", "event", app.id, $appIndicator);
+                        groupViewer.putIndicator("app", "event", app.id, appIndicator);
                         if (app.events && app.events.length) {
-                            const $groupEventBox = this.addGroupEventBox(group, app);
+                            const groupEventBox = this.addGroupEventBox(group, app);
                             app.events.forEach(event => {
                                 if (event.id === "activity") {
-                                    const $trackBox = this.addGroupTrackBox($groupEventBox, group, app, event);
-                                    groupViewer.putDisplay$(app.id, event.id, $trackBox);
-                                    groupViewer.putIndicator$(app.id, "event", event.id, $trackBox.find(".activity-status"));
+                                    const trackBox = this.addGroupTrackBox(groupEventBox, group, app, event);
+                                    groupViewer.putDisplay(app.id, event.id, trackBox);
+                                    groupViewer.putIndicator(app.id, "event", event.id, trackBox.querySelector(".activity-status"));
                                 } else if (event.id === "session") {
-                                    groupViewer.putDisplay$(app.id, event.id, this.addGroupSessionBox($groupEventBox, group, app, event));
+                                    groupViewer.putDisplay(app.id, event.id, this.addGroupSessionBox(groupEventBox, group, app, event));
                                 }
                             });
-                            const $groupChartsBox = this.addGroupChartsBox(group, app);
-                            $groupChartsBox.find(".control-bar").find(".date-unit-options .btn.default").text(this.counterPersistInterval + "m");
+                            const groupChartsBox = this.addGroupChartsBox(group, app);
+                            const defaultBtn = groupChartsBox.querySelector(".control-bar .date-unit-options .btn.default");
+                            if (defaultBtn) defaultBtn.textContent = this.counterPersistInterval + "m";
                             app.events.forEach(event => {
                                 if (event.id === "activity" || event.id === "session") {
-                                    groupViewer.putChart$(app.id, event.id, this.addGroupChartBox($groupChartsBox, group, app, event).find(".chart"));
+                                    const chartBox = this.addGroupChartBox(groupChartsBox, group, app, event);
+                                    groupViewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                                 }
                             });
                         }
                         if (app.logs) {
                             app.logs.forEach(logInfo => {
-                                const $groupConsoleBox = this.addGroupConsoleBox(group, app, logInfo);
-                                const $console = $groupConsoleBox.find(".console").data("tailing", true);
-                                $groupConsoleBox.find(".tailing-status").addClass("on");
-                                groupViewer.putConsole$(app.id, logInfo.id, $console);
-                                groupViewer.putIndicator$(app.id, "log", logInfo.id, $groupConsoleBox.find(".status-bar"));
+                                const groupConsoleBox = this.addGroupConsoleBox(group, app, logInfo);
+                                const consoleEl = groupConsoleBox.querySelector(".console");
+                                if (consoleEl) consoleEl.dataset.tailing = "true";
+                                const tailingStatus = groupConsoleBox.querySelector(".tailing-status");
+                                if (tailingStatus) tailingStatus.classList.add("on");
+                                groupViewer.putConsole(app.id, logInfo.id, consoleEl);
+                                groupViewer.putIndicator(app.id, "log", logInfo.id, groupConsoleBox.querySelector(".status-bar"));
                             });
                         }
                     }
@@ -1608,42 +1870,48 @@ class DashboardBuilder {
             this.nodes.forEach(node => {
                 if (!app.group || app.group === node.group) {
                     const viewer = this.viewers[node.index];
-                    viewer.putIndicator$("app", "event", app.id, $appIndicator);
+                    viewer.putIndicator("app", "event", app.id, appIndicator);
                     if (app.metrics && app.metrics.length) {
                         app.metrics.forEach(metric => {
-                            const $metric = metric.heading ?
+                            const metricEl = metric.heading ?
                                 this.addNodeMetric(node, metric) :
                                 this.addAppMetric(node, app, metric);
-                            $metric.data("exporter-key", app.id + ":metric:" + metric.id);
-                            this.metricsViewer.putMetric$(node.id, app.id, metric.id, $metric);
+                            if (metricEl) {
+                                metricEl.dataset.exporterKey = app.id + ":metric:" + metric.id;
+                                this.metricsViewer.putMetric(node.id, app.id, metric.id, metricEl);
+                            }
                         });
                     }
                     if (app.events && app.events.length) {
-                        const $eventBox = this.addEventBox(node, app);
+                        const eventBox = this.addEventBox(node, app);
                         app.events.forEach(event => {
                             if (event.id === "activity") {
-                                const $trackBox = this.addTrackBox($eventBox, node, app, event);
-                                viewer.putDisplay$(app.id, event.id, $trackBox);
-                                viewer.putIndicator$(app.id, "event", event.id, $trackBox.find(".activity-status"));
+                                const trackBox = this.addTrackBox(eventBox, node, app, event);
+                                viewer.putDisplay(app.id, event.id, trackBox);
+                                viewer.putIndicator(app.id, "event", event.id, trackBox.querySelector(".activity-status"));
                             } else if (event.id === "session") {
-                                viewer.putDisplay$(app.id, event.id, this.addSessionBox($eventBox, node, app, event));
+                                viewer.putDisplay(app.id, event.id, this.addSessionBox(eventBox, node, app, event));
                             }
                         });
-                        const $chartsBox = this.addChartsBox(node, app);
-                        $chartsBox.find(".control-bar").find(".date-unit-options .btn.default").text(this.counterPersistInterval + "m");
+                        const chartsBox = this.addChartsBox(node, app);
+                        const defaultBtn = chartsBox.querySelector(".control-bar .date-unit-options .btn.default");
+                        if (defaultBtn) defaultBtn.textContent = this.counterPersistInterval + "m";
                         app.events.forEach(event => {
                             if (event.id === "activity" || event.id === "session") {
-                                viewer.putChart$(app.id, event.id, this.addChartBox($chartsBox, node, app, event).find(".chart"));
+                                const chartBox = this.addChartBox(chartsBox, node, app, event);
+                                viewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                             }
                         });
                     }
                     if (app.logs) {
                         app.logs.forEach(logInfo => {
-                            const $consoleBox = this.addConsoleBox(node, app, logInfo);
-                            const $console = $consoleBox.find(".console").data("tailing", true);
-                            $consoleBox.find(".tailing-status").addClass("on");
-                            viewer.putConsole$(app.id, logInfo.id, $console);
-                            viewer.putIndicator$(app.id, "log", logInfo.id, $consoleBox.find(".status-bar"));
+                            const consoleBox = this.addConsoleBox(node, app, logInfo);
+                            const consoleEl = consoleBox.querySelector(".console");
+                            if (consoleEl) consoleEl.dataset.tailing = "true";
+                            const tailingStatus = consoleBox.querySelector(".tailing-status");
+                            if (tailingStatus) tailingStatus.classList.add("on");
+                            viewer.putConsole(app.id, logInfo.id, consoleEl);
+                            viewer.putIndicator(app.id, "log", logInfo.id, consoleBox.querySelector(".status-bar"));
                         });
                     }
                 }
@@ -1653,207 +1921,377 @@ class DashboardBuilder {
     }
 
     addGroupTab(groupInfo) {
-        const $tabs = $(".group.tabs");
-        const $tab = $tabs.find(".tabs-title").first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "title": groupInfo.description });
-        $tab.find("a .title").text(" " + (groupInfo.title || groupInfo.id) + " ");
-        return $tab.show().appendTo($tabs);
+        const tabs = document.querySelector(".group.tabs");
+        const tab = this.cloneTemplate(".tabs-title", tabs);
+        if (!tab) return null;
+        tab.classList.add("available");
+        this.setAttrs(tab, { "data-group-id": groupInfo.id, "title": groupInfo.description });
+        const titleEl = tab.querySelector("a .title");
+        if (titleEl) titleEl.textContent = " " + (groupInfo.title || groupInfo.id) + " ";
+        tabs.appendChild(tab);
+        this.showEl(tab);
+        return tab;
     }
 
     addNodeTab(nodeInfo) {
-        const $tabs = $(".node.tabs");
-        const $tab = $tabs.find(".tabs-title").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-node-id": nodeInfo.id , "data-group-id": nodeInfo.group });
-        $tab.find("a .title").text(" " + (nodeInfo.title || nodeInfo.id) + " ");
+        const tabs = document.querySelector(".node.tabs");
+        const tab = this.cloneTemplate(".tabs-title", tabs);
+        if (!tab) return null;
+        tab.classList.add("available");
+        this.setAttrs(tab, {
+            "data-node-index": nodeInfo.index,
+            "data-node-id": nodeInfo.id,
+            "data-group-id": nodeInfo.group
+        });
+        const titleEl = tab.querySelector("a .title");
+        if (titleEl) titleEl.textContent = " " + (nodeInfo.title || nodeInfo.id) + " ";
         const nodesInGroup = this.nodes.filter(n => n.group === nodeInfo.group);
-        if (nodesInGroup.length > 1) {
-            $tab.find(".number").text(" " + nodeInfo.nodeNoInGroup);
-        } else {
-            $tab.find(".number").empty();
+        const numEl = tab.querySelector(".number");
+        if (numEl) {
+            numEl.textContent = (nodesInGroup.length > 1) ? (" " + nodeInfo.nodeNoInGroup) : "";
         }
-        return $tab.show().appendTo($tabs);
+        tabs.appendChild(tab);
+        this.showEl(tab);
+        return tab;
     }
 
     addAppTab(appInfo) {
-        const $tabs = $(".app.tabs");
-        const $tab = $tabs.find(".tabs-title").first().hide().clone().addClass("available")
-            .attr({ "data-app-id": appInfo.id, "data-group-id": appInfo.group, "title": appInfo.title });
-        $tab.find("a .title").text(" " + appInfo.title + " ");
-        return $tab.show().appendTo($tabs);
+        const tabs = document.querySelector(".app.tabs");
+        const tab = this.cloneTemplate(".tabs-title", tabs);
+        if (!tab) return null;
+        tab.classList.add("available");
+        this.setAttrs(tab, {
+            "data-app-id": appInfo.id,
+            "data-group-id": appInfo.group,
+            "title": appInfo.title
+        });
+        const titleEl = tab.querySelector("a .title");
+        if (titleEl) titleEl.textContent = " " + appInfo.title + " ";
+        tabs.appendChild(tab);
+        this.showEl(tab);
+        return tab;
     }
 
     addNodeMetricsBar(nodeInfo) {
-        const $bar = $(".node.metrics-bar");
-        const $newBar = $bar.first().hide().clone().addClass("available").attr("data-node-index", nodeInfo.index);
-        $newBar.find(".number").text(" " + nodeInfo.nodeNoInGroup);
-        return $newBar.insertAfter($bar.last());
-    }
+        const bars = document.querySelectorAll(".node.metrics-bar");
+        if (!bars.length) return null;
+        bars[0].style.display = "none";
+        const newBar = bars[0].cloneNode(true);
+        newBar.style.display = "none";
+        newBar.classList.add("available");
+        newBar.classList.remove("charts-expanded");
+        newBar.setAttribute("data-node-index", String(nodeInfo.index));
+        const numEl = newBar.querySelector(".number");
+        if (numEl) numEl.textContent = " " + nodeInfo.nodeNoInGroup;
 
-    addNodeMetric(nodeInfo, metricInfo) {
-        const $bar = $(`.node.metrics-bar[data-node-index=${nodeInfo.index}]`).show();
-        $bar.attr("data-has-metrics", true);
-        const $container = $bar.find(".node-metrics").show();
-        const $metric = $container.find(".metric").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-metric-id": metricInfo.id });
-        $metric.find("dt .name").text(metricInfo.title).attr("title", metricInfo.description);
-        if (metricInfo.unit) {
-            $metric.find(".unit").text(metricInfo.unit);
-        }
-        return $metric.appendTo($container).show();
-    }
-
-    addAppMetric(nodeInfo, appInfo, metricInfo) {
-        const $bar = $(`.node.metrics-bar[data-node-index=${nodeInfo.index}]`).show();
-        $bar.attr("data-has-metrics", true);
-        const $container = $bar.find(".app-metrics").show();
-        const $metric = $container.find(".metric").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-metric-id": metricInfo.id });
-        $metric.find("dt .name").text(metricInfo.title).attr("title", metricInfo.description);
-        if (metricInfo.unit) {
-            $metric.find(".unit").text(metricInfo.unit);
-        }
-        return $metric.appendTo($container).show();
-    }
-
-    addGroupEventBox(groupInfo, appInfo) {
-        const $box = $(".event-box").first().hide().clone().addClass("available group-view")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id });
-        return $box.insertBefore($(".console-box").first());
-    }
-
-    addGroupTrackBox($eventBox, groupInfo, appInfo, eventInfo) {
-        const $track = $eventBox.find(".track-box");
-        return $track.first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .insertAfter($track.last()).show();
-    }
-
-    addGroupSessionBox($eventBox, groupInfo, appInfo, eventInfo) {
-        const $session = $eventBox.find(".session-box");
-        const $newSession = $session.first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-event-id": eventInfo.id });
-
-        const nodesInGroup = this.nodes.filter(n => n.group === groupInfo.id);
-        if (nodesInGroup.length > 1) {
-            const $filter = $newSession.find(".session-node-filter").show();
-            $filter.empty();
-            $(`<button type="button" class="btn btn-node on" data-node-id="">All</button>`).appendTo($filter);
-            nodesInGroup.forEach(node => {
-                const label = node.nodeNoInGroup || node.id;
-                $(`<button type="button" class="btn btn-node" data-node-id="${node.id}" title="${node.id}" style="display: none;">${label}</button>`).appendTo($filter);
-            });
-
-            const sessionsEl = $newSession.find("ul.sessions")[0];
-            if (sessionsEl && window.MutationObserver) {
-                const observer = new MutationObserver(() => {
-                    const groupViewer = this.groupViewers[groupInfo.id];
-                    if (groupViewer) {
-                        groupViewer.updateSessionNodeFilterButtons($newSession);
-                    }
-                });
-                observer.observe(sessionsEl, { childList: true });
-                this.observers.push(observer);
+        let actionsEl = newBar.querySelector(".metrics-bar-actions");
+        if (!actionsEl) {
+            actionsEl = document.createElement("div");
+            actionsEl.className = "metrics-bar-actions";
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-toggle-charts";
+            btn.title = "Expand metric charts";
+            btn.setAttribute("aria-expanded", "false");
+            const icon = document.createElement("i");
+            icon.className = "bi bi-graph-up";
+            btn.appendChild(icon);
+            actionsEl.appendChild(btn);
+            newBar.appendChild(actionsEl);
+        } else {
+            const btn = actionsEl.querySelector(".btn-toggle-charts");
+            if (btn) {
+                btn.classList.remove("on");
+                btn.setAttribute("aria-expanded", "false");
+                btn.setAttribute("title", "Expand metric charts");
             }
         }
 
-        return $newSession.insertAfter($session.last()).show();
+        const panel = newBar.querySelector(".metrics-charts-panel");
+        if (panel) {
+            panel.style.display = "none";
+            panel.textContent = "";
+        }
+
+        return this.insertAfter(newBar, bars[bars.length - 1]);
+    }
+
+    addNodeMetric(nodeInfo, metricInfo) {
+        const bar = document.querySelector(`.node.metrics-bar[data-node-index="${nodeInfo.index}"]`);
+        if (!bar) return null;
+        this.showEl(bar);
+        bar.setAttribute("data-has-metrics", "true");
+        const container = bar.querySelector(".node-metrics");
+        if (!container) return null;
+        this.showEl(container);
+        const metricEl = this.cloneTemplate(".metric", container);
+        if (!metricEl) return null;
+        metricEl.classList.add("available");
+        this.setAttrs(metricEl, {
+            "data-node-index": nodeInfo.index,
+            "data-metric-id": metricInfo.id
+        });
+        const nameEl = metricEl.querySelector("dt .name");
+        if (nameEl) {
+            nameEl.textContent = metricInfo.title || "";
+            if (metricInfo.description !== undefined && metricInfo.description !== null) {
+                nameEl.setAttribute("title", metricInfo.description);
+            }
+        }
+        if (metricInfo.unit) {
+            const unitEl = metricEl.querySelector(".unit");
+            if (unitEl) unitEl.textContent = metricInfo.unit;
+        }
+        container.appendChild(metricEl);
+        this.showEl(metricEl);
+        return metricEl;
+    }
+
+    addAppMetric(nodeInfo, appInfo, metricInfo) {
+        const bar = document.querySelector(`.node.metrics-bar[data-node-index="${nodeInfo.index}"]`);
+        if (!bar) return null;
+        this.showEl(bar);
+        bar.setAttribute("data-has-metrics", "true");
+        const container = bar.querySelector(".app-metrics");
+        if (!container) return null;
+        this.showEl(container);
+        const metricEl = this.cloneTemplate(".metric", container);
+        if (!metricEl) return null;
+        metricEl.classList.add("available");
+        this.setAttrs(metricEl, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-metric-id": metricInfo.id
+        });
+        const nameEl = metricEl.querySelector("dt .name");
+        if (nameEl) {
+            nameEl.textContent = metricInfo.title || "";
+            if (metricInfo.description !== undefined && metricInfo.description !== null) {
+                nameEl.setAttribute("title", metricInfo.description);
+            }
+        }
+        if (metricInfo.unit) {
+            const unitEl = metricEl.querySelector(".unit");
+            if (unitEl) unitEl.textContent = metricInfo.unit;
+        }
+        container.appendChild(metricEl);
+        this.showEl(metricEl);
+        return metricEl;
+    }
+
+    addGroupEventBox(groupInfo, appInfo) {
+        const box = this.cloneTemplate(".event-box");
+        if (!box) return null;
+        box.classList.add("available", "group-view");
+        this.setAttrs(box, { "data-group-id": groupInfo.id, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
+    }
+
+    addGroupTrackBox(eventBox, groupInfo, appInfo, eventInfo) {
+        const tracks = eventBox.querySelectorAll(".track-box");
+        if (!tracks.length) return null;
+        tracks[0].style.display = "none";
+        const newTrack = tracks[0].cloneNode(true);
+        newTrack.classList.add("available");
+        this.setAttrs(newTrack, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        this.insertAfter(newTrack, tracks[tracks.length - 1]);
+        this.showEl(newTrack);
+        return newTrack;
+    }
+
+    addGroupSessionBox(eventBox, groupInfo, appInfo, eventInfo) {
+        const sessions = eventBox.querySelectorAll(".session-box");
+        if (!sessions.length) return null;
+        sessions[0].style.display = "none";
+        const newSession = sessions[0].cloneNode(true);
+        newSession.classList.add("available");
+        this.setAttrs(newSession, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+
+        const nodesInGroup = this.nodes.filter(n => n.group === groupInfo.id);
+        if (nodesInGroup.length > 1) {
+            const filter = newSession.querySelector(".session-node-filter");
+            if (filter) {
+                this.showEl(filter);
+                filter.textContent = "";
+                const allBtn = document.createElement("button");
+                allBtn.type = "button";
+                allBtn.className = "btn btn-node on";
+                allBtn.setAttribute("data-node-id", "");
+                allBtn.textContent = "All";
+                filter.appendChild(allBtn);
+
+                nodesInGroup.forEach(node => {
+                    const label = node.nodeNoInGroup || node.id;
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "btn btn-node";
+                    btn.setAttribute("data-node-id", node.id);
+                    btn.setAttribute("title", node.id);
+                    btn.style.display = "none";
+                    btn.textContent = String(label);
+                    filter.appendChild(btn);
+                });
+            }
+        }
+
+        this.insertAfter(newSession, sessions[sessions.length - 1]);
+        this.showEl(newSession);
+        return newSession;
     }
 
     addGroupChartsBox(groupInfo, appInfo) {
-        return $(".charts-box").first().hide().clone().addClass("available group-view")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id })
-            .insertBefore($(".console-box").first());
+        const box = this.cloneTemplate(".charts-box");
+        if (!box) return null;
+        box.classList.add("available", "group-view");
+        this.setAttrs(box, { "data-group-id": groupInfo.id, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
-    addGroupChartBox($chartsBox, groupInfo, appInfo, eventInfo) {
-        const $chart = $chartsBox.find(".chart-box");
-        return $chart.first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .appendTo($chartsBox).show();
+    addGroupChartBox(chartsBox, groupInfo, appInfo, eventInfo) {
+        const chart = this.cloneTemplate(".chart-box", chartsBox);
+        if (!chart) return null;
+        chart.classList.add("available");
+        this.setAttrs(chart, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        chartsBox.appendChild(chart);
+        this.showEl(chart);
+        return chart;
     }
 
     addGroupConsoleBox(groupInfo, appInfo, logInfo) {
         const isSingle = (appInfo.logs && appInfo.logs.length === 1);
         const isWide = isSingle || this.consoleWideMode;
         const colClass = isWide ? "col-lg-12" : "col-lg-6";
-        const $console = $(".console-box");
-        const $newBox = $console.first().hide().clone().addClass("available group-view " + colClass)
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-log-id": logInfo.id });
-        $newBox.find(".status-bar h4").text(logInfo.file);
+        const consoles = document.querySelectorAll(".console-box");
+        if (!consoles.length) return null;
+        consoles[0].style.display = "none";
+        const newBox = consoles[0].cloneNode(true);
+        newBox.style.display = "none";
+        newBox.classList.add("available", "group-view", colClass);
+        this.setAttrs(newBox, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-log-id": logInfo.id
+        });
+        const h4 = newBox.querySelector(".status-bar h4");
+        if (h4) h4.textContent = logInfo.file;
         if (isSingle) {
-            $newBox.find(".wide-switch").remove();
+            const ws = newBox.querySelector(".wide-switch");
+            if (ws) ws.remove();
         } else if (this.consoleWideMode) {
-            $newBox.find(".wide-switch").addClass("on")
-                .attr("title", function() { return $(this).data("title-normal") || "Half width"; })
-                .find(".icon").each(function() {
-                    const $ic = $(this);
-                    $ic.removeClass($ic.data("icon-wide")).addClass($ic.data("icon-normal"));
-                });
+            this.applyWideSwitchState([newBox], true);
         }
-        return $newBox.insertAfter($console.last());
+        return this.insertAfter(newBox, consoles[consoles.length - 1]);
     }
 
     addEventBox(nodeInfo, appInfo) {
-        const $box = $(".event-box").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id });
-        return $box.insertBefore($(".console-box").first());
+        const box = this.cloneTemplate(".event-box");
+        if (!box) return null;
+        box.classList.add("available");
+        this.setAttrs(box, { "data-node-index": nodeInfo.index, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
-    addTrackBox($eventBox, nodeInfo, appInfo, eventInfo) {
-        const $track = $eventBox.find(".track-box");
-        return $track.first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .insertAfter($track.last()).show();
+    addTrackBox(eventBox, nodeInfo, appInfo, eventInfo) {
+        const tracks = eventBox.querySelectorAll(".track-box");
+        if (!tracks.length) return null;
+        tracks[0].style.display = "none";
+        const newTrack = tracks[0].cloneNode(true);
+        newTrack.classList.add("available");
+        this.setAttrs(newTrack, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        this.insertAfter(newTrack, tracks[tracks.length - 1]);
+        this.showEl(newTrack);
+        return newTrack;
     }
 
-    addSessionBox($eventBox, nodeInfo, appInfo, eventInfo) {
-        const $session = $eventBox.find(".session-box");
-        return $session.first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .insertAfter($session.last()).show();
+    addSessionBox(eventBox, nodeInfo, appInfo, eventInfo) {
+        const sessions = eventBox.querySelectorAll(".session-box");
+        if (!sessions.length) return null;
+        sessions[0].style.display = "none";
+        const newSession = sessions[0].cloneNode(true);
+        newSession.classList.add("available");
+        this.setAttrs(newSession, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        this.insertAfter(newSession, sessions[sessions.length - 1]);
+        this.showEl(newSession);
+        return newSession;
     }
 
     addChartsBox(nodeInfo, appInfo) {
-        return $(".charts-box").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id })
-            .insertBefore($(".console-box").first());
+        const box = this.cloneTemplate(".charts-box");
+        if (!box) return null;
+        box.classList.add("available");
+        this.setAttrs(box, { "data-node-index": nodeInfo.index, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
-    addChartBox($chartsBox, nodeInfo, appInfo, eventInfo) {
-        const $chart = $chartsBox.find(".chart-box");
-        return $chart.first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .appendTo($chartsBox).show();
+    addChartBox(chartsBox, nodeInfo, appInfo, eventInfo) {
+        const chart = this.cloneTemplate(".chart-box", chartsBox);
+        if (!chart) return null;
+        chart.classList.add("available");
+        this.setAttrs(chart, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        chartsBox.appendChild(chart);
+        this.showEl(chart);
+        return chart;
     }
 
     addConsoleBox(nodeInfo, appInfo, logInfo) {
         const isSingle = (appInfo.logs && appInfo.logs.length === 1);
         const isWide = isSingle || this.consoleWideMode;
         const colClass = isWide ? "col-lg-12" : "col-lg-6";
-        const $console = $(".console-box");
-        const $newBox = $console.first().hide().clone().addClass("available " + colClass)
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-log-id": logInfo.id });
-        $newBox.find(".status-bar h4").text(logInfo.file);
+        const consoles = document.querySelectorAll(".console-box");
+        if (!consoles.length) return null;
+        consoles[0].style.display = "none";
+        const newBox = consoles[0].cloneNode(true);
+        newBox.style.display = "none";
+        newBox.classList.add("available", colClass);
+        this.setAttrs(newBox, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-log-id": logInfo.id
+        });
+        const h4 = newBox.querySelector(".status-bar h4");
+        if (h4) h4.textContent = logInfo.file;
         if (isSingle) {
-            $newBox.find(".wide-switch").remove();
+            const ws = newBox.querySelector(".wide-switch");
+            if (ws) ws.remove();
         } else if (this.consoleWideMode) {
-            $newBox.find(".wide-switch").addClass("on")
-                .attr("title", function() { return $(this).data("title-normal") || "Half width"; })
-                .find(".icon").each(function() {
-                    const $ic = $(this);
-                    $ic.removeClass($ic.data("icon-wide")).addClass($ic.data("icon-normal"));
-                });
+            this.applyWideSwitchState([newBox], true);
         }
-        return $newBox.insertAfter($console.last());
+        return this.insertAfter(newBox, consoles[consoles.length - 1]);
     }
 
     destroy() {
         this.destroyed = true;
-        $(document).off(".appmonDashboard");
-        $(window).off(".appmonDashboard");
-        if (this.currentAjax) {
-            this.currentAjax.abort();
-            this.currentAjax = null;
+        if (this.eventsAbortController) {
+            this.eventsAbortController.abort();
+            this.eventsAbortController = null;
+        }
+        if (this.currentFetchController) {
+            this.currentFetchController.abort();
+            this.currentFetchController = null;
         }
         if (this.uptimeTimer) {
             clearInterval(this.uptimeTimer);
@@ -1883,5 +2321,78 @@ class DashboardBuilder {
             this.metricsViewer.clear();
         }
         this.clearView();
+    }
+
+    showEl(el, display = "") {
+        if (!el) return;
+        el.style.display = display;
+        if (!display) {
+            const computed = el.isConnected ? getComputedStyle(el).display : "";
+            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box")))) {
+                el.style.display = "block";
+            }
+        }
+    }
+
+    hideEl(el) {
+        if (el) el.style.display = "none";
+    }
+
+    showAll(selector, root = document, display = "") {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            this.showEl(els[i], display);
+        }
+    }
+
+    hideAll(selector, root = document) {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            els[i].style.display = "none";
+        }
+    }
+
+    removeAll(selector, root = document) {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            els[i].remove();
+        }
+    }
+
+    setAttrs(el, attrs) {
+        if (!el || !attrs) return;
+        for (const key in attrs) {
+            const val = attrs[key];
+            if (val !== undefined && val !== null) {
+                el.setAttribute(key, String(val));
+            }
+        }
+    }
+
+    cloneTemplate(selector, root = document) {
+        const template = root.querySelector(selector);
+        if (!template) return null;
+        template.style.display = "none";
+        const clone = template.cloneNode(true);
+        clone.style.display = "none";
+        return clone;
+    }
+
+    insertAfter(newEl, refEl) {
+        if (newEl && refEl && refEl.parentNode) {
+            refEl.parentNode.insertBefore(newEl, refEl.nextSibling);
+        }
+        return newEl;
+    }
+
+    insertBefore(newEl, refEl) {
+        if (newEl && refEl && refEl.parentNode) {
+            refEl.parentNode.insertBefore(newEl, refEl);
+        }
+        return newEl;
+    }
+
+    esc(val) {
+        return CSS.escape(String(val));
     }
 }

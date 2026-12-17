@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-08
+ * @last-modified 2026-12-17
  */
 
 /* For console-integrated & standalone page-content */
@@ -193,7 +193,7 @@
     background-color: unset;
     width: 100%;
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto 1fr auto;
     align-items: center;
 }
 .node.metrics-bar .node-badge {
@@ -226,6 +226,49 @@
     border-right: 1px solid #ccc;
     background-color: #eff5fa;
 }
+.node.metrics-bar .metrics-bar-actions {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 0 6px;
+    border-right: 1px solid #ccc;
+}
+.node.metrics-bar .btn-toggle-charts {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #64748b;
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 0.85rem;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.node.metrics-bar .btn-toggle-charts:hover {
+    background-color: rgba(0, 0, 0, .06);
+    color: #0f172a;
+}
+.node.metrics-bar .btn-toggle-charts.on {
+    background-color: #e0f2fe;
+    border-color: #bae6fd;
+    color: #0284c7;
+}
+.node.metrics-bar .metrics-charts-panel {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 10px;
+    padding: 10px;
+    background: #f8fafc;
+    border-top: 1px solid #ddd;
+}
 @media screen and (max-width: 768px) {
     .node.metrics-bar .node-metrics,
     .node.metrics-bar .app-metrics {
@@ -243,9 +286,12 @@
     .node.metrics-bar .metric dl dd {
         text-align: right;
     }
+    .node.metrics-bar .metrics-charts-panel {
+        grid-template-columns: 1fr;
+    }
 }
 
-/* Metric Popover */
+/* Metric Popover & Expanded Detail Card */
 .metric-popover {
     position: absolute;
     z-index: 1060;
@@ -258,6 +304,33 @@
     font-size: 12px;
     color: #334155;
 }
+.metric-detail-card {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+    padding: 10px 12px 8px;
+    font-size: 12px;
+    color: #334155;
+    min-width: 0;
+}
+.metric-detail-card.is-app-metric {
+    background: #eff5fa;
+    border-color: #bfd6ea;
+}
+.metric-detail-card.is-app-metric .popover-chart-wrap {
+    background: #ffffff;
+}
+.metric-detail-card.is-app-metric .popover-stats {
+    border-top-color: #d9e6f2;
+}
+.metric-detail-card.is-app-metric .popover-details span {
+    background: #e1ecf6;
+}
+.metric-detail-card.is-app-metric .metric-scope-badge {
+    background: #dbeafe;
+    color: #0369a1;
+}
 .metric-popover .popover-arrow {
     position: absolute;
     top: -6px;
@@ -269,23 +342,39 @@
     border-top: 1px solid #cbd5e1;
     transform: rotate(45deg);
 }
-.metric-popover .popover-header {
+:is(.metric-popover, .metric-detail-card) .popover-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 6px;
+    gap: 6px;
 }
-.metric-popover .popover-title {
+:is(.metric-popover, .metric-detail-card) .popover-title-area {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+:is(.metric-popover, .metric-detail-card) .popover-title {
     font-weight: 700;
     font-size: 13px;
     color: #0f172a;
 }
-.metric-popover .popover-current {
+:is(.metric-popover, .metric-detail-card) .popover-current {
     font-weight: 700;
     font-size: 13px;
     margin-left: 6px;
     color: #0284c7;
     font-variant-numeric: tabular-nums;
+}
+.metric-detail-card .metric-scope-badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #e2e8f0;
+    color: #475569;
+    white-space: nowrap;
 }
 .metric-popover .btn-close-popover {
     background: none;
@@ -301,7 +390,7 @@
 .metric-popover .btn-close-popover:hover {
     color: #475569;
 }
-.metric-popover .popover-chart-wrap {
+:is(.metric-popover, .metric-detail-card) .popover-chart-wrap {
     width: 100%;
     height: 110px;
     position: relative;
@@ -309,37 +398,37 @@
     background: #f8fafc;
     overflow: hidden;
 }
-.metric-popover canvas.popover-chart {
+:is(.metric-popover, .metric-detail-card) canvas.popover-chart {
     width: 100%;
     height: 110px;
     display: block;
 }
-.metric-popover .popover-stats {
+:is(.metric-popover, .metric-detail-card) .popover-stats {
     display: flex;
     justify-content: space-around;
     margin-top: 8px;
     padding-top: 6px;
     border-top: 1px solid #f1f5f9;
 }
-.metric-popover .stat-item {
+:is(.metric-popover, .metric-detail-card) .stat-item {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 1px;
 }
-.metric-popover .stat-label {
+:is(.metric-popover, .metric-detail-card) .stat-label {
     color: #64748b;
     font-size: 10px;
     text-transform: uppercase;
     font-weight: 600;
 }
-.metric-popover .stat-val {
+:is(.metric-popover, .metric-detail-card) .stat-val {
     font-weight: 700;
     font-size: 12px;
     color: #1e293b;
     font-variant-numeric: tabular-nums;
 }
-.metric-popover .popover-details {
+:is(.metric-popover, .metric-detail-card) .popover-details {
     margin-top: 6px;
     font-size: 11px;
     color: #64748b;
@@ -348,12 +437,12 @@
     gap: 8px;
     line-height: 1.4;
 }
-.metric-popover .popover-details span {
+:is(.metric-popover, .metric-detail-card) .popover-details span {
     background: #f1f5f9;
     padding: 1px 6px;
     border-radius: 4px;
 }
-.metric-popover .popover-details strong {
+:is(.metric-popover, .metric-detail-card) .popover-details strong {
     color: #334155;
     margin-right: 3px;
 }

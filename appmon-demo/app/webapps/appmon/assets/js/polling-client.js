@@ -18,13 +18,14 @@
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-11-16
+ * @last-modified 2026-12-17
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
         super(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode);
         this.pendingCommands = [];
         this.pollingTimer = null;
+        this.abortController = null;
         this.stopped = false;
         this.established = false;
 
@@ -51,6 +52,10 @@ class PollingClient extends BaseClient {
         if (this.pollingTimer) {
             clearTimeout(this.pollingTimer);
             this.pollingTimer = null;
+        }
+        if (this.abortController) {
+            this.abortController.abort();
+            this.abortController = null;
         }
     }
 
@@ -80,18 +85,46 @@ class PollingClient extends BaseClient {
         }
     }
 
-    subscribe(nodeId) {
-        $.ajax({
-            url: this.node.endpoint.path + "/appmon/polling/subscribe",
-            type: "post",
-            dataType: "json",
-            data: {
-                nodeId: nodeId,
-                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                nodeToSubscribe: this.nodeToSubscribe,
-                appsToSubscribe: this.appsToSubscribe
+    async postFormJson(url, params, signal) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "Accept": "application/json"
             },
-            success: (data) => {
+            body: params ? params.toString() : undefined,
+            cache: "no-store",
+            signal
+        });
+        if (!response.ok) {
+            throw new Error("HTTP " + response.status);
+        }
+        const text = await response.text();
+        return text ? JSON.parse(text) : null;
+    }
+
+    subscribe(nodeId) {
+        if (this.abortController) {
+            this.abortController.abort();
+        }
+        this.abortController = new AbortController();
+        const signal = this.abortController.signal;
+
+        const params = new URLSearchParams();
+        if (nodeId !== undefined && nodeId !== null) {
+            params.append("nodeId", nodeId);
+        }
+        params.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+        if (this.nodeToSubscribe !== undefined && this.nodeToSubscribe !== null) {
+            params.append("nodeToSubscribe", this.nodeToSubscribe);
+        }
+        if (this.appsToSubscribe !== undefined && this.appsToSubscribe !== null) {
+            params.append("appsToSubscribe", this.appsToSubscribe);
+        }
+
+        this.postFormJson(this.node.endpoint.path + "/appmon/polling/subscribe", params, signal)
+            .then((data) => {
+                if (this.stopped) return;
                 if (data) {
                     if (!data.appsToSubscribe) {
                         console.warn("No verified apps found. Please check the configuration of the backend.");
@@ -105,8 +138,8 @@ class PollingClient extends BaseClient {
                         this.retryTimer = null;
                     }
                     this.retryCount = 0;
-                    this.node.endpoint['mode'] = "polling";
-                    this.node.endpoint['pollingInterval'] = data.pollingInterval;
+                    this.node.endpoint["mode"] = "polling";
+                    this.node.endpoint["pollingInterval"] = data.pollingInterval;
 
                     if (data.nodeId) {
                         this.setConnectedNodeId(data.nodeId);
@@ -129,13 +162,13 @@ class PollingClient extends BaseClient {
                     this.printErrorMessage("Connection failed.");
                     this.reconnect();
                 }
-            },
-            error: (xhr, status, error) => {
+            })
+            .catch((error) => {
+                if (this.stopped || (error && error.name === "AbortError")) return;
                 console.log(this.getConnectedNodeId(), "connection failed", error);
                 this.printErrorMessage("Connection failed.");
                 this.reconnect();
-            }
-        });
+            });
     }
 
     poll() {
@@ -145,14 +178,20 @@ class PollingClient extends BaseClient {
             commands = this.pendingCommands.slice();
             this.pendingCommands.length = 0;
         }
-        $.ajax({
-            url: this.node.endpoint.path + "/appmon/polling/pull",
-            type: "post",
-            cache: false,
-            data: commands ? {
-                "commands[]": commands
-            } : null,
-            success: (data) => {
+        const params = new URLSearchParams();
+        if (commands) {
+            for (let i = 0; i < commands.length; i++) {
+                params.append("commands[]", commands[i]);
+            }
+        }
+        if (this.abortController) {
+            this.abortController.abort();
+        }
+        this.abortController = new AbortController();
+        const signal = this.abortController.signal;
+
+        this.postFormJson(this.node.endpoint.path + "/appmon/polling/pull", commands ? params : null, signal)
+            .then((data) => {
                 if (this.stopped) return;
                 if (data && data.messages) {
                     this.processMessages(data.messages);
@@ -166,18 +205,17 @@ class PollingClient extends BaseClient {
                     this.notifyClosed();
                     this.reconnect();
                 }
-            },
-            error: (xhr, status, error) => {
-                if (this.stopped) return;
+            })
+            .catch((error) => {
                 if (commands && commands.length) {
                     this.pendingCommands.unshift(...commands);
                 }
+                if (this.stopped || (error && error.name === "AbortError")) return;
                 console.log(this.getConnectedNodeId(), "connection lost", error);
                 this.printErrorMessage("Connection lost.");
                 this.notifyClosed();
                 this.reconnect();
-            }
-        });
+            });
     }
 
     immediatePoll() {
@@ -186,12 +224,11 @@ class PollingClient extends BaseClient {
     }
 
     changePollingInterval(speed) {
-        $.ajax({
-            url: this.node.endpoint.path + "/appmon/polling/interval",
-            type: "post",
-            dataType: "json",
-            data: { speed: speed },
-            success: (data) => {
+        const params = new URLSearchParams();
+        params.append("speed", String(speed));
+        this.postFormJson(this.node.endpoint.path + "/appmon/polling/interval", params)
+            .then((data) => {
+                if (this.stopped) return;
                 if (data && data.pollingInterval) {
                     this.node.endpoint.pollingInterval = data.pollingInterval;
                     console.log(this.node.id, "pollingInterval", data.pollingInterval);
@@ -202,11 +239,11 @@ class PollingClient extends BaseClient {
                 } else {
                     console.log(this.node.id, "failed to change polling interval");
                 }
-            },
-            error: (xhr, status, error) => {
+            })
+            .catch((error) => {
+                if (this.stopped) return;
                 console.log(this.node.id, "failed to change polling interval", error);
-            }
-        });
+            });
     }
 
     processMessages(messages) {

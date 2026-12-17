@@ -19,13 +19,17 @@
  * Handles tab visibility to prevent "bullet bursts" when returning to the tab.
  *
  * @version 4.5
- * @last-modified 2026-11-25
+ * @last-modified 2026-12-17
  */
 class TrafficPainter {
+    static LOG10_1001 = Math.log10(1001);
+    static TWO_PI = Math.PI * 2;
+
     constructor(canvas, options = {}) {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
         this.bullets = [];
+        this.hasActiveBullets = false;
         this.animationId = null;
         this.isRunning = false;
         this.finishLineOffset = 0;
@@ -36,6 +40,8 @@ class TrafficPainter {
         this.prismAlpha = 1.0;
         this.currentLeftPrismX = 0;
         this.currentRightPrismX = 0;
+        this.prismLineGrad = null;
+        this.prismLineGradHeight = -1;
         this.blackHole = {
             radius: 14,
             gravityRadius: 140,
@@ -51,8 +57,14 @@ class TrafficPainter {
 
     resize() {
         const rect = this.canvas.getBoundingClientRect();
-        this.canvas.width = rect.width;
-        this.canvas.height = rect.height;
+        const w = Math.floor(rect.width);
+        const h = Math.floor(rect.height);
+        if (this.canvas.width !== w || this.canvas.height !== h) {
+            this.canvas.width = w;
+            this.canvas.height = h;
+            this.prismLineGrad = null;
+            this.prismLineGradHeight = -1;
+        }
         this.updatePrismPositions();
         if (this.bullets.length > 0) {
             const finishLine = this.canvas.width - this.finishLineOffset;
@@ -97,9 +109,8 @@ class TrafficPainter {
         const activityCount = data.activityCount || 0;
         const hasError = !!(data.error);
         const timeIntensity = Math.min(elapsedTime / 5000, 1);
-        const targetMax = 1000;
-        const activityIntensity = activityCount > 0 
-            ? Math.min(Math.log10(activityCount + 1) / Math.log10(targetMax + 1), 1)
+        const activityIntensity = activityCount > 0
+            ? Math.min(Math.log10(activityCount + 1) / TrafficPainter.LOG10_1001, 1)
             : 0;
         
         const initialSize = 3.0;
@@ -145,6 +156,7 @@ class TrafficPainter {
             onArriving: onArriving
         };
         this.bullets.push(bullet);
+        this.hasActiveBullets = true;
 
         if (!this.isRunning) {
             this.start();
@@ -193,7 +205,7 @@ class TrafficPainter {
         // 처음(대기 시)에는 양 끝에 보이고, 총알이 나타나면 유리막을 감춤 (페이드아웃)
         // 충분히 넓은 경우:
         // 총알이 나타나면 양 끝에서 중앙으로 슬라이딩 전개
-        const hasActiveBullets = this.bullets.some(b => !b.arrived);
+        const hasActiveBullets = this.hasActiveBullets;
         const targetProgress = (!isNarrowTrack && hasActiveBullets) ? 1.0 : 0.0;
         const targetAlpha = (isNarrowTrack && hasActiveBullets) ? 0.0 : 1.0;
 
@@ -220,6 +232,7 @@ class TrafficPainter {
         this.updatePrismPositions();
 
         let trappedCount = 0;
+        let nextHasActiveBullets = false;
 
         for (let i = this.bullets.length - 1; i >= 0; i--) {
             const b = this.bullets[i];
@@ -228,9 +241,12 @@ class TrafficPainter {
                 // 비정상 표류 총알 안전 폐기 (10초 이상 미도착 시 강제 종료)
                 if (b.createdAt && now - b.createdAt > 10000) {
                     if (b.onArriving) b.onArriving();
-                    this.bullets.splice(i, 1);
+                    const lastIdx = this.bullets.length - 1;
+                    if (i !== lastIdx) this.bullets[i] = this.bullets[lastIdx];
+                    this.bullets.pop();
                     continue;
                 }
+                nextHasActiveBullets = true;
 
                 if (this.enableBlackHole && finishLine > 120) {
                     if (b.bhStage === 0) {
@@ -342,11 +358,14 @@ class TrafficPainter {
                     b.alpha -= 0.04 * deltaTime;
                     if (b.alpha <= 0) {
                         if (b.onArriving) b.onArriving();
-                        this.bullets.splice(i, 1);
+                        const lastIdx = this.bullets.length - 1;
+                        if (i !== lastIdx) this.bullets[i] = this.bullets[lastIdx];
+                        this.bullets.pop();
                     }
                 }
             }
         }
+        this.hasActiveBullets = nextHasActiveBullets;
 
         if (this.enableBlackHole && finishLine > 120) {
             this.blackHole.trappedCount = trappedCount;
@@ -500,14 +519,18 @@ class TrafficPainter {
         this.ctx.fillRect(px - 3, 6, 6, h - 12);
 
         // 2. 프리즘 크리스탈 엣지 (세로 광선 굴절선)
-        const lineGrad = this.ctx.createLinearGradient(0, 6, 0, h - 6);
-        lineGrad.addColorStop(0, 'rgba(0, 240, 255, 0.0)');
-        lineGrad.addColorStop(0.15, 'rgba(0, 240, 255, 0.45)');
-        lineGrad.addColorStop(0.5, 'rgba(235, 130, 255, 0.85)');
-        lineGrad.addColorStop(0.85, 'rgba(0, 240, 255, 0.45)');
-        lineGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+        if (!this.prismLineGrad || this.prismLineGradHeight !== h) {
+            const lineGrad = this.ctx.createLinearGradient(0, 6, 0, h - 6);
+            lineGrad.addColorStop(0, 'rgba(0, 240, 255, 0.0)');
+            lineGrad.addColorStop(0.15, 'rgba(0, 240, 255, 0.45)');
+            lineGrad.addColorStop(0.5, 'rgba(235, 130, 255, 0.85)');
+            lineGrad.addColorStop(0.85, 'rgba(0, 240, 255, 0.45)');
+            lineGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+            this.prismLineGrad = lineGrad;
+            this.prismLineGradHeight = h;
+        }
 
-        this.ctx.strokeStyle = lineGrad;
+        this.ctx.strokeStyle = this.prismLineGrad;
         this.ctx.lineWidth = 1.5;
         this.ctx.beginPath();
         this.ctx.moveTo(px, 6);
@@ -532,6 +555,7 @@ class TrafficPainter {
 
     clear() {
         this.bullets = [];
+        this.hasActiveBullets = false;
         if (!this.isRunning && (this.prismProgress > 0 || this.prismAlpha < 1.0)) {
             this.start();
         } else {

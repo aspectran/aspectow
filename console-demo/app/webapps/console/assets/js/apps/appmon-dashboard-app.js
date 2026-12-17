@@ -180,6 +180,12 @@ export function mount(container, routeContext) {
                         </dl>
                     </div>
                 </div>
+                <div class="metrics-bar-actions">
+                    <button type="button" class="btn-toggle-charts" title="Expand metric charts" aria-expanded="false">
+                        <i class="bi bi-graph-up"></i>
+                    </button>
+                </div>
+                <div class="metrics-charts-panel" style="display: none;"></div>
             </div>
             <div class="app-bar" style="display: none;">
                 <ul class="app tabs flat nav nav-tabs">

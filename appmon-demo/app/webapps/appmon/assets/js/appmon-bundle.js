@@ -657,13 +657,14 @@ class WebsocketClient extends BaseClient {
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-11-16
+ * @last-modified 2026-12-17
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
         super(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode);
         this.pendingCommands = [];
         this.pollingTimer = null;
+        this.abortController = null;
         this.stopped = false;
         this.established = false;
 
@@ -690,6 +691,10 @@ class PollingClient extends BaseClient {
         if (this.pollingTimer) {
             clearTimeout(this.pollingTimer);
             this.pollingTimer = null;
+        }
+        if (this.abortController) {
+            this.abortController.abort();
+            this.abortController = null;
         }
     }
 
@@ -719,18 +724,46 @@ class PollingClient extends BaseClient {
         }
     }
 
-    subscribe(nodeId) {
-        $.ajax({
-            url: this.node.endpoint.path + "/appmon/polling/subscribe",
-            type: "post",
-            dataType: "json",
-            data: {
-                nodeId: nodeId,
-                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                nodeToSubscribe: this.nodeToSubscribe,
-                appsToSubscribe: this.appsToSubscribe
+    async postFormJson(url, params, signal) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "Accept": "application/json"
             },
-            success: (data) => {
+            body: params ? params.toString() : undefined,
+            cache: "no-store",
+            signal
+        });
+        if (!response.ok) {
+            throw new Error("HTTP " + response.status);
+        }
+        const text = await response.text();
+        return text ? JSON.parse(text) : null;
+    }
+
+    subscribe(nodeId) {
+        if (this.abortController) {
+            this.abortController.abort();
+        }
+        this.abortController = new AbortController();
+        const signal = this.abortController.signal;
+
+        const params = new URLSearchParams();
+        if (nodeId !== undefined && nodeId !== null) {
+            params.append("nodeId", nodeId);
+        }
+        params.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+        if (this.nodeToSubscribe !== undefined && this.nodeToSubscribe !== null) {
+            params.append("nodeToSubscribe", this.nodeToSubscribe);
+        }
+        if (this.appsToSubscribe !== undefined && this.appsToSubscribe !== null) {
+            params.append("appsToSubscribe", this.appsToSubscribe);
+        }
+
+        this.postFormJson(this.node.endpoint.path + "/appmon/polling/subscribe", params, signal)
+            .then((data) => {
+                if (this.stopped) return;
                 if (data) {
                     if (!data.appsToSubscribe) {
                         console.warn("No verified apps found. Please check the configuration of the backend.");
@@ -744,8 +777,8 @@ class PollingClient extends BaseClient {
                         this.retryTimer = null;
                     }
                     this.retryCount = 0;
-                    this.node.endpoint['mode'] = "polling";
-                    this.node.endpoint['pollingInterval'] = data.pollingInterval;
+                    this.node.endpoint["mode"] = "polling";
+                    this.node.endpoint["pollingInterval"] = data.pollingInterval;
 
                     if (data.nodeId) {
                         this.setConnectedNodeId(data.nodeId);
@@ -768,13 +801,13 @@ class PollingClient extends BaseClient {
                     this.printErrorMessage("Connection failed.");
                     this.reconnect();
                 }
-            },
-            error: (xhr, status, error) => {
+            })
+            .catch((error) => {
+                if (this.stopped || (error && error.name === "AbortError")) return;
                 console.log(this.getConnectedNodeId(), "connection failed", error);
                 this.printErrorMessage("Connection failed.");
                 this.reconnect();
-            }
-        });
+            });
     }
 
     poll() {
@@ -784,14 +817,20 @@ class PollingClient extends BaseClient {
             commands = this.pendingCommands.slice();
             this.pendingCommands.length = 0;
         }
-        $.ajax({
-            url: this.node.endpoint.path + "/appmon/polling/pull",
-            type: "post",
-            cache: false,
-            data: commands ? {
-                "commands[]": commands
-            } : null,
-            success: (data) => {
+        const params = new URLSearchParams();
+        if (commands) {
+            for (let i = 0; i < commands.length; i++) {
+                params.append("commands[]", commands[i]);
+            }
+        }
+        if (this.abortController) {
+            this.abortController.abort();
+        }
+        this.abortController = new AbortController();
+        const signal = this.abortController.signal;
+
+        this.postFormJson(this.node.endpoint.path + "/appmon/polling/pull", commands ? params : null, signal)
+            .then((data) => {
                 if (this.stopped) return;
                 if (data && data.messages) {
                     this.processMessages(data.messages);
@@ -805,18 +844,17 @@ class PollingClient extends BaseClient {
                     this.notifyClosed();
                     this.reconnect();
                 }
-            },
-            error: (xhr, status, error) => {
-                if (this.stopped) return;
+            })
+            .catch((error) => {
                 if (commands && commands.length) {
                     this.pendingCommands.unshift(...commands);
                 }
+                if (this.stopped || (error && error.name === "AbortError")) return;
                 console.log(this.getConnectedNodeId(), "connection lost", error);
                 this.printErrorMessage("Connection lost.");
                 this.notifyClosed();
                 this.reconnect();
-            }
-        });
+            });
     }
 
     immediatePoll() {
@@ -825,12 +863,11 @@ class PollingClient extends BaseClient {
     }
 
     changePollingInterval(speed) {
-        $.ajax({
-            url: this.node.endpoint.path + "/appmon/polling/interval",
-            type: "post",
-            dataType: "json",
-            data: { speed: speed },
-            success: (data) => {
+        const params = new URLSearchParams();
+        params.append("speed", String(speed));
+        this.postFormJson(this.node.endpoint.path + "/appmon/polling/interval", params)
+            .then((data) => {
+                if (this.stopped) return;
                 if (data && data.pollingInterval) {
                     this.node.endpoint.pollingInterval = data.pollingInterval;
                     console.log(this.node.id, "pollingInterval", data.pollingInterval);
@@ -841,11 +878,11 @@ class PollingClient extends BaseClient {
                 } else {
                     console.log(this.node.id, "failed to change polling interval");
                 }
-            },
-            error: (xhr, status, error) => {
+            })
+            .catch((error) => {
+                if (this.stopped) return;
                 console.log(this.node.id, "failed to change polling interval", error);
-            }
-        });
+            });
     }
 
     processMessages(messages) {
@@ -945,13 +982,17 @@ class PollingClient extends BaseClient {
  * Handles tab visibility to prevent "bullet bursts" when returning to the tab.
  *
  * @version 4.5
- * @last-modified 2026-11-25
+ * @last-modified 2026-12-17
  */
 class TrafficPainter {
+    static LOG10_1001 = Math.log10(1001);
+    static TWO_PI = Math.PI * 2;
+
     constructor(canvas, options = {}) {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
         this.bullets = [];
+        this.hasActiveBullets = false;
         this.animationId = null;
         this.isRunning = false;
         this.finishLineOffset = 0;
@@ -962,6 +1003,8 @@ class TrafficPainter {
         this.prismAlpha = 1.0;
         this.currentLeftPrismX = 0;
         this.currentRightPrismX = 0;
+        this.prismLineGrad = null;
+        this.prismLineGradHeight = -1;
         this.blackHole = {
             radius: 14,
             gravityRadius: 140,
@@ -977,8 +1020,14 @@ class TrafficPainter {
 
     resize() {
         const rect = this.canvas.getBoundingClientRect();
-        this.canvas.width = rect.width;
-        this.canvas.height = rect.height;
+        const w = Math.floor(rect.width);
+        const h = Math.floor(rect.height);
+        if (this.canvas.width !== w || this.canvas.height !== h) {
+            this.canvas.width = w;
+            this.canvas.height = h;
+            this.prismLineGrad = null;
+            this.prismLineGradHeight = -1;
+        }
         this.updatePrismPositions();
         if (this.bullets.length > 0) {
             const finishLine = this.canvas.width - this.finishLineOffset;
@@ -1023,9 +1072,8 @@ class TrafficPainter {
         const activityCount = data.activityCount || 0;
         const hasError = !!(data.error);
         const timeIntensity = Math.min(elapsedTime / 5000, 1);
-        const targetMax = 1000;
-        const activityIntensity = activityCount > 0 
-            ? Math.min(Math.log10(activityCount + 1) / Math.log10(targetMax + 1), 1)
+        const activityIntensity = activityCount > 0
+            ? Math.min(Math.log10(activityCount + 1) / TrafficPainter.LOG10_1001, 1)
             : 0;
         
         const initialSize = 3.0;
@@ -1071,6 +1119,7 @@ class TrafficPainter {
             onArriving: onArriving
         };
         this.bullets.push(bullet);
+        this.hasActiveBullets = true;
 
         if (!this.isRunning) {
             this.start();
@@ -1119,7 +1168,7 @@ class TrafficPainter {
         // 처음(대기 시)에는 양 끝에 보이고, 총알이 나타나면 유리막을 감춤 (페이드아웃)
         // 충분히 넓은 경우:
         // 총알이 나타나면 양 끝에서 중앙으로 슬라이딩 전개
-        const hasActiveBullets = this.bullets.some(b => !b.arrived);
+        const hasActiveBullets = this.hasActiveBullets;
         const targetProgress = (!isNarrowTrack && hasActiveBullets) ? 1.0 : 0.0;
         const targetAlpha = (isNarrowTrack && hasActiveBullets) ? 0.0 : 1.0;
 
@@ -1146,6 +1195,7 @@ class TrafficPainter {
         this.updatePrismPositions();
 
         let trappedCount = 0;
+        let nextHasActiveBullets = false;
 
         for (let i = this.bullets.length - 1; i >= 0; i--) {
             const b = this.bullets[i];
@@ -1154,9 +1204,12 @@ class TrafficPainter {
                 // 비정상 표류 총알 안전 폐기 (10초 이상 미도착 시 강제 종료)
                 if (b.createdAt && now - b.createdAt > 10000) {
                     if (b.onArriving) b.onArriving();
-                    this.bullets.splice(i, 1);
+                    const lastIdx = this.bullets.length - 1;
+                    if (i !== lastIdx) this.bullets[i] = this.bullets[lastIdx];
+                    this.bullets.pop();
                     continue;
                 }
+                nextHasActiveBullets = true;
 
                 if (this.enableBlackHole && finishLine > 120) {
                     if (b.bhStage === 0) {
@@ -1268,11 +1321,14 @@ class TrafficPainter {
                     b.alpha -= 0.04 * deltaTime;
                     if (b.alpha <= 0) {
                         if (b.onArriving) b.onArriving();
-                        this.bullets.splice(i, 1);
+                        const lastIdx = this.bullets.length - 1;
+                        if (i !== lastIdx) this.bullets[i] = this.bullets[lastIdx];
+                        this.bullets.pop();
                     }
                 }
             }
         }
+        this.hasActiveBullets = nextHasActiveBullets;
 
         if (this.enableBlackHole && finishLine > 120) {
             this.blackHole.trappedCount = trappedCount;
@@ -1426,14 +1482,18 @@ class TrafficPainter {
         this.ctx.fillRect(px - 3, 6, 6, h - 12);
 
         // 2. 프리즘 크리스탈 엣지 (세로 광선 굴절선)
-        const lineGrad = this.ctx.createLinearGradient(0, 6, 0, h - 6);
-        lineGrad.addColorStop(0, 'rgba(0, 240, 255, 0.0)');
-        lineGrad.addColorStop(0.15, 'rgba(0, 240, 255, 0.45)');
-        lineGrad.addColorStop(0.5, 'rgba(235, 130, 255, 0.85)');
-        lineGrad.addColorStop(0.85, 'rgba(0, 240, 255, 0.45)');
-        lineGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+        if (!this.prismLineGrad || this.prismLineGradHeight !== h) {
+            const lineGrad = this.ctx.createLinearGradient(0, 6, 0, h - 6);
+            lineGrad.addColorStop(0, 'rgba(0, 240, 255, 0.0)');
+            lineGrad.addColorStop(0.15, 'rgba(0, 240, 255, 0.45)');
+            lineGrad.addColorStop(0.5, 'rgba(235, 130, 255, 0.85)');
+            lineGrad.addColorStop(0.85, 'rgba(0, 240, 255, 0.45)');
+            lineGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+            this.prismLineGrad = lineGrad;
+            this.prismLineGradHeight = h;
+        }
 
-        this.ctx.strokeStyle = lineGrad;
+        this.ctx.strokeStyle = this.prismLineGrad;
         this.ctx.lineWidth = 1.5;
         this.ctx.beginPath();
         this.ctx.moveTo(px, 6);
@@ -1458,6 +1518,7 @@ class TrafficPainter {
 
     clear() {
         this.bullets = [];
+        this.hasActiveBullets = false;
         if (!this.isRunning && (this.prismProgress > 0 || this.prismAlpha < 1.0)) {
             this.start();
         } else {
@@ -1476,11 +1537,11 @@ class TrafficPainter {
  * Responsible for rendering and updating individual charts using Chart.js.
  *
  * @version 4.5
- * @last-modified 2026-11-04
+ * @last-modified 2026-12-17
  */
 class DashboardChart {
-    constructor($container, eventId) {
-        this.$container = $container;
+    constructor(container, eventId) {
+        this.container = container && container.nodeType ? container : (container && container[0] ? container[0] : null);
         this.eventId = eventId;
         this.chart = null;
         this.dateUnit = null;
@@ -1490,6 +1551,9 @@ class DashboardChart {
         this.selectedXIndex = null;
         this.isTableView = false;
         this.isDropdownOpen = false;
+        this.controlsAbortController = null;
+        this.interactionAbortController = null;
+        this.tableAbortController = null;
     }
 
     isDarkMode() {
@@ -1521,7 +1585,7 @@ class DashboardChart {
     }
 
     getResponsiveFontSize(chartWidth, type = "tick") {
-        const width = chartWidth || (this.$container ? this.$container.width() : 0);
+        const width = chartWidth || (this.container ? this.container.clientWidth : 0);
         if (type === "title") {
             if (width > 0 && width < 450) return 10;
             if (width > 0 && width < 768) return 11;
@@ -1591,89 +1655,126 @@ class DashboardChart {
     }
 
     ensureCanvas() {
-        let $canvas = this.$container.find("canvas");
-        if (!$canvas.length) {
-            $canvas = $("<canvas/>").appendTo(this.$container);
+        if (!this.container) return null;
+        let canvas = this.container.querySelector("canvas");
+        if (!canvas) {
+            canvas = document.createElement("canvas");
+            this.container.appendChild(canvas);
         }
-        $canvas.css("touch-action", "manipulation");
-        return $canvas;
+        canvas.style.touchAction = "manipulation";
+        return canvas;
     }
 
     ensureControls() {
-        let $controls = this.$container.find(".chart-zoom-controls");
-        $controls.find(".btn-zoom-in").off("click").on("click", (e) => {
-            e.stopPropagation();
-            const center = this.getSelectedOrVisibleCenter();
-            this.zoomIn(center);
-        });
-        $controls.find(".btn-zoom-out").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.zoomOut();
-        });
-        $controls.find(".btn-zoom-reset").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.resetZoom();
-        });
+        if (!this.container) return null;
+        if (this.controlsAbortController) {
+            this.controlsAbortController.abort();
+        }
+        this.controlsAbortController = new AbortController();
+        const signal = this.controlsAbortController.signal;
 
-        const $dropdown = $controls.find(".chart-options-dropdown");
-        $dropdown.off(".chartOptions")
-            .on("show.bs.dropdown.chartOptions", () => {
+        const controls = this.container.querySelector(".chart-zoom-controls");
+        if (!controls) return null;
+
+        const btnZoomIn = controls.querySelector(".btn-zoom-in");
+        if (btnZoomIn) {
+            btnZoomIn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const center = this.getSelectedOrVisibleCenter();
+                this.zoomIn(center);
+            }, { signal });
+        }
+        const btnZoomOut = controls.querySelector(".btn-zoom-out");
+        if (btnZoomOut) {
+            btnZoomOut.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.zoomOut();
+            }, { signal });
+        }
+        const btnZoomReset = controls.querySelector(".btn-zoom-reset");
+        if (btnZoomReset) {
+            btnZoomReset.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.resetZoom();
+            }, { signal });
+        }
+
+        const dropdown = controls.querySelector(".chart-options-dropdown");
+        if (dropdown) {
+            dropdown.addEventListener("show.bs.dropdown", () => {
                 this.isDropdownOpen = true;
-                this.$container.addClass("show-controls");
-            })
-            .on("hidden.bs.dropdown.chartOptions", () => {
+                this.container.classList.add("show-controls");
+            }, { signal });
+            dropdown.addEventListener("hidden.bs.dropdown", () => {
                 this.isDropdownOpen = false;
                 if (!this.isZoomed() && !this.isTableView) {
-                    this.$container.removeClass("show-controls");
+                    this.container.classList.remove("show-controls");
                     this.updateControls();
                 }
-            });
+            }, { signal });
+        }
 
         // Fallback only if Bootstrap JS is not available
         if (typeof bootstrap === "undefined" || !bootstrap.Dropdown) {
-            $controls.find(".btn-chart-options").off("click").on("click", (e) => {
-                e.stopPropagation();
-                $controls.find(".dropdown-menu").toggleClass("show");
-            });
+            const btnOptions = controls.querySelector(".btn-chart-options");
+            const menu = controls.querySelector(".dropdown-menu");
+            if (btnOptions && menu) {
+                btnOptions.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    menu.classList.toggle("show");
+                }, { signal });
+            }
         }
 
-        $controls.find(".option-view-table").off("click").on("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeDropdown();
-            this.toggleTableView();
-        });
-        $controls.find(".option-download-csv").off("click").on("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeDropdown();
-            this.downloadCsv();
-        });
-        $controls.find(".option-download-png").off("click").on("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeDropdown();
-            this.downloadPng();
-        });
+        const optViewTable = controls.querySelector(".option-view-table");
+        if (optViewTable) {
+            optViewTable.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closeDropdown();
+                this.toggleTableView();
+            }, { signal });
+        }
+        const optDownloadCsv = controls.querySelector(".option-download-csv");
+        if (optDownloadCsv) {
+            optDownloadCsv.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closeDropdown();
+                this.downloadCsv();
+            }, { signal });
+        }
+        const optDownloadPng = controls.querySelector(".option-download-png");
+        if (optDownloadPng) {
+            optDownloadPng.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closeDropdown();
+                this.downloadPng();
+            }, { signal });
+        }
 
-        return $controls;
+        return controls;
     }
 
     closeDropdown() {
-        const $controls = this.$container.find(".chart-zoom-controls");
-        const $btn = $controls.find(".btn-chart-options");
-        if ($btn.length && typeof bootstrap !== "undefined" && bootstrap.Dropdown) {
-            const instance = bootstrap.Dropdown.getInstance($btn[0]);
+        if (!this.container) return;
+        const controls = this.container.querySelector(".chart-zoom-controls");
+        if (!controls) return;
+        const btn = controls.querySelector(".btn-chart-options");
+        if (btn && typeof bootstrap !== "undefined" && bootstrap.Dropdown) {
+            const instance = bootstrap.Dropdown.getInstance(btn);
             if (instance) instance.hide();
         }
-        $controls.find(".dropdown-menu").removeClass("show");
+        const menu = controls.querySelector(".dropdown-menu");
+        if (menu) menu.classList.remove("show");
     }
 
-    getIndexFromClientX(clientX, $canvas) {
-        if (!this.chart || !this.chart.scales || !this.chart.scales.x || !this.chart.chartArea) {
+    getIndexFromClientX(clientX, canvas) {
+        if (!canvas || !this.chart || !this.chart.scales || !this.chart.scales.x || !this.chart.chartArea) {
             return null;
         }
-        const rect = $canvas[0].getBoundingClientRect();
+        const rect = canvas.getBoundingClientRect();
         const xOffset = clientX - rect.left;
         const chartArea = this.chart.chartArea;
         // Clamp to chartArea so tapping near y-axis or outer padding resolves to edge index
@@ -1698,12 +1799,13 @@ class DashboardChart {
         return null;
     }
 
-    bindInteractionEvents($canvas) {
-        $canvas.off(".chartZoom");
-        if (this.docEventNamespace) {
-            $(document).off(this.docEventNamespace);
+    bindInteractionEvents(canvas) {
+        if (!canvas || !this.container) return;
+        if (this.interactionAbortController) {
+            this.interactionAbortController.abort();
         }
-        this.docEventNamespace = "pointerdown.chartZoom_" + (this.eventId || "chart") + "_" + Math.random().toString(36).substring(2, 7);
+        this.interactionAbortController = new AbortController();
+        const signal = this.interactionAbortController.signal;
 
         let lastTapTime = 0;
         let lastTapX = 0;
@@ -1712,20 +1814,20 @@ class DashboardChart {
         let touchStartY = 0;
         let lastTouchZoomTime = 0;
 
-        $canvas.on("touchstart.chartZoom", (e) => {
-            const touch = e.originalEvent && e.originalEvent.touches ? e.originalEvent.touches[0] : null;
+        canvas.addEventListener("touchstart", (e) => {
+            const touch = e.touches ? e.touches[0] : null;
             if (touch) {
                 touchStartX = touch.clientX;
                 touchStartY = touch.clientY;
             }
-        });
+        }, { passive: true, signal });
 
-        $canvas.on("touchcancel.chartZoom", () => {
+        canvas.addEventListener("touchcancel", () => {
             lastTapTime = 0;
-        });
+        }, { passive: true, signal });
 
-        $canvas.on("touchend.chartZoom", (e) => {
-            const touch = e.originalEvent && e.originalEvent.changedTouches ? e.originalEvent.changedTouches[0] : null;
+        canvas.addEventListener("touchend", (e) => {
+            const touch = e.changedTouches ? e.changedTouches[0] : null;
             if (!touch) return;
 
             // If the finger moved significantly during touch, treat as scroll, not tap
@@ -1740,7 +1842,7 @@ class DashboardChart {
             const dist = Math.hypot(touch.clientX - lastTapX, touch.clientY - lastTapY);
 
             // Record selected point on tap
-            const tappedIndex = this.getIndexFromClientX(touch.clientX, $canvas);
+            const tappedIndex = this.getIndexFromClientX(touch.clientX, canvas);
             if (tappedIndex !== null) {
                 this.selectedXIndex = tappedIndex;
             }
@@ -1753,7 +1855,7 @@ class DashboardChart {
                 if (e.cancelable) {
                     e.preventDefault();
                 }
-                const index = (tappedIndex !== null) ? tappedIndex : this.getIndexFromClientX(touch.clientX, $canvas);
+                const index = (tappedIndex !== null) ? tappedIndex : this.getIndexFromClientX(touch.clientX, canvas);
                 if (index !== null) {
                     this.selectedXIndex = index;
                     this.zoomIn(index);
@@ -1766,67 +1868,65 @@ class DashboardChart {
             lastTapTime = now;
             lastTapX = touch.clientX;
             lastTapY = touch.clientY;
-        });
+        }, { passive: false, signal });
 
-        $canvas.on("click.chartZoom", (e) => {
-            const index = this.getIndexFromClientX(e.clientX, $canvas);
+        canvas.addEventListener("click", (e) => {
+            const index = this.getIndexFromClientX(e.clientX, canvas);
             if (index !== null) {
                 this.selectedXIndex = index;
             }
             this.showControls();
-        });
+        }, { signal });
 
-        $canvas.on("dblclick.chartZoom", (e) => {
+        canvas.addEventListener("dblclick", (e) => {
             // Prevent synthetic dblclick fired shortly after touchend double-tap
             if (Date.now() - lastTouchZoomTime < 600) {
                 return;
             }
-            const index = this.getIndexFromClientX(e.clientX, $canvas);
+            const index = this.getIndexFromClientX(e.clientX, canvas);
             if (index !== null) {
                 this.selectedXIndex = index;
                 this.zoomIn(index);
             }
-        });
+        }, { signal });
 
         // Hide controls on click outside when not zoomed
-        $(document).on(this.docEventNamespace, (e) => {
-            if (!this.$container.is(e.target) && this.$container.has(e.target).length === 0) {
+        document.addEventListener("pointerdown", (e) => {
+            if (this.container && !this.container.contains(e.target)) {
                 this.closeDropdown();
                 if (!this.isZoomed() && !this.isTableView && !this.isDropdownOpen) {
-                    this.$container.removeClass("show-controls");
+                    this.container.classList.remove("show-controls");
                     this.updateControls();
                 }
             }
-        });
+        }, { signal });
     }
 
     showControls() {
-        this.$container.addClass("show-controls");
+        if (!this.container) return;
+        this.container.classList.add("show-controls");
         this.updateControls();
     }
 
     updateControls() {
-        const $controls = this.$container.find(".chart-zoom-controls");
-        if (!$controls.length) return;
+        if (!this.container) return;
+        const controls = this.container.querySelector(".chart-zoom-controls");
+        if (!controls) return;
 
         // Hide chart zoom/options controls completely when in table view
         if (this.isTableView) {
-            $controls.hide();
+            controls.style.display = "none";
             return;
         }
 
         const zoomed = this.isZoomed();
-        const shouldShow = zoomed || this.isDropdownOpen || this.$container.hasClass("show-controls");
-        if (zoomed) {
-            this.$container.addClass("is-zoomed");
-        } else {
-            this.$container.removeClass("is-zoomed");
-        }
+        const shouldShow = zoomed || this.isDropdownOpen || this.container.classList.contains("show-controls");
+        this.container.classList.toggle("is-zoomed", zoomed);
 
         if (shouldShow) {
-            $controls.show();
+            controls.style.display = "inline-flex";
         } else {
-            $controls.hide();
+            controls.style.display = "";
         }
 
         if (this.chart && this.chart.data && this.chart.data.labels) {
@@ -1836,36 +1936,56 @@ class DashboardChart {
             const range = max - min;
             const minRange = Math.min(8, total - 1);
 
-            $controls.find(".btn-zoom-in").prop("disabled", range <= minRange);
-            $controls.find(".btn-zoom-out").prop("disabled", !zoomed);
-            $controls.find(".btn-zoom-reset").prop("disabled", !zoomed);
+            const btnZoomIn = controls.querySelector(".btn-zoom-in");
+            const btnZoomOut = controls.querySelector(".btn-zoom-out");
+            const btnZoomReset = controls.querySelector(".btn-zoom-reset");
+            if (btnZoomIn) btnZoomIn.disabled = (range <= minRange);
+            if (btnZoomOut) btnZoomOut.disabled = !zoomed;
+            if (btnZoomReset) btnZoomReset.disabled = !zoomed;
         }
     }
 
     toggleTableView() {
+        if (!this.container) return;
         this.isTableView = !this.isTableView;
         if (this.isTableView) {
-            this.$container.addClass("is-table-view");
+            this.container.classList.add("is-table-view");
             this.renderTable();
         } else {
-            this.$container.removeClass("is-table-view");
+            this.container.classList.remove("is-table-view");
         }
         this.updateControls();
     }
 
     renderTable() {
-        let $tableWrap = this.$container.find(".chart-table-wrap");
-        if (!$tableWrap.length) {
-            $tableWrap = $('<div class="chart-table-wrap"></div>').appendTo(this.$container);
+        if (!this.container) return;
+        if (this.tableAbortController) {
+            this.tableAbortController.abort();
+        }
+        this.tableAbortController = new AbortController();
+        const signal = this.tableAbortController.signal;
+
+        let tableWrap = this.container.querySelector(".chart-table-wrap");
+        if (!tableWrap) {
+            tableWrap = document.createElement("div");
+            tableWrap.className = "chart-table-wrap";
+            this.container.appendChild(tableWrap);
         }
 
         if (!this.chart || !this.chart.data || !this.chart.data.labels) {
-            $tableWrap.html('<button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button><div class="chart-table-body pt-3"><div class="text-muted p-2 text-center">No data available</div></div>');
-            $tableWrap.find(".btn-close-table").off("click").on("click", (e) => {
-                e.stopPropagation();
-                this.toggleTableView();
-            });
-            setTimeout(() => this.toggleTableView(), 2200);
+            tableWrap.innerHTML = '<button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button><div class="chart-table-body pt-3"><div class="text-muted p-2 text-center">No data available</div></div>';
+            const closeBtn = tableWrap.querySelector(".btn-close-table");
+            if (closeBtn) {
+                closeBtn.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    this.toggleTableView();
+                }, { signal });
+            }
+            setTimeout(() => {
+                if (this.isTableView) {
+                    this.toggleTableView();
+                }
+            }, 2200);
             return;
         }
 
@@ -1895,12 +2015,15 @@ class DashboardChart {
             html += '<td></td></tr>';
         }
         html += '</tbody></table></div>';
-        $tableWrap.html(html);
+        tableWrap.innerHTML = html;
 
-        $tableWrap.find(".btn-close-table").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.toggleTableView();
-        });
+        const closeBtn = tableWrap.querySelector(".btn-close-table");
+        if (closeBtn) {
+            closeBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.toggleTableView();
+            }, { signal });
+        }
     }
 
     formatDateTime(labelStr) {
@@ -1970,8 +2093,8 @@ class DashboardChart {
     }
 
     downloadPng() {
-        if (!this.chart) return;
-        const canvas = this.$container.find("canvas")[0];
+        if (!this.chart || !this.container) return;
+        const canvas = this.container.querySelector("canvas");
         if (!canvas) return;
 
         const isDark = this.isDarkMode();
@@ -2081,16 +2204,19 @@ class DashboardChart {
             delete this.chart.options.scales.x.max;
             this.selectedXIndex = null;
             this.chart.update("none");
-            this.$container.removeClass("is-zoomed show-controls");
+            if (this.container) {
+                this.container.classList.remove("is-zoomed", "show-controls");
+            }
             this.updateControls();
         }
     }
 
     draw(dateUnit, labels, data1, data2) {
         this.destroy();
-        const $canvas = this.ensureCanvas();
+        const canvas = this.ensureCanvas();
+        if (!canvas) return;
         this.ensureControls();
-        this.bindInteractionEvents($canvas);
+        this.bindInteractionEvents(canvas);
 
         let dataLabel1;
         let borderColor1;
@@ -2132,7 +2258,7 @@ class DashboardChart {
         const theme = this.getThemeColors();
         this.observeThemeChange();
 
-        this.chart = new Chart($canvas[0], {
+        this.chart = new Chart(canvas, {
             type: chartType,
             plugins: [
                 {
@@ -2476,20 +2602,32 @@ class DashboardChart {
             this.themeObserver.disconnect();
             this.themeObserver = null;
         }
-        if (this.docEventNamespace) {
-            $(document).off(this.docEventNamespace);
-            this.docEventNamespace = null;
+        if (this.controlsAbortController) {
+            this.controlsAbortController.abort();
+            this.controlsAbortController = null;
+        }
+        if (this.interactionAbortController) {
+            this.interactionAbortController.abort();
+            this.interactionAbortController = null;
+        }
+        if (this.tableAbortController) {
+            this.tableAbortController.abort();
+            this.tableAbortController = null;
         }
         if (this.chart) {
-            const $canvas = this.$container.find("canvas");
-            $canvas.off(".chartZoom");
             this.chart.destroy();
             this.chart = null;
         }
         this.selectedXIndex = null;
         this.isTableView = false;
-        this.$container.removeClass("is-zoomed show-controls is-table-view");
-        this.$container.find(".chart-table-wrap").remove();
+        this.isDropdownOpen = false;
+        if (this.container) {
+            this.container.classList.remove("is-zoomed", "show-controls", "is-table-view");
+            const tableWrap = this.container.querySelector(".chart-table-wrap");
+            if (tableWrap) {
+                tableWrap.remove();
+            }
+        }
         this.updateControls();
     }
 }
@@ -2499,7 +2637,7 @@ class DashboardChart {
  * Responsible for rendering monitoring data, including logs, metrics, and charts.
  *
  * @version 4.5
- * @last-modified 2026-11-25
+ * @last-modified 2026-12-17
  */
 class DashboardViewer {
     constructor(sampleInterval, options = {}) {
@@ -2520,7 +2658,7 @@ class DashboardViewer {
         this.indicators = {};
 
         this.sampleInterval = sampleInterval;
-        this.maxBullets = 500;
+        this.maxBullets = options.maxBullets || 500;
         this.activeBulletCount = 0;
 
         this.activitiesByNode = {};
@@ -2536,9 +2674,17 @@ class DashboardViewer {
         this.rawSessionChartDataByApp = {};
 
         this.maxSessionCards = options.maxSessionCards || 500;
+        this.maxConsoleBuffer = options.maxConsoleBuffer || 5000;
+        this.maxConsoleDomLines = options.maxConsoleDomLines || 10000;
+        this.maxConsoleDomTrimThreshold = this.maxConsoleDomLines + 500;
+
         this.uiFlushFrameId = null;
         this.pendingActivityStatus = {};
+        this.dirtyActivityStatus = new Set();
         this.dirtyCurrentCounts = new Set();
+        this.pendingBlinkIndicators = new Set();
+        this.indicatorLastBlinkAt = new WeakMap();
+        this.indicatorBlinkTimers = new WeakMap();
         this.pendingOverflowArrivals = {};
         this.overflowArrivalTimer = null;
         this.activityStatusDomCache = {};
@@ -2547,6 +2693,16 @@ class DashboardViewer {
         this.sessionSweepTimer = null;
         this.pendingSessionMetaDisplays = new Set();
         this.sessionMetaFlushFrameId = null;
+
+        this.consoleStateByElement = new WeakMap();
+        this.samplingTimerStateByElement = new WeakMap();
+        this.sessionTableAbortByBox = new WeakMap();
+        this.formattedDateCache = new Map();
+    }
+
+    unwrapElement(target) {
+        if (!target) return null;
+        return target.nodeType ? target : (target[0] || null);
     }
 
     onNodeLeft(nodeId) {
@@ -2570,8 +2726,8 @@ class DashboardViewer {
             }
             for (let key in this.displays) {
                 if (key.includes(":event:session")) {
-                    const $display = this.displays[key];
-                    const state = this.getSessionDisplayState($display);
+                    const displayEl = this.displays[key];
+                    const state = this.getSessionDisplayState(displayEl);
                     if (state && state.entries.size > 0) {
                         const toRemove = [];
                         for (const entry of state.entries.values()) {
@@ -2582,12 +2738,17 @@ class DashboardViewer {
                         for (let i = 0; i < toRemove.length; i++) {
                             this.removeSessionEntry(state, toRemove[i]);
                         }
-                    } else {
-                        const $sessions = $display.find("ul.sessions");
-                        $sessions.children(`li[data-node-id='${nodeId}']`).remove();
+                    } else if (displayEl) {
+                        const sessionsEl = displayEl.querySelector("ul.sessions");
+                        if (sessionsEl) {
+                            const items = sessionsEl.querySelectorAll(`li[data-node-id="${CSS.escape(targetNodeId)}"]`);
+                            for (let i = 0; i < items.length; i++) {
+                                items[i].remove();
+                            }
+                        }
                     }
-                    this.updateActiveUserCount($display);
-                    this.updateSessionNodeFilterButtons($display);
+                    this.updateActiveUserCount(displayEl);
+                    this.updateSessionNodeFilterButtons(displayEl);
                 }
             }
         }
@@ -2617,45 +2778,54 @@ class DashboardViewer {
         }
     }
 
-    putDisplay$(appId, eventId, $display) {
+    putDisplay(appId, eventId, displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
         const key = appId + ":event:" + eventId;
-        this.displays[key] = $display;
-        if (eventId === "activity" && $display.hasClass("track-box")) {
-            const canvas = $display.find(".traffic-canvas")[0];
+        this.displays[key] = el;
+        if (eventId === "activity" && el.classList.contains("track-box")) {
+            const canvas = el.querySelector(".traffic-canvas");
             if (canvas) {
                 this.painters[key] = new TrafficPainter(canvas);
             }
         }
     }
 
-    putChart$(appId, eventId, $chart) {
+    putChart(appId, eventId, chartEl) {
+        const el = this.unwrapElement(chartEl);
+        if (!el) return;
         const key = appId + ":data:" + eventId;
-        this.charts[key] = new DashboardChart($chart, eventId);
+        this.charts[key] = new DashboardChart(el, eventId);
     }
 
-    putConsole$(appId, logId, $console) {
+    putConsole(appId, logId, consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
         const key = appId + ":log:" + logId;
-        this.consoles[key] = $console;
+        this.consoles[key] = el;
+        this.getConsoleState(el);
         this.printInitialGroupLogMessage(key);
     }
 
-    putIndicator$(appId, exporterType, exporterName, $indicator) {
-        this.indicators[appId + ":" + exporterType + ":" + exporterName] = $indicator;
+    putIndicator(appId, exporterType, exporterName, indicatorEl) {
+        const el = this.unwrapElement(indicatorEl);
+        if (!el) return;
+        this.indicators[appId + ":" + exporterType + ":" + exporterName] = el;
     }
 
-    getDisplay$(key) {
+    getDisplay(key) {
         return this.displays[key] || null;
     }
 
-    getChart$(key) {
+    getChart(key) {
         return this.charts[key] || null;
     }
 
-    getConsole$(key) {
+    getConsole(key) {
         return this.consoles[key] || null;
     }
 
-    getIndicator$(key) {
+    getIndicator(key) {
         return this.indicators[key] || null;
     }
 
@@ -2676,63 +2846,90 @@ class DashboardViewer {
     clearAllSessions() {
         for (let key in this.displays) {
             if (key.includes(":event:session")) {
-                const $display = this.displays[key];
-                const state = this.getSessionDisplayState($display);
+                const displayEl = this.displays[key];
+                const state = this.getSessionDisplayState(displayEl);
                 if (state) {
                     state.entries.clear();
                     state.tempResidentByIpKey.clear();
+                    state.tempResidentEntries.clear();
+                    state.inactiveEntries.clear();
                     state.dirtyCountEntries.clear();
                     if (state.sessionsEl) {
                         state.sessionsEl.textContent = "";
                     }
-                } else {
-                    $display.find("ul.sessions").empty();
+                } else if (displayEl) {
+                    const sessionsEl = displayEl.querySelector("ul.sessions");
+                    if (sessionsEl) sessionsEl.textContent = "";
                 }
-                this.updateActiveUserCount($display);
+                this.updateActiveUserCount(displayEl);
                 if (this.isGroupView) {
-                    this.updateSessionNodeFilterButtons($display);
+                    this.updateSessionNodeFilterButtons(displayEl);
                 }
-                if ($display.hasClass("is-table-view")) {
-                    this.renderSessionTable($display);
+                if (displayEl && displayEl.classList.contains("is-table-view")) {
+                    this.renderSessionTable(displayEl);
                 }
             }
         }
     }
 
-    refreshConsole($console) {
-        if ($console) {
-            this.appendToConsole($console);
+    getConsoleState(consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return null;
+        let state = this.consoleStateByElement.get(el);
+        if (!state) {
+            state = {
+                el,
+                consoleBoxEl: el.closest(".console-box"),
+                buffer: [],
+                prevBuffer: [],
+                prevAnchor: null,
+                timer: null,
+                prevTimer: null
+            };
+            this.consoleStateByElement.set(el, state);
+        }
+        return state;
+    }
+
+    refreshConsole(consoleEl) {
+        if (consoleEl) {
+            const el = this.unwrapElement(consoleEl);
+            if (el) {
+                this.appendToConsole(el, true);
+            }
         } else {
             for (let key in this.consoles) {
-                if (!this.consoles[key].data("pause")) {
-                    this.appendToConsole(this.consoles[key]);
+                const el = this.consoles[key];
+                if (el && el.dataset.pause !== "true") {
+                    this.appendToConsole(el, true);
                 }
             }
         }
     }
 
-    clearConsole($console) {
-        if ($console) {
-            let timer = $console.data("timer");
-            if (timer) {
-                clearTimeout(timer);
-                $console.removeData("timer");
+    clearConsole(consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
+        const state = this.getConsoleState(el);
+        if (state) {
+            if (state.timer) {
+                clearTimeout(state.timer);
+                state.timer = null;
             }
-            $console.removeData("log-buffer");
-            let prevTimer = $console.data("prev-timer");
-            if (prevTimer) {
-                clearTimeout(prevTimer);
-                $console.removeData("prev-timer");
+            if (state.prevTimer) {
+                clearTimeout(state.prevTimer);
+                state.prevTimer = null;
             }
-            $console.removeData("log-prev-buffer");
-            $console.removeData("prev-anchor");
-            $console.empty();
-            if (this.isGroupView) {
-                for (let key in this.consoles) {
-                    if (this.consoles[key][0] === $console[0]) {
-                        this.printInitialGroupLogMessage(key);
-                        break;
-                    }
+            state.buffer.length = 0;
+            state.prevBuffer.length = 0;
+            state.prevAnchor = null;
+        }
+        el.textContent = "";
+        if (this.isGroupView) {
+            for (let key in this.consoles) {
+                if (this.consoles[key] === el) {
+                    this.printInitialGroupLogMessage(key);
+                    break;
                 }
             }
         }
@@ -2752,12 +2949,10 @@ class DashboardViewer {
         for (let key in this.charts) {
             if (key.startsWith(appId + ":")) {
                 const dashboardChart = this.charts[key];
-                const $chartBox = dashboardChart.$container.closest(".chart-box");
-                const $overlay = $chartBox.find(".loading-overlay");
-                if (isLoading) {
-                    $overlay.css("display", "flex");
-                } else {
-                    $overlay.hide();
+                const chartBox = dashboardChart.container ? dashboardChart.container.closest(".chart-box") : null;
+                const overlay = chartBox ? chartBox.querySelector(".loading-overlay") : null;
+                if (overlay) {
+                    overlay.style.display = isLoading ? "flex" : "none";
                 }
             }
         }
@@ -2769,17 +2964,20 @@ class DashboardViewer {
         }
     }
 
+    pushConsoleBuffer(buffer, item) {
+        buffer.push(item);
+        if (buffer.length >= this.maxConsoleBuffer * 1.5) {
+            buffer.splice(0, buffer.length - this.maxConsoleBuffer);
+        }
+    }
+
     printMessage(message, consoleName) {
         if (consoleName) {
-            const $console = this.getConsole$(consoleName);
-            if ($console) {
-                let buffer = $console.data("log-buffer");
-                if (!buffer) {
-                    buffer = [];
-                    $console.data("log-buffer", buffer);
-                }
-                buffer.push({ html: message, className: "event ellipses" });
-                this.appendToConsole($console);
+            const consoleEl = this.getConsole(consoleName);
+            if (consoleEl) {
+                const state = this.getConsoleState(consoleEl);
+                this.pushConsoleBuffer(state.buffer, { html: message, className: "event ellipses" });
+                this.appendToConsole(consoleEl);
             }
         } else {
             for (let key in this.consoles) {
@@ -2790,15 +2988,11 @@ class DashboardViewer {
 
     printErrorMessage(message, consoleName) {
         if (consoleName || !Object.keys(this.consoles).length) {
-            const $console = this.getConsole$(consoleName);
-            if ($console) {
-                let buffer = $console.data("log-buffer");
-                if (!buffer) {
-                    buffer = [];
-                    $console.data("log-buffer", buffer);
-                }
-                buffer.push({ html: message, className: "event error" });
-                this.appendToConsole($console);
+            const consoleEl = this.getConsole(consoleName);
+            if (consoleEl) {
+                const state = this.getConsoleState(consoleEl);
+                this.pushConsoleBuffer(state.buffer, { html: message, className: "event error" });
+                this.appendToConsole(consoleEl);
             }
         } else {
             for (let key in this.consoles) {
@@ -2807,112 +3001,140 @@ class DashboardViewer {
         }
     }
 
-    prepareToLoadPrevious($console) {
-        if (!$console) return 0;
-        const loadedLines = $console.children("div:not(.event)").length;
+    prepareToLoadPrevious(consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return 0;
+        const loadedLines = el.querySelectorAll(":scope > div:not(.event)").length;
 
-        if ($console.data("tailing")) {
-            $console.data("tailing", false);
-            const $consoleBox = $console.closest(".console-box");
-            const $tailingSwitch = $consoleBox.find(".tailing-switch");
-            $consoleBox.find(".tailing-status").removeClass("on");
-            $tailingSwitch.attr("title", $tailingSwitch.data("title-off"));
+        if (el.dataset.tailing === "true") {
+            el.dataset.tailing = "false";
+            const consoleBox = el.closest(".console-box");
+            if (consoleBox) {
+                const tailingSwitch = consoleBox.querySelector(".tailing-switch");
+                const tailingStatus = consoleBox.querySelector(".tailing-status");
+                if (tailingStatus) tailingStatus.classList.remove("on");
+                if (tailingSwitch) {
+                    tailingSwitch.setAttribute("title", tailingSwitch.dataset.titleOff || "");
+                }
+            }
         }
 
-        const el = $console[0];
-        if (el && el.firstChild) {
-            $console.data("prev-anchor", el.firstChild);
-        } else {
-            $console.removeData("prev-anchor");
-        }
+        const state = this.getConsoleState(el);
+        state.prevAnchor = el.firstChild || null;
 
         return loadedLines;
     }
 
-    appendToConsole($console) {
-        if (!$console) return;
-        if ($console.data("timer")) {
-            return;
+    createConsoleLineElement(item) {
+        const div = document.createElement("div");
+        if (typeof item === "string") {
+            div.textContent = item;
+        } else if (item.nodeId !== undefined) {
+            const badge = document.createElement("span");
+            badge.className = "node-badge";
+            badge.title = item.nodeId;
+            badge.textContent = item.nodeId;
+            div.appendChild(badge);
+            div.appendChild(document.createTextNode(item.text));
+        } else {
+            if (item.html) div.innerHTML = item.html;
+            else div.textContent = item.text || "";
+            if (item.className) div.className = item.className;
         }
-        const timer = setTimeout(() => {
-            $console.removeData("timer");
-            const el = $console[0];
-            if (!el) return;
-
-            // Process Buffered Messages
-            const buffer = $console.data("log-buffer");
-            if (buffer && buffer.length > 0) {
-                if (buffer.length > 10000) {
-                    buffer.splice(0, buffer.length - 10000);
-                }
-                const fragment = document.createDocumentFragment();
-                for (let i = 0; i < buffer.length; i++) {
-                    const item = buffer[i];
-                    const div = document.createElement("div");
-                    if (typeof item === "string") {
-                        div.textContent = item;
-                    } else {
-                        if (item.html) div.innerHTML = item.html;
-                        else div.textContent = item.text;
-                        if (item.className) div.className = item.className;
-                    }
-                    fragment.appendChild(div);
-                }
-                buffer.length = 0;
-                el.appendChild(fragment);
-            }
-
-            // Scroll to bottom if tailing
-            if ($console.data("tailing")) {
-                el.scrollTop = el.scrollHeight;
-            }
-
-            // Truncate old messages
-            if (el.childElementCount > 11000) {
-                while (el.childElementCount > 10000 && el.firstElementChild) {
-                    el.removeChild(el.firstElementChild);
-                }
-            }
-        }, 200);
-        $console.data("timer", timer);
+        return div;
     }
 
-    prependToConsole($console, noAnchoring) {
-        if (!$console) return;
-        let timer = $console.data("prev-timer");
-        if (timer) {
-            clearTimeout(timer);
-        }
-        timer = setTimeout(() => {
-            requestAnimationFrame(() => {
-                const el = $console[0];
-                if (!el) return;
+    flushConsoleBuffer(state) {
+        const el = state.el;
+        const buffer = state.buffer;
+        if (!el || buffer.length === 0) return;
 
-                const buffer = $console.data("log-prev-buffer");
+        if (buffer.length > this.maxConsoleBuffer) {
+            buffer.splice(0, buffer.length - this.maxConsoleBuffer);
+        }
+
+        const fragment = document.createDocumentFragment();
+        for (let i = 0; i < buffer.length; i++) {
+            fragment.appendChild(this.createConsoleLineElement(buffer[i]));
+        }
+        buffer.length = 0;
+        el.appendChild(fragment);
+
+        if (el.childElementCount > this.maxConsoleDomTrimThreshold) {
+            const excess = el.childElementCount - this.maxConsoleDomLines;
+            if (excess > 0 && el.children[excess - 1]) {
+                const range = document.createRange();
+                range.setStartBefore(el.firstElementChild);
+                range.setEndAfter(el.children[excess - 1]);
+                range.deleteContents();
+            }
+        }
+
+        if (el.dataset.tailing === "true") {
+            el.scrollTop = el.scrollHeight;
+        }
+    }
+
+    appendToConsole(consoleEl, forceFlush = false) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
+        const state = this.getConsoleState(el);
+        if (!state) return;
+
+        if (forceFlush) {
+            if (state.timer) {
+                clearTimeout(state.timer);
+                state.timer = null;
+            }
+            if (el.getClientRects().length > 0) {
+                this.flushConsoleBuffer(state);
+            }
+            return;
+        }
+
+        if (state.timer) {
+            return;
+        }
+
+        state.timer = setTimeout(() => {
+            state.timer = null;
+            // Defer DOM insertions and layout reads while console tab/node is hidden
+            if (el.getClientRects().length === 0) {
+                return;
+            }
+            this.flushConsoleBuffer(state);
+        }, 200);
+    }
+
+    prependToConsole(consoleEl, noAnchoring) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
+        const state = this.getConsoleState(el);
+        if (!state) return;
+
+        if (state.prevTimer) {
+            clearTimeout(state.prevTimer);
+        }
+        state.prevTimer = setTimeout(() => {
+            state.prevTimer = null;
+            requestAnimationFrame(() => {
+                const buffer = state.prevBuffer;
                 if (buffer && buffer.length > 0) {
                     const oldScrollHeight = el.scrollHeight;
                     const oldScrollTop = el.scrollTop;
 
                     const fragment = document.createDocumentFragment();
-                    while (buffer.length > 0) {
-                        const item = buffer.shift();
-                        const div = document.createElement("div");
-                        if (typeof item === "string") {
-                            div.textContent = item;
-                        } else {
-                            if (item.html) div.innerHTML = item.html;
-                            else div.textContent = item.text;
-                            if (item.className) div.className = item.className;
-                        }
-                        fragment.appendChild(div);
+                    for (let i = 0; i < buffer.length; i++) {
+                        fragment.appendChild(this.createConsoleLineElement(buffer[i]));
                     }
+                    buffer.length = 0;
 
                     if (noAnchoring) {
                         el.prepend(fragment);
                         el.scrollTop = 0;
-                        $console.removeData("prev-anchor");
+                        state.prevAnchor = null;
                     } else {
-                        const anchor = $console.data("prev-anchor");
+                        const anchor = state.prevAnchor;
                         if (anchor && anchor.parentNode === el) {
                             el.insertBefore(fragment, anchor);
                         } else {
@@ -2923,7 +3145,6 @@ class DashboardViewer {
                 }
             });
         }, 50);
-        $console.data("prev-timer", timer);
     }
 
     processMessage(nodeId, message) {
@@ -2939,10 +3160,10 @@ class DashboardViewer {
         const exporterName = message.substring(idx2 + 1, idx3);
 
         let subType = "";
-        if (exporterType.includes("/")) {
-            const parts = exporterType.split("/");
-            exporterType = parts[0];
-            subType = parts[1];
+        const slashIdx = exporterType.indexOf("/");
+        if (slashIdx !== -1) {
+            subType = exporterType.substring(slashIdx + 1);
+            exporterType = exporterType.substring(0, slashIdx);
         }
 
         const exporterKey = appId + ":" + exporterType + ":" + exporterName;
@@ -2975,56 +3196,39 @@ class DashboardViewer {
 
     processLogMessage(nodeId, appId, exporterType, logId, exporterKey, messageContent, subType) {
         this.indicate(nodeId, appId, exporterType, logId);
-        const $console = this.getConsole$(exporterKey);
-        if ($console) {
-            const formatLine = (line) => {
-                if (this.isGroupView && nodeId) {
-                    const safeNodeId = String(nodeId).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                    const safeLine = String(line).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                    return { html: `<span class="node-badge" title="${safeNodeId}">${safeNodeId}</span>` + safeLine };
-                }
-                return line;
-            };
+        const consoleEl = this.getConsole(exporterKey);
+        if (!consoleEl) return;
 
-            if (subType === "p") {
-                if (messageContent) {
-                    const lines = messageContent.split("\n");
-                    let prevBuffer = $console.data("log-prev-buffer");
-                    if (!prevBuffer) {
-                        prevBuffer = [];
-                        $console.data("log-prev-buffer", prevBuffer);
-                    }
-                    for (let i = 0; i < lines.length; i++) {
-                        prevBuffer.push(formatLine(lines[i]));
-                    }
-                    this.prependToConsole($console);
-                } else {
-                    let prevBuffer = $console.data("log-prev-buffer");
-                    if (!prevBuffer) {
-                        prevBuffer = [];
-                        $console.data("log-prev-buffer", prevBuffer);
-                    }
-                    const msg = (this.isGroupView && nodeId ? `[${nodeId}] ` : "") + "No more logs to load.";
-                    prevBuffer.push({ html: msg, className: "event ellipses" });
-                    this.prependToConsole($console, true);
-                    $console.closest(".console-box").find(".load-previous").hide();
+        const state = this.getConsoleState(consoleEl);
+        const isGroupWithNode = (this.isGroupView && nodeId);
+        const nodeLabel = isGroupWithNode ? String(nodeId) : null;
+
+        if (subType === "p") {
+            if (messageContent) {
+                const lines = messageContent.split("\n");
+                for (let i = 0; i < lines.length; i++) {
+                    state.prevBuffer.push(isGroupWithNode ? { nodeId: nodeLabel, text: lines[i] } : lines[i]);
                 }
-            } else if (!$console.data("pause")) {
-                let buffer = $console.data("log-buffer");
-                if (!buffer) {
-                    buffer = [];
-                    $console.data("log-buffer", buffer);
+                this.prependToConsole(consoleEl);
+            } else {
+                const msg = (isGroupWithNode ? `[${nodeLabel}] ` : "") + "No more logs to load.";
+                state.prevBuffer.push({ html: this.escapeHtml(msg), className: "event ellipses" });
+                this.prependToConsole(consoleEl, true);
+                if (state.consoleBoxEl) {
+                    const loadPrevBtn = state.consoleBoxEl.querySelector(".load-previous");
+                    if (loadPrevBtn) loadPrevBtn.style.display = "none";
                 }
-                if (messageContent.includes("\n")) {
-                    const lines = messageContent.split("\n");
-                    for (let i = 0; i < lines.length; i++) {
-                        buffer.push(formatLine(lines[i]));
-                    }
-                } else {
-                    buffer.push(formatLine(messageContent));
-                }
-                this.appendToConsole($console);
             }
+        } else if (consoleEl.dataset.pause !== "true") {
+            if (messageContent.includes("\n")) {
+                const lines = messageContent.split("\n");
+                for (let i = 0; i < lines.length; i++) {
+                    this.pushConsoleBuffer(state.buffer, isGroupWithNode ? { nodeId: nodeLabel, text: lines[i] } : lines[i]);
+                }
+            } else {
+                this.pushConsoleBuffer(state.buffer, isGroupWithNode ? { nodeId: nodeLabel, text: messageContent } : messageContent);
+            }
+            this.appendToConsole(consoleEl);
         }
     }
 
@@ -3033,41 +3237,39 @@ class DashboardViewer {
             case "activity":
                 this.indicate(nodeId, appId, exporterType, eventId);
                 if (eventData.activities) {
-                    let activities = eventData.activities;
                     if (this.isGroupView && nodeId) {
                         if (!this.activitiesByNode[exporterKey]) {
                             this.activitiesByNode[exporterKey] = {};
                         }
-                        this.activitiesByNode[exporterKey][nodeId] = activities;
-                        activities = this.aggregateActivities(exporterKey);
+                        this.activitiesByNode[exporterKey][nodeId] = eventData.activities;
+                        this.dirtyActivityStatus.add(exporterKey);
+                    } else {
+                        this.pendingActivityStatus[exporterKey] = eventData.activities;
                     }
-                    this.pendingActivityStatus[exporterKey] = activities;
                     this.scheduleUiFlush();
                 }
                 if (this.visible) {
-                    const $track = this.getDisplay$(exporterKey);
-                    if ($track) {
-                        const varName = exporterKey.replace(/:/g, '_');
-                        if (this.currentActivityCounts[varName] === undefined) {
-                            this.currentActivityCounts[varName] = 0;
+                    const trackEl = this.getDisplay(exporterKey);
+                    if (trackEl) {
+                        if (this.currentActivityCounts[exporterKey] === undefined) {
+                            this.currentActivityCounts[exporterKey] = 0;
                             this.dirtyCurrentCounts.add(exporterKey);
                             this.scheduleUiFlush();
                         }
-                        this.launchBullet($track, eventData, () => {
-                            this.currentActivityCounts[varName]++;
+                        this.launchBullet(trackEl, eventData, () => {
+                            this.currentActivityCounts[exporterKey]++;
                             this.dirtyCurrentCounts.add(exporterKey);
                             this.scheduleUiFlush();
                         }, (delta = 1) => {
-                            const curr = this.currentActivityCounts[varName] || 0;
-                            this.currentActivityCounts[varName] = curr > delta ? (curr - delta) : 0;
+                            const curr = this.currentActivityCounts[exporterKey] || 0;
+                            this.currentActivityCounts[exporterKey] = curr > delta ? (curr - delta) : 0;
                             this.dirtyCurrentCounts.add(exporterKey);
                             this.scheduleUiFlush();
                         }, exporterKey);
                     }
                 } else {
-                    const varName = exporterKey.replace(/:/g, '_');
-                    if (this.currentActivityCounts[varName]) {
-                        this.currentActivityCounts[varName] = 0;
+                    if (this.currentActivityCounts[exporterKey]) {
+                        this.currentActivityCounts[exporterKey] = 0;
                     }
                     this.dirtyCurrentCounts.add(exporterKey);
                     this.scheduleUiFlush();
@@ -3112,6 +3314,12 @@ class DashboardViewer {
     }
 
     flushUiUpdates() {
+        if (this.dirtyActivityStatus.size > 0) {
+            for (const key of this.dirtyActivityStatus) {
+                this.printActivityStatus(key, this.aggregateActivities(key));
+            }
+            this.dirtyActivityStatus.clear();
+        }
         for (const key in this.pendingActivityStatus) {
             const activities = this.pendingActivityStatus[key];
             delete this.pendingActivityStatus[key];
@@ -3121,11 +3329,27 @@ class DashboardViewer {
         }
         if (this.dirtyCurrentCounts.size > 0) {
             this.dirtyCurrentCounts.forEach((key) => {
-                const varName = key.replace(/:/g, '_');
-                const count = this.visible ? (this.currentActivityCounts[varName] || 0) : 0;
+                const count = this.visible ? (this.currentActivityCounts[key] || 0) : 0;
                 this.printCurrentActivityCount(key, count);
             });
             this.dirtyCurrentCounts.clear();
+        }
+        if (this.pendingBlinkIndicators.size > 0) {
+            const now = Date.now();
+            for (const el of this.pendingBlinkIndicators) {
+                if (!el.classList.contains("on")) {
+                    this.indicatorLastBlinkAt.set(el, now);
+                    el.classList.add("blink", "on");
+                    const prevTimer = this.indicatorBlinkTimers.get(el);
+                    if (prevTimer) clearTimeout(prevTimer);
+                    const timer = setTimeout(() => {
+                        this.indicatorBlinkTimers.delete(el);
+                        el.classList.remove("blink", "on");
+                    }, 500);
+                    this.indicatorBlinkTimers.set(el, timer);
+                }
+            }
+            this.pendingBlinkIndicators.clear();
         }
         for (const state of this.activeSessionStates) {
             if (state.dirtyCountEntries.size > 0) {
@@ -3194,7 +3418,7 @@ class DashboardViewer {
         }
     }
 
-    launchBullet($track, eventData, onLeaving, onArriving, exporterKey = null) {
+    launchBullet(trackEl, eventData, onLeaving, onArriving, exporterKey = null) {
         if (eventData.elapsedTime === undefined || eventData.elapsedTime === null) return;
 
         // Skip visualization and counting if tab is hidden
@@ -3204,8 +3428,9 @@ class DashboardViewer {
         let painterKey = exporterKey;
         let painter = painterKey ? this.painters[painterKey] : null;
         if (!painter) {
+            const targetEl = this.unwrapElement(trackEl);
             for (let key in this.displays) {
-                if (this.displays[key][0] === $track[0]) {
+                if (this.displays[key] === targetEl) {
                     painterKey = key;
                     painter = this.painters[key];
                     break;
@@ -3242,8 +3467,8 @@ class DashboardViewer {
             clearInterval(this.overflowArrivalTimer);
             this.overflowArrivalTimer = null;
         }
-        for (const varName in this.currentActivityCounts) {
-            this.currentActivityCounts[varName] = 0;
+        for (const key in this.currentActivityCounts) {
+            this.currentActivityCounts[key] = 0;
         }
         for (const key in this.indicators) {
             if (key.includes(":event:activity")) {
@@ -3254,26 +3479,26 @@ class DashboardViewer {
     }
 
     indicate(nodeId, appId, exporterType, exporterName) {
-        this.blink(this.getIndicator$("group:event:"));
-        this.blink(this.getIndicator$("node:event:" + nodeId));
+        const now = Date.now();
+        this.blink(this.getIndicator("group:event:"), now);
+        this.blink(this.getIndicator("node:event:" + nodeId), now);
         if (this.visible) {
-            this.blink(this.getIndicator$("app:event:" + appId));
+            this.blink(this.getIndicator("app:event:" + appId), now);
             if (exporterType === "log") {
-                this.blink(this.getIndicator$(appId + ":log:" + exporterName));
+                this.blink(this.getIndicator(appId + ":log:" + exporterName), now);
             }
         }
     }
 
-    blink($indicator) {
-        if ($indicator && $indicator.length) {
-            const el = $indicator[0];
-            if (!el.classList.contains("on")) {
-                el.classList.add("blink", "on");
-                setTimeout(() => {
-                    el.classList.remove("blink", "on");
-                }, 500);
-            }
+    blink(indicatorEl, now = Date.now()) {
+        const el = this.unwrapElement(indicatorEl);
+        if (!el) return;
+        const lastBlink = this.indicatorLastBlinkAt.get(el) || 0;
+        if (now - lastBlink < 500) {
+            return;
         }
+        this.pendingBlinkIndicators.add(el);
+        this.scheduleUiFlush();
     }
 
     aggregateActivities(exporterKey) {
@@ -3293,9 +3518,8 @@ class DashboardViewer {
     }
 
     getActivityStatusDom(exporterKey) {
-        const $activityStatus = this.getIndicator$(exporterKey);
-        if (!$activityStatus || !$activityStatus.length) return null;
-        const root = $activityStatus[0];
+        const root = this.getIndicator(exporterKey);
+        if (!root) return null;
         let cache = this.activityStatusDomCache[exporterKey];
         if (!cache || cache.root !== root) {
             const interimEl = root.querySelector(":scope > .interim");
@@ -3346,6 +3570,7 @@ class DashboardViewer {
 
     resetInterimActivityStatus(exporterKey) {
         delete this.pendingActivityStatus[exporterKey];
+        this.dirtyActivityStatus.delete(exporterKey);
         const dom = this.getActivityStatusDom(exporterKey);
         if (!dom) return;
         if (dom.separatorEl) {
@@ -3363,53 +3588,85 @@ class DashboardViewer {
     }
 
     resetInterimTimer(exporterKey) {
-        if (this.sampleInterval) {
-            const $activityStatus = this.getIndicator$(exporterKey);
-            if ($activityStatus) {
-                const $samplingTimerBar = $activityStatus.children(".sampling-timer-bar");
-                const $samplingTimerStatus = $activityStatus.children(".sampling-timer-status");
-                if ($samplingTimerBar.length) {
-                    const now = Date.now();
-                    const lastReset = $samplingTimerBar.data("last-reset") || 0;
-                    if (now - lastReset < 1000) {
-                        return;
-                    }
-                    $samplingTimerBar.data("last-reset", now);
+        if (!this.sampleInterval) return;
+        const activityStatusEl = this.getIndicator(exporterKey);
+        if (!activityStatusEl) return;
 
-                    let timer = $samplingTimerBar.data("timer");
-                    if (timer) {
-                        clearInterval(timer);
-                        $samplingTimerBar.removeData("timer");
-                    }
-                    $samplingTimerBar.stop(true, false);
-                    let second = (dayjs().minute() * 60 + dayjs().second()) % this.sampleInterval;
-                    $samplingTimerBar.animate({ height: 0 }, 600);
-                    $samplingTimerBar.animate({ height: (second++ / this.sampleInterval * 100).toFixed(2) + "%" }, 400);
-                    $samplingTimerStatus.text(second + "/" + this.sampleInterval);
-                    timer = setInterval(() => {
-                        if (!this.enable) {
-                            clearInterval(timer);
-                            $samplingTimerBar.removeData("timer");
-                            return;
-                        }
-                        const percent = second++ / this.sampleInterval * 100;
-                        $samplingTimerBar.css("height", percent.toFixed(2) + "%");
-                        $samplingTimerStatus.text(second + "/" + this.sampleInterval);
-                        if (second > this.sampleInterval) second = 0;
-                        else if (second % 10 === 0) {
-                            second = (dayjs().minute() * 60 + dayjs().second()) % this.sampleInterval;
-                        }
-                    }, 1000);
-                    $samplingTimerBar.data("timer", timer);
-                }
-            }
+        const barEl = activityStatusEl.querySelector(":scope > .sampling-timer-bar");
+        const statusEl = activityStatusEl.querySelector(":scope > .sampling-timer-status");
+        if (!barEl) return;
+
+        let state = this.samplingTimerStateByElement.get(barEl);
+        if (!state) {
+            state = { lastReset: 0, timer: null, anim: null };
+            this.samplingTimerStateByElement.set(barEl, state);
         }
+
+        const now = Date.now();
+        if (now - state.lastReset < 1000) {
+            return;
+        }
+        state.lastReset = now;
+
+        if (state.timer) {
+            clearInterval(state.timer);
+            state.timer = null;
+        }
+        if (state.anim) {
+            state.anim.cancel();
+            state.anim = null;
+        }
+
+        const nowDate = new Date();
+        let second = (nowDate.getMinutes() * 60 + nowDate.getSeconds()) % this.sampleInterval;
+        const targetPercent = ((second++ / this.sampleInterval) * 100).toFixed(2) + "%";
+
+        if (typeof barEl.animate === "function") {
+            const startHeight = barEl.style.height || getComputedStyle(barEl).height || "0%";
+            state.anim = barEl.animate(
+                [
+                    { height: startHeight, offset: 0 },
+                    { height: "0%", offset: 0.6 },
+                    { height: targetPercent, offset: 1 }
+                ],
+                { duration: 1000, easing: "ease-out" }
+            );
+            state.anim.onfinish = () => {
+                barEl.style.height = targetPercent;
+                state.anim = null;
+            };
+        } else {
+            barEl.style.height = targetPercent;
+        }
+
+        if (statusEl) {
+            statusEl.textContent = second + "/" + this.sampleInterval;
+        }
+
+        state.timer = setInterval(() => {
+            if (!this.enable) {
+                clearInterval(state.timer);
+                state.timer = null;
+                return;
+            }
+            const percent = (second++ / this.sampleInterval) * 100;
+            barEl.style.height = percent.toFixed(2) + "%";
+            if (statusEl) {
+                statusEl.textContent = second + "/" + this.sampleInterval;
+            }
+            if (second > this.sampleInterval) {
+                second = 0;
+            } else if (second % 10 === 0) {
+                const d = new Date();
+                second = (d.getMinutes() * 60 + d.getSeconds()) % this.sampleInterval;
+            }
+        }, 1000);
     }
 
     resetAllInterimTimers() {
         for (let key in this.indicators) {
-            const $activityStatus = this.getIndicator$(key);
-            if ($activityStatus.hasClass("activity-status")) {
+            const indicatorEl = this.getIndicator(key);
+            if (indicatorEl && indicatorEl.classList.contains("activity-status")) {
                 this.resetInterimTimer(key);
             }
         }
@@ -3425,7 +3682,7 @@ class DashboardViewer {
             }
         }
     }
-    
+
     aggregateSessionStats(exporterKey, baseEventData = {}) {
         let numberOfCreated = 0;
         let numberOfExpired = 0;
@@ -3464,23 +3721,22 @@ class DashboardViewer {
         };
     }
 
-    getSessionDisplayState($display) {
-        if (!$display || !$display.length) return null;
-        const $sessionBox = $display.hasClass("session-box") ? $display : $display.closest(".session-box");
-        if (!$sessionBox.length) return null;
-        const boxEl = $sessionBox[0];
+    getSessionDisplayState(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return null;
+        const boxEl = el.classList.contains("session-box") ? el : el.closest(".session-box");
+        if (!boxEl) return null;
         let state = this.sessionStateByElement.get(boxEl);
         if (!state) {
             const sessionsEl = boxEl.querySelector("ul.sessions");
             const statsEl = boxEl.querySelector(".session-stats");
             const uptimeEl = boxEl.querySelector(".uptime");
             state = {
-                $display: $sessionBox,
+                displayEl: boxEl,
                 boxEl,
                 sessionsEl,
-                $sessions: sessionsEl ? $(sessionsEl) : $(),
-                appId: $sessionBox.data("app-id") || $sessionBox.attr("data-app-id"),
-                eventId: $sessionBox.data("event-id") || $sessionBox.attr("data-event-id"),
+                appId: boxEl.dataset.appId || boxEl.getAttribute("data-app-id"),
+                eventId: boxEl.dataset.eventId || boxEl.getAttribute("data-event-id"),
                 stats: statsEl ? {
                     numberOfUsersEl: statsEl.querySelector(".numberOfUsers"),
                     numberOfCreatedEl: statsEl.querySelector(".numberOfCreated"),
@@ -3493,10 +3749,11 @@ class DashboardViewer {
                     rejectedItemEl: statsEl.querySelector(".rejected-item")
                 } : null,
                 uptimeEl,
-                $uptime: uptimeEl ? $(uptimeEl) : null,
                 filterEl: boxEl.querySelector(".session-node-filter"),
                 entries: new Map(),
                 tempResidentByIpKey: new Map(),
+                tempResidentEntries: new Set(),
+                inactiveEntries: new Set(),
                 dirtyCountEntries: new Set(),
                 lastStats: {},
                 lastActiveUsersCount: null,
@@ -3507,6 +3764,8 @@ class DashboardViewer {
         } else if (state.sessionsEl && state.sessionsEl.children.length === 0 && state.entries.size > 0) {
             state.entries.clear();
             state.tempResidentByIpKey.clear();
+            state.tempResidentEntries.clear();
+            state.inactiveEntries.clear();
             state.dirtyCountEntries.clear();
         }
         return state;
@@ -3529,6 +3788,8 @@ class DashboardViewer {
 
     unlinkSessionEntry(state, key, entry) {
         state.entries.delete(key);
+        state.tempResidentEntries.delete(entry);
+        state.inactiveEntries.delete(entry);
         state.dirtyCountEntries.delete(entry);
         if (entry.tempResident && entry.ipKey) {
             const set = state.tempResidentByIpKey.get(entry.ipKey);
@@ -3552,27 +3813,18 @@ class DashboardViewer {
         if (state.entries.size < this.maxSessionCards) return true;
         let victim = null;
         if (isTempResident) {
-            for (const entry of state.entries.values()) {
-                if (entry.tempResident) {
-                    victim = entry;
-                    break;
-                }
+            if (state.tempResidentEntries.size === 0) {
+                return false;
             }
-            if (!victim) return false;
+            victim = state.tempResidentEntries.values().next().value;
         } else {
-            let inactiveCandidate = null;
-            let oldestCandidate = null;
-            for (const entry of state.entries.values()) {
-                if (!oldestCandidate) oldestCandidate = entry;
-                if (entry.tempResident) {
-                    victim = entry;
-                    break;
-                }
-                if (!inactiveCandidate && entry.inactive) {
-                    inactiveCandidate = entry;
-                }
+            if (state.tempResidentEntries.size > 0) {
+                victim = state.tempResidentEntries.values().next().value;
+            } else if (state.inactiveEntries.size > 0) {
+                victim = state.inactiveEntries.values().next().value;
+            } else {
+                victim = state.entries.values().next().value;
             }
-            if (!victim) victim = inactiveCandidate || oldestCandidate;
         }
         if (victim) {
             this.removeSessionEntry(state, victim);
@@ -3608,7 +3860,7 @@ class DashboardViewer {
                 removedAny = true;
             }
             if (removedAny) {
-                this.scheduleSessionMetaUpdate(state.$display);
+                this.scheduleSessionMetaUpdate(state.displayEl);
             }
         }
         if (!hasPendingExpirations && this.sessionSweepTimer) {
@@ -3617,9 +3869,10 @@ class DashboardViewer {
         }
     }
 
-    scheduleSessionMetaUpdate($display) {
-        if (!$display || !$display.length) return;
-        this.pendingSessionMetaDisplays.add($display);
+    scheduleSessionMetaUpdate(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        this.pendingSessionMetaDisplays.add(el);
         if (this.sessionMetaFlushFrameId !== null) return;
         const schedule = (typeof requestAnimationFrame === "function")
             ? requestAnimationFrame
@@ -3638,9 +3891,9 @@ class DashboardViewer {
     }
 
     printSessionEventData(nodeId, exporterKey, eventData) {
-        const $display = this.getDisplay$(exporterKey);
-        if (!$display) return;
-        const state = this.getSessionDisplayState($display);
+        const displayEl = this.getDisplay(exporterKey);
+        if (!displayEl) return;
+        const state = this.getSessionDisplayState(displayEl);
         if (!state) return;
 
         if (state.stats) {
@@ -3695,14 +3948,14 @@ class DashboardViewer {
             }
         }
 
-        if (eventData.startTime && state.$uptime) {
+        if (eventData.startTime && state.uptimeEl) {
             state.uptimeEl.setAttribute("data-start-time", eventData.startTime);
             if (typeof this.onRenderUptime === "function") {
-                this.onRenderUptime(state.$uptime, eventData.startTime);
+                this.onRenderUptime(state.uptimeEl, eventData.startTime);
             }
         }
 
-        const $sessions = state.$sessions;
+        const sessionsEl = state.sessionsEl;
         const parsedCreated = eventData.createdSessions
             ? eventData.createdSessions.map(s => (typeof s === "string" ? JSON.parse(s) : s))
             : null;
@@ -3727,7 +3980,7 @@ class DashboardViewer {
         }
 
         if (parsedCreated && parsedCreated.length > 0) {
-            this.addSessionsBatch($sessions, parsedCreated, nodeId, state);
+            this.addSessionsBatch(sessionsEl, parsedCreated, nodeId, state);
         }
 
         if (eventData.destroyedSessions) {
@@ -3749,6 +4002,7 @@ class DashboardViewer {
                     continue;
                 }
                 entry.inactive = true;
+                state.inactiveEntries.add(entry);
                 entry.li.classList.add("inactive");
                 const rawInterval = entry.inactiveInterval || 0;
                 const inactiveMs = (rawInterval <= 0 ? this.tempResidentInactiveSecs : Math.min(rawInterval, this.tempResidentInactiveSecs)) * 1000;
@@ -3759,20 +4013,20 @@ class DashboardViewer {
 
         if (eventData.residedSessions && eventData.residedSessions.length > 0) {
             const parsedResided = eventData.residedSessions.map(s => (typeof s === "string" ? JSON.parse(s) : s));
-            this.addSessionsBatch($sessions, parsedResided, nodeId, state);
+            this.addSessionsBatch(sessionsEl, parsedResided, nodeId, state);
         }
 
         if (eventData.changedSessions) {
             for (let oldSessionId in eventData.changedSessions) {
                 const session = eventData.changedSessions[oldSessionId];
-                this.changeSessionId($sessions, oldSessionId, typeof session === "string" ? JSON.parse(session) : session, nodeId);
+                this.changeSessionId(sessionsEl, oldSessionId, typeof session === "string" ? JSON.parse(session) : session, nodeId);
             }
         }
 
-        this.scheduleSessionMetaUpdate($display);
+        this.scheduleSessionMetaUpdate(displayEl);
     }
 
-    addSessionsBatch($sessions, sessions, nodeId, state) {
+    addSessionsBatch(sessionsEl, sessions, nodeId, state) {
         let sessionsToAdd = sessions;
         if (sessionsToAdd.length > this.maxSessionCards) {
             const regular = [];
@@ -3795,7 +4049,7 @@ class DashboardViewer {
             appendFrag: document.createDocumentFragment()
         };
         for (let i = 0; i < sessionsToAdd.length; i++) {
-            this.addSession($sessions, sessionsToAdd[i], nodeId, insertBatches, state);
+            this.addSession(sessionsEl, sessionsToAdd[i], nodeId, insertBatches, state);
         }
         if (state.sessionsEl) {
             if (insertBatches.prependFrag.childNodes.length > 0) {
@@ -3807,22 +4061,46 @@ class DashboardViewer {
         }
     }
 
-    changeSessionId($sessions, oldSessionId, session, nodeId) {
-        const state = this.getSessionDisplayState($sessions.closest(".session-box"));
+    changeSessionId(sessionsEl, oldSessionId, session, nodeId) {
+        const el = this.unwrapElement(sessionsEl);
+        const sessionBox = el ? el.closest(".session-box") : null;
+        const state = this.getSessionDisplayState(sessionBox);
         if (state) {
             const oldEntry = this.getSessionEntry(state, nodeId, oldSessionId);
             if (oldEntry) {
                 this.removeSessionEntry(state, oldEntry);
             }
-        } else {
-            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-            $sessions.children(`li[data-sid='${oldSessionId}']${nodeSelector}`).remove();
+        } else if (el) {
+            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id="${CSS.escape(String(nodeId))}"]` : "";
+            const items = el.querySelectorAll(`:scope > li[data-sid="${CSS.escape(String(oldSessionId))}"]${nodeSelector}`);
+            for (let i = 0; i < items.length; i++) {
+                items[i].remove();
+            }
         }
-        this.addSession($sessions, session, nodeId, null, state);
+        this.addSession(el, session, nodeId, null, state);
     }
 
-    addSession($sessions, session, nodeId, insertBatches = null, cachedState = null) {
-        const state = cachedState || this.getSessionDisplayState($sessions.closest(".session-box"));
+    formatSessionDate(createAt) {
+        if (!createAt) return "";
+        const ts = typeof createAt === "number" ? createAt : Date.parse(createAt);
+        if (!isNaN(ts)) {
+            const minuteBucket = Math.floor(ts / 60000);
+            let cached = this.formattedDateCache.get(minuteBucket);
+            if (cached === undefined) {
+                cached = dayjs.utc(ts).local().format("LLL");
+                if (this.formattedDateCache.size > 1000) {
+                    this.formattedDateCache.clear();
+                }
+                this.formattedDateCache.set(minuteBucket, cached);
+            }
+            return cached;
+        }
+        return dayjs.utc(createAt).local().format("LLL");
+    }
+
+    addSession(sessionsEl, session, nodeId, insertBatches = null, cachedState = null) {
+        const el = this.unwrapElement(sessionsEl);
+        const state = cachedState || (el ? this.getSessionDisplayState(el.closest(".session-box")) : null);
         if (!state || !state.sessionsEl) return;
 
         const existingEntry = this.getSessionEntry(state, nodeId, session.sessionId);
@@ -3887,16 +4165,22 @@ class DashboardViewer {
             li.classList.add("inactive");
         }
 
+        let flagSrc = "";
+        let countryCode = "";
+        let countryName = "";
         if (session.countryCode) {
-            const code = session.countryCode.toLowerCase();
-            const countryInfo = (typeof countries !== "undefined" && countries[session.countryCode])
-                ? countries[session.countryCode]
+            countryCode = session.countryCode;
+            const code = countryCode.toLowerCase();
+            const countryInfo = (typeof countries !== "undefined" && countries[countryCode])
+                ? countries[countryCode]
                 : null;
+            flagSrc = this.flagsUrl + code + ".png";
+            countryName = countryInfo ? countryInfo.name : countryCode;
             const img = document.createElement("img");
             img.className = "flag";
-            img.src = this.flagsUrl + code + ".png";
-            img.alt = session.countryCode;
-            img.title = countryInfo ? countryInfo.name : session.countryCode;
+            img.src = flagSrc;
+            img.alt = countryCode;
+            img.title = countryName;
             li.appendChild(img);
         }
 
@@ -3907,13 +4191,14 @@ class DashboardViewer {
             li.appendChild(usernameEl);
         }
 
+        const createdAtText = this.formatSessionDate(session.createAt);
         const detailEl = document.createElement("div");
         detailEl.className = "detail";
         const pSid = document.createElement("p");
         pSid.textContent = session.sessionId;
         detailEl.appendChild(pSid);
         const pDate = document.createElement("p");
-        pDate.textContent = dayjs.utc(session.createAt).local().format("LLL");
+        pDate.textContent = createdAtText;
         detailEl.appendChild(pDate);
         if (session.ipAddress) {
             const pIp = document.createElement("p");
@@ -3933,6 +4218,12 @@ class DashboardViewer {
             nodeId: nodeId ? String(nodeId) : "",
             userKey,
             ipKey,
+            username: session.username || "",
+            ipAddress: session.ipAddress || "",
+            flagSrc,
+            countryCode,
+            countryName,
+            createdAtText,
             tempResident: !!session.tempResident,
             inactive: !!session.tempResident,
             inactiveInterval,
@@ -3943,6 +4234,12 @@ class DashboardViewer {
             countEl
         };
         state.entries.set(lookupKey, entry);
+        if (entry.tempResident) {
+            state.tempResidentEntries.add(entry);
+        }
+        if (entry.inactive) {
+            state.inactiveEntries.add(entry);
+        }
 
         if (ipKey) {
             let set = state.tempResidentByIpKey.get(ipKey);
@@ -3973,9 +4270,9 @@ class DashboardViewer {
 
     updateActivityCount(nodeId, exporterKey, sessionId, activityCount) {
         if (!sessionId) return;
-        const $display = this.getDisplay$(exporterKey);
-        if (!$display) return;
-        const state = this.getSessionDisplayState($display);
+        const displayEl = this.getDisplay(exporterKey);
+        if (!displayEl) return;
+        const state = this.getSessionDisplayState(displayEl);
         if (!state || !state.sessionsEl) return;
 
         const entry = this.getSessionEntry(state, nodeId, sessionId);
@@ -3988,8 +4285,17 @@ class DashboardViewer {
             this.scheduleUiFlush();
         }
 
+        // Refresh insertion order for LRU eviction
         state.entries.delete(entry.key);
         state.entries.set(entry.key, entry);
+        if (entry.tempResident) {
+            state.tempResidentEntries.delete(entry);
+            state.tempResidentEntries.add(entry);
+        }
+        if (entry.inactive) {
+            state.inactiveEntries.delete(entry);
+            state.inactiveEntries.add(entry);
+        }
         if (entry.inactiveInterval > 0) {
             entry.expiresAt = Date.now() + entry.inactiveInterval * 1000;
             this.ensureSessionSweepTimer();
@@ -3999,9 +4305,9 @@ class DashboardViewer {
     updateStatelessActivity(nodeId, exporterKey, eventData) {
         const clientKey = eventData.clientKey;
         if (!clientKey) return;
-        const $display = this.getDisplay$(exporterKey);
-        if (!$display) return;
-        const state = this.getSessionDisplayState($display);
+        const displayEl = this.getDisplay(exporterKey);
+        if (!displayEl) return;
+        const state = this.getSessionDisplayState(displayEl);
         if (!state || !state.sessionsEl) return;
 
         const entry = this.getSessionEntry(state, nodeId, clientKey);
@@ -4010,6 +4316,14 @@ class DashboardViewer {
             state.dirtyCountEntries.add(entry);
             state.entries.delete(entry.key);
             state.entries.set(entry.key, entry);
+            if (entry.tempResident) {
+                state.tempResidentEntries.delete(entry);
+                state.tempResidentEntries.add(entry);
+            }
+            if (entry.inactive) {
+                state.inactiveEntries.delete(entry);
+                state.inactiveEntries.add(entry);
+            }
             entry.expiresAt = Date.now() + this.tempResidentInactiveSecs * 1000;
             this.ensureSessionSweepTimer();
             this.scheduleUiFlush();
@@ -4023,50 +4337,44 @@ class DashboardViewer {
                 inactiveInterval: this.tempResidentInactiveSecs,
                 tempResident: true
             };
-            this.addSession(state.$sessions, session, nodeId, null, state);
-            this.scheduleSessionMetaUpdate($display);
+            this.addSession(state.sessionsEl, session, nodeId, null, state);
+            this.scheduleSessionMetaUpdate(displayEl);
         }
     }
 
     setSessionFilter(appId, eventId, nodeId) {
         const key = appId + ":event:" + eventId;
         this.sessionFilterByDisplay[key] = nodeId || null;
-        const $display = this.getDisplay$(key);
-        if ($display) {
-            this.applySessionFilter($display, nodeId || null);
+        const displayEl = this.getDisplay(key);
+        if (displayEl) {
+            this.applySessionFilter(displayEl, nodeId || null);
         }
     }
 
-    applySessionFilter($display, targetNodeId) {
-        const state = this.getSessionDisplayState($display);
-        if (state && state.sessionsEl) {
-            const target = targetNodeId ? String(targetNodeId) : null;
-            const children = state.sessionsEl.children;
-            for (let i = 0; i < children.length; i++) {
-                const li = children[i];
-                if (!target) {
-                    li.classList.remove("filtered-out");
-                } else {
-                    const nid = li.getAttribute("data-node-id");
-                    li.classList.toggle("filtered-out", String(nid) !== target);
-                }
-            }
-        } else {
-            const $sessions = $display.find("ul.sessions");
-            if (!targetNodeId) {
-                $sessions.children("li").removeClass("filtered-out");
+    applySessionFilter(displayEl, targetNodeId) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        const state = this.getSessionDisplayState(el);
+        const sessionsEl = (state && state.sessionsEl) ? state.sessionsEl : el.querySelector("ul.sessions");
+        if (!sessionsEl) return;
+
+        const target = targetNodeId ? String(targetNodeId) : null;
+        const children = sessionsEl.children;
+        for (let i = 0; i < children.length; i++) {
+            const li = children[i];
+            if (!target) {
+                li.classList.remove("filtered-out");
             } else {
-                $sessions.children("li").each(function () {
-                    const nid = $(this).attr("data-node-id");
-                    $(this).toggleClass("filtered-out", String(nid) !== String(targetNodeId));
-                });
+                const nid = li.getAttribute("data-node-id");
+                li.classList.toggle("filtered-out", String(nid) !== target);
             }
         }
     }
 
-    updateSessionNodeFilterButtons($display) {
-        if (!this.isGroupView || !$display || !$display.length) return;
-        const state = this.getSessionDisplayState($display);
+    updateSessionNodeFilterButtons(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!this.isGroupView || !el) return;
+        const state = this.getSessionDisplayState(el);
         if (!state || !state.filterEl) return;
 
         const nodeCounts = {};
@@ -4107,11 +4415,7 @@ class DashboardViewer {
                 const nid = btn.getAttribute("data-node-id");
                 if (!nid) continue; // "All" button remains visible
                 const count = nodeCounts[nid] || 0;
-                if (count > 0) {
-                    $(btn).show();
-                } else {
-                    $(btn).hide();
-                }
+                btn.style.display = count > 0 ? "" : "none";
             }
         }
 
@@ -4128,9 +4432,10 @@ class DashboardViewer {
         }
     }
 
-    updateActiveUserCount($display) {
-        if (!$display || !$display.length) return;
-        const state = this.getSessionDisplayState($display);
+    updateActiveUserCount(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        const state = this.getSessionDisplayState(el);
         if (!state) return;
 
         const userKeys = new Set();
@@ -4156,174 +4461,233 @@ class DashboardViewer {
             if (state.stats && state.stats.numberOfUsersEl) {
                 state.stats.numberOfUsersEl.textContent = String(userKeys.size);
             } else {
-                state.$display.find(".numberOfUsers").text(userKeys.size);
+                const numEl = state.displayEl.querySelector(".numberOfUsers");
+                if (numEl) numEl.textContent = String(userKeys.size);
             }
         }
     }
 
-    toggleSessionTableView($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        const $tableWrap = $sessionBox.find(".session-table-wrap");
-        if ($tableWrap.length && $tableWrap.is(":visible")) {
-            this.closeSessionTableView($sessionBox);
+    toggleSessionTableView(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        const tableWrap = boxEl.querySelector(".session-table-wrap");
+        if (tableWrap && tableWrap.getClientRects().length > 0) {
+            this.closeSessionTableView(boxEl);
         } else {
-            this.openSessionTableView($sessionBox);
+            this.openSessionTableView(boxEl);
         }
     }
 
-    openSessionTableView($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        $sessionBox.addClass("is-table-view");
-        $sessionBox.find(".stat-card.stat-users, .stat-card:has(.numberOfUsers)").addClass("active");
-        this.renderSessionTable($sessionBox);
+    openSessionTableView(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        boxEl.classList.add("is-table-view");
+        const statCards = boxEl.querySelectorAll(".stat-card.stat-users, .stat-card:has(.numberOfUsers)");
+        for (let i = 0; i < statCards.length; i++) {
+            statCards[i].classList.add("active");
+        }
+        this.renderSessionTable(boxEl);
     }
 
-    closeSessionTableView($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        $sessionBox.removeClass("is-table-view");
-        $sessionBox.find(".stat-card.stat-users, .stat-card:has(.numberOfUsers)").removeClass("active");
-        $sessionBox.find(".session-table-wrap").remove();
+    closeSessionTableView(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        const abortController = this.sessionTableAbortByBox.get(boxEl);
+        if (abortController) {
+            abortController.abort();
+            this.sessionTableAbortByBox.delete(boxEl);
+        }
+        boxEl.classList.remove("is-table-view");
+        const statCards = boxEl.querySelectorAll(".stat-card.stat-users, .stat-card:has(.numberOfUsers)");
+        for (let i = 0; i < statCards.length; i++) {
+            statCards[i].classList.remove("active");
+        }
+        const tableWrap = boxEl.querySelector(".session-table-wrap");
+        if (tableWrap) {
+            tableWrap.remove();
+        }
     }
 
-    renderSessionTable($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        const $ground = $sessionBox.find(".ground-panel");
-        if (!$ground.length) return;
+    renderSessionTable(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        const ground = boxEl.querySelector(".ground-panel");
+        if (!ground) return;
 
-        let $tableWrap = $ground.find(".session-table-wrap").show();
-        if (!$tableWrap.length) {
-            $tableWrap = $('<div class="session-table-wrap"></div>').appendTo($ground);
+        const prevAbort = this.sessionTableAbortByBox.get(boxEl);
+        if (prevAbort) {
+            prevAbort.abort();
+        }
+        const abortController = new AbortController();
+        this.sessionTableAbortByBox.set(boxEl, abortController);
+        const signal = abortController.signal;
+
+        let tableWrap = ground.querySelector(".session-table-wrap");
+        if (!tableWrap) {
+            tableWrap = document.createElement("div");
+            tableWrap.className = "session-table-wrap";
+            ground.appendChild(tableWrap);
+        } else {
+            tableWrap.style.display = "";
         }
 
-        const $sessions = $sessionBox.find("ul.sessions");
+        const state = this.getSessionDisplayState(boxEl);
         const sessionList = [];
         const isGroup = this.isGroupView;
 
-        $sessions.children("li").each(function () {
-            const $li = $(this);
-            if ($li.hasClass("filtered-out")) return;
+        if (state && state.entries.size > 0) {
+            for (const entry of state.entries.values()) {
+                if (entry.li.classList.contains("filtered-out")) continue;
+                sessionList.push({
+                    sid: entry.sessionId,
+                    userKey: entry.userKey,
+                    nodeId: entry.nodeId,
+                    inactive: entry.inactive,
+                    count: entry.activityCount || 0,
+                    flagSrc: entry.flagSrc,
+                    countryCode: entry.countryCode,
+                    countryName: entry.countryName,
+                    username: entry.username,
+                    createdAt: entry.createdAtText,
+                    ipAddress: entry.ipAddress
+                });
+            }
+        } else {
+            const sessionsEl = boxEl.querySelector("ul.sessions");
+            if (sessionsEl) {
+                const items = sessionsEl.children;
+                for (let i = 0; i < items.length; i++) {
+                    const li = items[i];
+                    if (li.tagName !== "LI" || li.classList.contains("filtered-out")) continue;
 
-            const sid = $li.attr("data-sid") || $li.data("sid") || "";
-            const userKey = $li.attr("data-user-key") || "";
-            const nodeId = $li.attr("data-node-id") || "";
-            const inactive = $li.hasClass("inactive");
-            const count = $li.children(".count").text().trim() || "0";
+                    const sid = li.getAttribute("data-sid") || "";
+                    const userKey = li.getAttribute("data-user-key") || "";
+                    const nodeId = li.getAttribute("data-node-id") || "";
+                    const inactive = li.classList.contains("inactive");
+                    const countEl = li.querySelector(":scope > .count");
+                    const count = countEl ? countEl.textContent.trim() : "0";
 
-            const $flag = $li.children("img.flag");
-            const flagSrc = $flag.attr("src") || "";
-            const countryCode = $flag.attr("alt") || "";
-            const countryName = $flag.attr("title") || "";
+                    const flagEl = li.querySelector(":scope > img.flag");
+                    const flagSrc = flagEl ? (flagEl.getAttribute("src") || "") : "";
+                    const countryCode = flagEl ? (flagEl.getAttribute("alt") || "") : "";
+                    const countryName = flagEl ? (flagEl.getAttribute("title") || "") : "";
 
-            const username = $li.children(".username").text().trim();
+                    const usernameEl = li.querySelector(":scope > .username");
+                    const username = usernameEl ? usernameEl.textContent.trim() : "";
 
-            const $details = $li.children(".detail").children("p");
-            const createdAt = $details.eq(1).text().trim();
-            const ipAddress = $details.eq(2).text().trim();
+                    const detailEl = li.querySelector(":scope > .detail");
+                    const detailPs = detailEl ? detailEl.querySelectorAll(":scope > p") : [];
+                    const createdAt = detailPs[1] ? detailPs[1].textContent.trim() : "";
+                    const ipAddress = detailPs[2] ? detailPs[2].textContent.trim() : "";
 
-            sessionList.push({
-                sid,
-                userKey,
-                nodeId,
-                inactive,
-                count: parseInt(count, 10) || 0,
-                flagSrc,
-                countryCode,
-                countryName,
-                username,
-                createdAt,
-                ipAddress
-            });
-        });
+                    sessionList.push({
+                        sid,
+                        userKey,
+                        nodeId,
+                        inactive,
+                        count: parseInt(count, 10) || 0,
+                        flagSrc,
+                        countryCode,
+                        countryName,
+                        username,
+                        createdAt,
+                        ipAddress
+                    });
+                }
+            }
+        }
 
         // Unique active users count
         const uniqueUserKeys = new Set();
-        sessionList.forEach(s => {
+        for (let i = 0; i < sessionList.length; i++) {
+            const s = sessionList[i];
             if (!s.inactive && s.userKey) {
                 uniqueUserKeys.add(s.userKey);
             }
-        });
+        }
         const activeUsersCount = uniqueUserKeys.size;
 
-        let html = '';
-        html += '<div class="session-table-header">';
-        html += '  <div class="table-title">';
-        html += '    <i class="bi bi-people-fill me-1"></i> Active Users';
-        html += `    <span class="badge rounded-pill session-table-count ms-1" title="Unique Active Users">${activeUsersCount}</span>`;
-        html += `    <span class="total-sessions ms-2" style="font-size: 0.75rem; font-weight: normal; opacity: 0.85;">(${sessionList.length} session${sessionList.length === 1 ? '' : 's'})</span>`;
-        html += '  </div>';
-        html += '  <div class="table-actions">';
-        html += '    <button type="button" class="btn btn-refresh-table bi bi-arrow-clockwise" title="Refresh"></button>';
-        html += '    <button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button>';
-        html += '  </div>';
-        html += '</div>';
+        const parts = [];
+        parts.push('<div class="session-table-header">');
+        parts.push('  <div class="table-title">');
+        parts.push('    <i class="bi bi-people-fill me-1"></i> Active Users');
+        parts.push(`    <span class="badge rounded-pill session-table-count ms-1" title="Unique Active Users">${activeUsersCount}</span>`);
+        parts.push(`    <span class="total-sessions ms-2" style="font-size: 0.75rem; font-weight: normal; opacity: 0.85;">(${sessionList.length} session${sessionList.length === 1 ? "" : "s"})</span>`);
+        parts.push('  </div>');
+        parts.push('  <div class="table-actions">');
+        parts.push('    <button type="button" class="btn btn-refresh-table bi bi-arrow-clockwise" title="Refresh"></button>');
+        parts.push('    <button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button>');
+        parts.push('  </div>');
+        parts.push('</div>');
 
-        html += '<div class="session-table-body">';
+        parts.push('<div class="session-table-body">');
         if (sessionList.length === 0) {
-            html += '<div class="text-muted p-4 text-center">No active users</div>';
+            parts.push('<div class="text-muted p-4 text-center">No active users</div>');
         } else {
-            html += '<table class="table table-sm table-striped table-hover">';
-            html += '  <thead><tr>';
+            parts.push('<table class="table table-sm table-striped table-hover">');
+            parts.push('  <thead><tr>');
             if (isGroup) {
-                html += '    <th class="col-node">Node</th>';
+                parts.push('    <th class="col-node">Node</th>');
             }
-            html += '    <th class="col-country">Country</th>';
-            html += '    <th class="col-user">User</th>';
-            html += '    <th class="col-ip">IP Address</th>';
-            html += '    <th class="col-sid">Session ID</th>';
-            html += '    <th class="text-end col-activities">Activities</th>';
-            html += '    <th class="col-created">Created Time</th>';
-            html += '  </tr></thead>';
-            html += '  <tbody>';
+            parts.push('    <th class="col-country">Country</th>');
+            parts.push('    <th class="col-user">User</th>');
+            parts.push('    <th class="col-ip">IP Address</th>');
+            parts.push('    <th class="col-sid">Session ID</th>');
+            parts.push('    <th class="text-end col-activities">Activities</th>');
+            parts.push('    <th class="col-created">Created Time</th>');
+            parts.push('  </tr></thead>');
+            parts.push('  <tbody>');
 
-            sessionList.forEach(s => {
-                const rowClass = s.inactive ? ' class="session-inactive text-muted"' : '';
-                html += `<tr${rowClass}>`;
+            for (let i = 0; i < sessionList.length; i++) {
+                const s = sessionList[i];
+                const rowClass = s.inactive ? ' class="session-inactive text-muted"' : "";
+                parts.push(`<tr${rowClass}>`);
                 if (isGroup) {
-                    html += `<td><span class="badge text-bg-secondary">${this.escapeHtml(s.nodeId || "-")}</span></td>`;
+                    parts.push(`<td><span class="badge text-bg-secondary">${this.escapeHtml(s.nodeId || "-")}</span></td>`);
                 }
-                // Country
-                html += '<td>';
+                parts.push("<td>");
                 if (s.flagSrc) {
-                    html += `<span class="flag-wrap" title="${this.escapeHtml(s.countryName)}"><img class="flag" src="${this.escapeHtml(s.flagSrc)}" alt="${this.escapeHtml(s.countryCode)}"> <span class="country-code">${this.escapeHtml(s.countryCode)}</span></span>`;
+                    parts.push(`<span class="flag-wrap" title="${this.escapeHtml(s.countryName)}"><img class="flag" src="${this.escapeHtml(s.flagSrc)}" alt="${this.escapeHtml(s.countryCode)}"> <span class="country-code">${this.escapeHtml(s.countryCode)}</span></span>`);
                 } else {
-                    html += '-';
+                    parts.push("-");
                 }
-                html += '</td>';
-                // User
-                html += '<td>';
+                parts.push("</td>");
+                parts.push("<td>");
                 if (s.username) {
-                    html += `<span class="fw-semibold">${this.escapeHtml(s.username)}</span>`;
+                    parts.push(`<span class="fw-semibold">${this.escapeHtml(s.username)}</span>`);
                 } else {
-                    html += '<span class="text-muted fst-italic">Anonymous</span>';
+                    parts.push('<span class="text-muted fst-italic">Anonymous</span>');
                 }
-                html += '</td>';
-                // IP Address
-                html += `<td>${s.ipAddress ? this.escapeHtml(s.ipAddress) : "-"}</td>`;
-                // Session ID
-                html += `<td><code class="session-id" title="${this.escapeHtml(s.sid)}">${this.escapeHtml(s.sid)}</code></td>`;
-                // Activities
-                html += `<td class="text-end"><span class="fw-bold">${s.count}</span></td>`;
-                // Created Time
-                html += `<td>${s.createdAt ? this.escapeHtml(s.createdAt) : "-"}</td>`;
-                html += '</tr>';
-            });
+                parts.push("</td>");
+                parts.push(`<td>${s.ipAddress ? this.escapeHtml(s.ipAddress) : "-"}</td>`);
+                parts.push(`<td><code class="session-id" title="${this.escapeHtml(s.sid)}">${this.escapeHtml(s.sid)}</code></td>`);
+                parts.push(`<td class="text-end"><span class="fw-bold">${s.count}</span></td>`);
+                parts.push(`<td>${s.createdAt ? this.escapeHtml(s.createdAt) : "-"}</td>`);
+                parts.push("</tr>");
+            }
 
-            html += '  </tbody>';
-            html += '</table>';
+            parts.push('  </tbody>');
+            parts.push('</table>');
         }
-        html += '</div>';
+        parts.push('</div>');
 
-        $tableWrap.html(html);
+        tableWrap.innerHTML = parts.join("");
 
-        $tableWrap.find(".btn-close-table").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.closeSessionTableView($sessionBox);
-        });
+        const closeBtn = tableWrap.querySelector(".btn-close-table");
+        if (closeBtn) {
+            closeBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.closeSessionTableView(boxEl);
+            }, { signal });
+        }
 
-        $tableWrap.find(".btn-refresh-table").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.renderSessionTable($sessionBox);
-        });
+        const refreshBtn = tableWrap.querySelector(".btn-refresh-table");
+        if (refreshBtn) {
+            refreshBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.renderSessionTable(boxEl);
+            }, { signal });
+        }
     }
 
     escapeHtml(str) {
@@ -4436,8 +4800,8 @@ class DashboardViewer {
     syncAndRenderCharts(appId) {
         const rawAct = this.rawActivityChartDataByApp[appId];
         const rawSes = this.rawSessionChartDataByApp[appId];
-        const actChart = this.getChart$(appId + ":data:activity");
-        const sesChart = this.getChart$(appId + ":data:session");
+        const actChart = this.getChart(appId + ":data:activity");
+        const sesChart = this.getChart(appId + ":data:session");
 
         if (rawAct && rawSes && actChart && sesChart) {
             const isSameOffset = (rawAct.dateOffset === rawSes.dateOffset);
@@ -4452,8 +4816,8 @@ class DashboardViewer {
             if (merged) {
                 actChart.ensureCanvas();
                 sesChart.ensureCanvas();
-                this.pruneDataPoints(merged.activity.labels, merged.activity.data1, merged.activity.data2, actChart.$container);
-                this.pruneDataPoints(merged.session.labels, merged.session.data1, merged.session.data2, sesChart.$container);
+                this.pruneDataPoints(merged.activity.labels, merged.activity.data1, merged.activity.data2, actChart.container);
+                this.pruneDataPoints(merged.session.labels, merged.session.data1, merged.session.data2, sesChart.container);
 
                 actChart.draw(rawAct.dateUnit, merged.activity.labels, merged.activity.data1, merged.activity.data2);
                 actChart.dateOffset = rawAct.dateOffset;
@@ -4471,7 +4835,7 @@ class DashboardViewer {
             const labels = [...rawAct.chartData.labels];
             const data1 = [...rawAct.chartData.data1];
             const data2 = [...rawAct.chartData.data2];
-            this.pruneDataPoints(labels, data1, data2, actChart.$container);
+            this.pruneDataPoints(labels, data1, data2, actChart.container);
             actChart.draw(rawAct.dateUnit, labels, data1, data2);
             actChart.dateOffset = rawAct.dateOffset;
             actChart.period = null;
@@ -4481,7 +4845,7 @@ class DashboardViewer {
             const labels = [...rawSes.chartData.labels];
             const data1 = [...rawSes.chartData.data1];
             const data2 = [...rawSes.chartData.data2];
-            this.pruneDataPoints(labels, data1, data2, sesChart.$container);
+            this.pruneDataPoints(labels, data1, data2, sesChart.container);
             sesChart.draw(rawSes.dateUnit, labels, data1, data2);
             sesChart.dateOffset = rawSes.dateOffset;
             sesChart.period = null;
@@ -4489,7 +4853,7 @@ class DashboardViewer {
     }
 
     processChartData(nodeId, appId, exporterType, eventId, exporterKey, chartData) {
-        const dashboardChart = this.getChart$(exporterKey);
+        const dashboardChart = this.getChart(exporterKey);
         if (!dashboardChart) return;
         this.setLoading(appId, false);
 
@@ -4505,7 +4869,8 @@ class DashboardViewer {
                     if (actMap && actMap[nodeId]) {
                         actMap[nodeId].interim = 0;
                         actMap[nodeId].errors = 0;
-                        this.printActivityStatus(key, this.aggregateActivities(key));
+                        this.dirtyActivityStatus.add(key);
+                        this.scheduleUiFlush();
                     }
                 } else {
                     this.resetInterimActivityStatus(key);
@@ -4559,7 +4924,7 @@ class DashboardViewer {
 
             dashboardChart.ensureCanvas();
             if (!chartData.period) {
-                this.pruneDataPoints(labels, data1, data2, dashboardChart.$container);
+                this.pruneDataPoints(labels, data1, data2, dashboardChart.container);
             }
             dashboardChart.draw(dateUnit, labels, data1, data2);
             dashboardChart.dateOffset = dateOffset;
@@ -4576,7 +4941,7 @@ class DashboardViewer {
                         dashboardChart.getLabels(),
                         dashboardChart.getDataset(0),
                         dashboardChart.getDataset(1),
-                        dashboardChart.$container
+                        dashboardChart.container
                     );
                     dashboardChart.requestUpdate();
                 }
@@ -4585,7 +4950,7 @@ class DashboardViewer {
                         const key = appId + ":event:" + eventId;
                         this.resetInterimTimer(key);
                     }
-                    const otherChart = this.getChart$(appId + ":data:session");
+                    const otherChart = this.getChart(appId + ":data:session");
                     if (otherChart && otherChart.isDrawn()) {
                         const otherLabels = otherChart.getLabels();
                         if (otherLabels && !otherLabels.includes(label)) {
@@ -4594,13 +4959,13 @@ class DashboardViewer {
                                 otherChart.getLabels(),
                                 otherChart.getDataset(0),
                                 otherChart.getDataset(1),
-                                otherChart.$container
+                                otherChart.container
                             );
                             otherChart.requestUpdate();
                         }
                     }
                 } else if (eventId === "session") {
-                    const otherChart = this.getChart$(appId + ":data:activity");
+                    const otherChart = this.getChart(appId + ":data:activity");
                     if (otherChart && otherChart.isDrawn()) {
                         const otherLabels = otherChart.getLabels();
                         if (otherLabels && !otherLabels.includes(label)) {
@@ -4609,7 +4974,7 @@ class DashboardViewer {
                                 otherChart.getLabels(),
                                 otherChart.getDataset(0),
                                 otherChart.getDataset(1),
-                                otherChart.$container
+                                otherChart.container
                             );
                             otherChart.requestUpdate();
                         }
@@ -4649,19 +5014,22 @@ class DashboardViewer {
         return { deltaDiff, auxDiff, isFirstForLabel };
     }
 
-    pruneDataPoints(labels, data1, data2, $container) {
+    pruneDataPoints(labels, data1, data2, container) {
         if (this.cachedCanvasWidth === 0) {
             let w = 0;
-            if ($container) {
-                w = $container.children("canvas").width();
-                if (w === 0) w = $container.width();
+            const target = this.unwrapElement(container);
+            if (target) {
+                const canvas = target.querySelector(":scope > canvas");
+                w = canvas ? canvas.clientWidth : 0;
+                if (w === 0) w = target.clientWidth;
             }
             if (w === 0) {
                 for (let key in this.charts) {
                     const dashboardChart = this.charts[key];
-                    if (dashboardChart) {
-                        w = dashboardChart.$container.children("canvas").width();
-                        if (w === 0) w = dashboardChart.$container.width();
+                    if (dashboardChart && dashboardChart.container) {
+                        const canvas = dashboardChart.container.querySelector(":scope > canvas");
+                        w = canvas ? canvas.clientWidth : 0;
+                        if (w === 0) w = dashboardChart.container.clientWidth;
                         if (w > 0) break;
                     }
                 }
@@ -4730,12 +5098,43 @@ class DashboardViewer {
             clearInterval(this.sessionSweepTimer);
             this.sessionSweepTimer = null;
         }
+        for (const key in this.consoles) {
+            const state = this.consoleStateByElement.get(this.consoles[key]);
+            if (state) {
+                if (state.timer) clearTimeout(state.timer);
+                if (state.prevTimer) clearTimeout(state.prevTimer);
+            }
+        }
+        for (const key in this.indicators) {
+            const el = this.indicators[key];
+            if (el) {
+                const timer = this.indicatorBlinkTimers.get(el);
+                if (timer) clearTimeout(timer);
+                const barEl = el.querySelector(":scope > .sampling-timer-bar");
+                if (barEl) {
+                    const barState = this.samplingTimerStateByElement.get(barEl);
+                    if (barState) {
+                        if (barState.timer) clearInterval(barState.timer);
+                        if (barState.anim) barState.anim.cancel();
+                    }
+                }
+            }
+        }
+        for (const state of this.activeSessionStates) {
+            const abortController = this.sessionTableAbortByBox.get(state.boxEl);
+            if (abortController) {
+                abortController.abort();
+            }
+        }
         this.pendingActivityStatus = {};
+        this.dirtyActivityStatus.clear();
         this.dirtyCurrentCounts.clear();
+        this.pendingBlinkIndicators.clear();
         this.pendingOverflowArrivals = {};
         this.pendingSessionMetaDisplays.clear();
         this.activityStatusDomCache = {};
         this.activeSessionStates.clear();
+        this.formattedDateCache.clear();
         Object.values(this.painters).forEach((painter) => {
             if (painter && typeof painter.destroy === "function") {
                 painter.destroy();
@@ -4760,7 +5159,7 @@ class DashboardViewer {
  * sparkline history charts, and metric detail popovers.
  *
  * @version 4.5
- * @last-modified 2026-10-09
+ * @last-modified 2026-12-17
  */
 class MetricsViewer {
     constructor() {
@@ -4768,15 +5167,107 @@ class MetricsViewer {
         this.metricHistories = {};
         this.maxMetricHistory = 30;
         this.activePopoverKey = null;
+        this.popoverCache = null;
+        this.expandedBars = new Set();
+        this.expandedCardsByBar = new WeakMap();
+        this.expandedCardsByKey = new Map();
+        this.panelResizeObserver = null;
+        this.themeObserver = null;
     }
 
-    putMetric$(nodeId, appId, metricId, $metric) {
-        const key = nodeId + ":" + appId + ":metric:" + metricId;
-        this.metrics[key] = $metric;
+    unwrapElement(target) {
+        if (!target) return null;
+        return target.nodeType ? target : (target[0] || null);
     }
 
-    getMetric$(nodeId, exporterKey) {
-        return this.metrics[nodeId + ":" + exporterKey];
+    isDarkMode() {
+        return document.documentElement.getAttribute("data-bs-theme") === "dark" ||
+            document.body.classList.contains("dark-mode");
+    }
+
+    ensureObservers() {
+        if (!this.panelResizeObserver && typeof ResizeObserver !== "undefined") {
+            this.panelResizeObserver = new ResizeObserver((entries) => {
+                for (let i = 0; i < entries.length; i++) {
+                    const panel = entries[i].target;
+                    const barEl = panel.closest(".node.metrics-bar");
+                    if (barEl && this.expandedBars.has(barEl)) {
+                        const cardMap = this.expandedCardsByBar.get(barEl);
+                        if (cardMap) {
+                            for (const [historyKey, card] of cardMap.entries()) {
+                                const history = this.metricHistories[historyKey];
+                                this.renderDetailCard(card, history || null, card.fallbackTitle);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        if (!this.themeObserver && typeof MutationObserver !== "undefined") {
+            this.themeObserver = new MutationObserver(() => {
+                if (this.activePopoverKey) {
+                    this.renderPopoverChart();
+                }
+                for (const barEl of this.expandedBars) {
+                    const cardMap = this.expandedCardsByBar.get(barEl);
+                    if (cardMap) {
+                        for (const [historyKey, card] of cardMap.entries()) {
+                            const history = this.metricHistories[historyKey];
+                            this.renderDetailCard(card, history || null, card.fallbackTitle);
+                        }
+                    }
+                }
+            });
+            this.themeObserver.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ["data-bs-theme"]
+            });
+            if (document.body) {
+                this.themeObserver.observe(document.body, {
+                    attributes: true,
+                    attributeFilter: ["class"]
+                });
+            }
+        }
+    }
+
+    putMetric(nodeId, appId, metricId, metricEl) {
+        const el = this.unwrapElement(metricEl);
+        if (!el) return;
+        const exporterKey = appId + ":metric:" + metricId;
+        const key = nodeId + ":" + exporterKey;
+        const dd = el.querySelector("dd:not(.sparkline-wrap)");
+        const nameEl = el.querySelector("dt .name");
+        const entry = {
+            el,
+            nodeId,
+            appId,
+            metricId,
+            exporterKey,
+            historyKey: key,
+            isAppMetric: !!el.closest(".app-metrics"),
+            titleText: nameEl ? nameEl.textContent.trim() : metricId,
+            dd,
+            valEl: dd ? dd.querySelector(".value") : null,
+            unitEl: dd ? dd.querySelector(".unit") : null,
+            sparklineCanvas: el.querySelector("canvas.sparkline"),
+            lastText: null,
+            lastUnit: null,
+            lastData: null,
+            titleDirty: false
+        };
+        el.dataset.historyKey = key;
+        el.addEventListener("mouseenter", () => {
+            if (entry.titleDirty && entry.lastData) {
+                entry.titleDirty = false;
+                el.setAttribute("title", JSON.stringify(entry.lastData, null, 2));
+            }
+        }, { passive: true });
+        this.metrics[key] = entry;
+    }
+
+    getMetric(nodeId, exporterKey) {
+        return this.metrics[nodeId + ":" + exporterKey] || null;
     }
 
     processMessage(nodeId, message) {
@@ -4810,40 +5301,61 @@ class MetricsViewer {
     }
 
     processMetricData(nodeId, appId, exporterType, metricId, exporterKey, metricData) {
-        const $metric = this.getMetric$(nodeId, exporterKey);
+        const entry = this.getMetric(nodeId, exporterKey);
         const historyKey = nodeId + ":" + exporterKey;
-        if ($metric) {
-            const $dd = $metric.find("dd").not(".sparkline-wrap");
-            let $val = $dd.find(".value");
-            if (!$val.length) {
-                $dd.empty();
-                $val = $("<span class=\"value\"></span>").appendTo($dd);
-                if (metricData.unit) {
-                    $("<small class=\"unit\"></small>").text(metricData.unit).appendTo($dd);
-                }
-            } else {
-                const $unit = $dd.find(".unit");
-                if ($unit.length && !$unit.text() && metricData.unit) {
-                    $unit.text(metricData.unit);
+        if (entry) {
+            const dd = entry.dd;
+            if (dd) {
+                if (!entry.valEl) {
+                    dd.textContent = "";
+                    const valEl = document.createElement("span");
+                    valEl.className = "value";
+                    dd.appendChild(valEl);
+                    entry.valEl = valEl;
+                    if (metricData.unit) {
+                        const unitEl = document.createElement("small");
+                        unitEl.className = "unit";
+                        unitEl.textContent = metricData.unit;
+                        dd.appendChild(unitEl);
+                        entry.unitEl = unitEl;
+                        entry.lastUnit = metricData.unit;
+                    }
+                } else if (entry.unitEl && !entry.lastUnit && !entry.unitEl.textContent && metricData.unit) {
+                    entry.unitEl.textContent = metricData.unit;
+                    entry.lastUnit = metricData.unit;
                 }
             }
-            let formatted = metricData.format;
-            for (let key in metricData.data) {
-                formatted = formatted.replace("{" + key + "}", metricData.data[key]);
+            let formatted = metricData.format || "";
+            if (metricData.data) {
+                for (let key in metricData.data) {
+                    formatted = formatted.replace("{" + key + "}", metricData.data[key]);
+                }
             }
-            $val.text(formatted);
-            $metric.attr("title", JSON.stringify(metricData.data, null, 2));
+            if (entry.valEl && entry.lastText !== formatted) {
+                entry.lastText = formatted;
+                entry.valEl.textContent = formatted;
+            }
+            entry.lastData = metricData.data;
+            entry.titleDirty = true;
 
             // Record history and render sparkline
             this.recordMetricHistory(historyKey, metricId, metricData, formatted);
-            const $sparkline = $metric.find("canvas.sparkline");
-            if ($sparkline.length) {
-                this.renderSparkline($sparkline[0], historyKey, metricId);
+            if (entry.sparklineCanvas) {
+                this.renderSparkline(entry.sparklineCanvas, historyKey, metricId);
             }
 
             // Update popover chart if this metric is currently displayed
             if (this.activePopoverKey === historyKey) {
                 this.renderPopoverChart();
+            }
+
+            // Update any expanded inline detail cards for this metric
+            const expandedCards = this.expandedCardsByKey.get(historyKey);
+            if (expandedCards && expandedCards.size > 0) {
+                const history = this.metricHistories[historyKey];
+                for (const card of expandedCards) {
+                    this.renderDetailCard(card, history, card.fallbackTitle);
+                }
             }
         }
     }
@@ -5023,44 +5535,89 @@ class MetricsViewer {
         ctx.restore();
     }
 
-    toggleMetricPopover(exporterKey, $metric, nodeId) {
+    getPopoverElements() {
+        const root = document.getElementById("metric-popover");
+        if (!root) return null;
+        if (!this.popoverCache || this.popoverCache.root !== root) {
+            this.popoverCache = {
+                root,
+                arrow: root.querySelector(".popover-arrow"),
+                title: root.querySelector(".popover-title"),
+                current: root.querySelector(".popover-current"),
+                statMin: root.querySelector(".stat-min"),
+                statMax: root.querySelector(".stat-max"),
+                statAvg: root.querySelector(".stat-avg"),
+                details: root.querySelector(".popover-details"),
+                canvas: root.querySelector("canvas.popover-chart")
+            };
+        }
+        return this.popoverCache;
+    }
+
+    toggleMetricPopover(exporterKey, metricEl, nodeId) {
         const historyKey = nodeId ? (nodeId + ":" + exporterKey) : exporterKey;
         if (this.activePopoverKey === historyKey) {
             this.hideMetricPopover();
         } else {
-            this.showMetricPopover(exporterKey, $metric, nodeId);
+            this.showMetricPopover(exporterKey, metricEl, nodeId);
         }
     }
 
-    showMetricPopover(exporterKey, $metric, nodeId) {
+    showMetricPopover(exporterKey, metricEl, nodeId) {
+        const el = this.unwrapElement(metricEl);
+        if (!el) return;
         const historyKey = nodeId ? (nodeId + ":" + exporterKey) : exporterKey;
         const history = this.metricHistories[historyKey];
         if (!history || !history.length) return;
 
         this.activePopoverKey = historyKey;
 
-        const $popover = $("#metric-popover");
-        if (!$popover.length) return;
+        const pop = this.getPopoverElements();
+        if (!pop) return;
 
-        const offset = $metric.offset();
-        const mWidth = $metric.outerWidth();
-        const mHeight = $metric.outerHeight();
+        const rect = el.getBoundingClientRect();
+        const offsetTop = rect.top + window.scrollY;
+        const offsetLeft = rect.left + window.scrollX;
+        const mWidth = rect.width;
+        const mHeight = rect.height;
         const pWidth = 310;
 
-        let top = offset.top + mHeight + 7;
-        let left = offset.left + (mWidth / 2) - (pWidth / 2);
-        left = Math.max(10, Math.min(left, $(window).width() - pWidth - 10));
+        let top = offsetTop + mHeight + 7;
+        let left = offsetLeft + (mWidth / 2) - (pWidth / 2);
+        left = Math.max(10, Math.min(left, document.documentElement.clientWidth - pWidth - 10));
 
-        const arrowLeft = offset.left + (mWidth / 2) - left;
-        $popover.find(".popover-arrow").css("left", Math.max(14, Math.min(arrowLeft, pWidth - 18)) + "px");
+        const arrowLeft = offsetLeft + (mWidth / 2) - left;
+        if (pop.arrow) {
+            pop.arrow.style.left = Math.max(14, Math.min(arrowLeft, pWidth - 18)) + "px";
+        }
 
-        $popover.css({ top: top + "px", left: left + "px" }).fadeIn(120);
+        const popover = pop.root;
+        popover.style.top = top + "px";
+        popover.style.left = left + "px";
+        if (popover.style.display === "none" || getComputedStyle(popover).display === "none") {
+            popover.style.display = "block";
+            if (typeof popover.animate === "function") {
+                popover.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+            }
+        }
         this.renderPopoverChart();
     }
 
     hideMetricPopover() {
         this.activePopoverKey = null;
-        $("#metric-popover").hide();
+        const popover = document.getElementById("metric-popover");
+        if (popover) {
+            popover.style.display = "none";
+        }
+    }
+
+    appendDetailItem(container, label, value) {
+        const span = document.createElement("span");
+        const strong = document.createElement("strong");
+        strong.textContent = label + ":";
+        span.appendChild(strong);
+        span.appendChild(document.createTextNode(String(value)));
+        container.appendChild(span);
     }
 
     renderPopoverChart() {
@@ -5068,25 +5625,305 @@ class MetricsViewer {
         const history = this.metricHistories[this.activePopoverKey];
         if (!history || !history.length) return;
 
-        const $popover = $("#metric-popover");
+        const pop = this.getPopoverElements();
+        if (!pop) return;
+        this.renderDetailCard(pop, history);
+    }
+
+    createDetailCardElement(historyKey, titleText, scopeLabel, isAppMetric = false) {
+        const card = document.createElement("div");
+        card.className = isAppMetric ? "metric-detail-card is-app-metric" : "metric-detail-card";
+        card.dataset.historyKey = historyKey;
+
+        const header = document.createElement("div");
+        header.className = "popover-header";
+
+        const titleArea = document.createElement("div");
+        titleArea.className = "popover-title-area";
+        const titleEl = document.createElement("span");
+        titleEl.className = "popover-title";
+        titleEl.textContent = titleText || "";
+        const currentEl = document.createElement("span");
+        currentEl.className = "popover-current";
+        currentEl.textContent = "-";
+        titleArea.appendChild(titleEl);
+        titleArea.appendChild(currentEl);
+        header.appendChild(titleArea);
+
+        if (scopeLabel) {
+            const badge = document.createElement("span");
+            badge.className = "metric-scope-badge";
+            badge.textContent = scopeLabel;
+            header.appendChild(badge);
+        }
+
+        const body = document.createElement("div");
+        body.className = "popover-body";
+
+        const chartWrap = document.createElement("div");
+        chartWrap.className = "popover-chart-wrap";
+        const canvas = document.createElement("canvas");
+        canvas.className = "popover-chart";
+        canvas.width = 286;
+        canvas.height = 110;
+        chartWrap.appendChild(canvas);
+
+        const stats = document.createElement("div");
+        stats.className = "popover-stats";
+        const makeStat = (label, cls) => {
+            const item = document.createElement("span");
+            item.className = "stat-item";
+            const lbl = document.createElement("span");
+            lbl.className = "stat-label";
+            lbl.textContent = label;
+            const val = document.createElement("span");
+            val.className = "stat-val " + cls;
+            val.textContent = "-";
+            item.appendChild(lbl);
+            item.appendChild(val);
+            return { item, val };
+        };
+        const minStat = makeStat("Min", "stat-min");
+        const maxStat = makeStat("Max", "stat-max");
+        const avgStat = makeStat("Avg", "stat-avg");
+        stats.appendChild(minStat.item);
+        stats.appendChild(maxStat.item);
+        stats.appendChild(avgStat.item);
+
+        const details = document.createElement("div");
+        details.className = "popover-details";
+
+        body.appendChild(chartWrap);
+        body.appendChild(stats);
+        body.appendChild(details);
+        card.appendChild(header);
+        card.appendChild(body);
+
+        return {
+            root: card,
+            historyKey,
+            fallbackTitle: titleText || "",
+            title: titleEl,
+            current: currentEl,
+            statMin: minStat.val,
+            statMax: maxStat.val,
+            statAvg: avgStat.val,
+            details,
+            canvas
+        };
+    }
+
+    isBarChartsExpanded(barEl) {
+        const el = this.unwrapElement(barEl);
+        return !!(el && this.expandedBars.has(el));
+    }
+
+    toggleBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el) return;
+        if (this.expandedBars.has(el)) {
+            this.collapseBarCharts(el);
+        } else {
+            this.expandBarCharts(el);
+        }
+    }
+
+    expandBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el) return;
+        this.ensureObservers();
+        this.hideMetricPopover();
+        this.expandedBars.add(el);
+        el.classList.add("charts-expanded");
+
+        const btn = el.querySelector(".btn-toggle-charts");
+        if (btn) {
+            btn.classList.add("on");
+            btn.setAttribute("aria-expanded", "true");
+            btn.setAttribute("title", "Collapse metric charts");
+        }
+
+        let panel = el.querySelector(":scope > .metrics-charts-panel");
+        if (!panel) {
+            panel = document.createElement("div");
+            panel.className = "metrics-charts-panel";
+            el.appendChild(panel);
+        }
+        panel.style.display = "";
+
+        if (this.panelResizeObserver) {
+            this.panelResizeObserver.observe(panel);
+        }
+        this.syncBarCharts(el);
+    }
+
+    collapseBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el) return;
+        this.expandedBars.delete(el);
+        el.classList.remove("charts-expanded");
+
+        const btn = el.querySelector(".btn-toggle-charts");
+        if (btn) {
+            btn.classList.remove("on");
+            btn.setAttribute("aria-expanded", "false");
+            btn.setAttribute("title", "Expand metric charts");
+        }
+
+        this.unregisterBarCards(el);
+        const panel = el.querySelector(":scope > .metrics-charts-panel");
+        if (panel) {
+            if (this.panelResizeObserver) {
+                this.panelResizeObserver.unobserve(panel);
+            }
+            panel.style.display = "none";
+            panel.textContent = "";
+        }
+    }
+
+    unregisterBarCards(barEl) {
+        const cardMap = this.expandedCardsByBar.get(barEl);
+        if (!cardMap) return;
+        for (const [historyKey, card] of cardMap.entries()) {
+            const set = this.expandedCardsByKey.get(historyKey);
+            if (set) {
+                set.delete(card);
+                if (set.size === 0) {
+                    this.expandedCardsByKey.delete(historyKey);
+                }
+            }
+        }
+        cardMap.clear();
+    }
+
+    getVisibleBarMetricEntries(barEl) {
+        const entries = [];
+        const collectFromGroup = (containerSelector) => {
+            const container = barEl.querySelector(`:scope > ${containerSelector}`);
+            if (!container || container.style.display === "none") return;
+            const metricEls = container.querySelectorAll(":scope > .metric.available");
+            for (let i = 0; i < metricEls.length; i++) {
+                const mEl = metricEls[i];
+                if (mEl.style.display === "none") continue;
+                const historyKey = mEl.dataset.historyKey;
+                const entry = historyKey ? this.metrics[historyKey] : null;
+                if (entry) {
+                    entries.push(entry);
+                }
+            }
+        };
+        collectFromGroup(".node-metrics");
+        collectFromGroup(".app-metrics");
+        return entries;
+    }
+
+    syncBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el || !this.expandedBars.has(el)) return;
+        const panel = el.querySelector(":scope > .metrics-charts-panel");
+        if (!panel) return;
+
+        const visibleEntries = this.getVisibleBarMetricEntries(el);
+        let prevCards = this.expandedCardsByBar.get(el);
+        if (!prevCards) {
+            prevCards = new Map();
+            this.expandedCardsByBar.set(el, prevCards);
+        }
+
+        // Remove cards for metrics no longer visible
+        const nextKeys = new Set(visibleEntries.map(e => e.historyKey));
+        for (const [historyKey, card] of prevCards.entries()) {
+            if (!nextKeys.has(historyKey)) {
+                const set = this.expandedCardsByKey.get(historyKey);
+                if (set) {
+                    set.delete(card);
+                    if (set.size === 0) this.expandedCardsByKey.delete(historyKey);
+                }
+                if (card.root.parentNode === panel) {
+                    panel.removeChild(card.root);
+                }
+                prevCards.delete(historyKey);
+            }
+        }
+
+        if (visibleEntries.length === 0) {
+            panel.style.display = "none";
+            return;
+        }
+        panel.style.display = "";
+
+        for (let i = 0; i < visibleEntries.length; i++) {
+            const entry = visibleEntries[i];
+            let card = prevCards.get(entry.historyKey);
+            if (!card) {
+                const scopeLabel = entry.isAppMetric ? entry.appId : null;
+                card = this.createDetailCardElement(entry.historyKey, entry.titleText, scopeLabel, entry.isAppMetric);
+                prevCards.set(entry.historyKey, card);
+                let keySet = this.expandedCardsByKey.get(entry.historyKey);
+                if (!keySet) {
+                    keySet = new Set();
+                    this.expandedCardsByKey.set(entry.historyKey, keySet);
+                }
+                keySet.add(card);
+                panel.appendChild(card.root);
+            } else if (panel.children[i] !== card.root) {
+                panel.insertBefore(card.root, panel.children[i] || null);
+            }
+            const history = this.metricHistories[entry.historyKey] || null;
+            this.renderDetailCard(card, history, entry.titleText);
+        }
+    }
+
+    refreshExpandedBars() {
+        for (const barEl of this.expandedBars) {
+            if (barEl.style.display !== "none") {
+                this.syncBarCharts(barEl);
+            }
+        }
+    }
+
+    renderDetailCard(card, history, fallbackTitle = "") {
+        if (!card) return;
+        if (!history || !history.length) {
+            if (card.title && fallbackTitle) card.title.textContent = fallbackTitle;
+            if (card.current) card.current.textContent = "-";
+            if (card.statMin) card.statMin.textContent = "-";
+            if (card.statMax) card.statMax.textContent = "-";
+            if (card.statAvg) card.statAvg.textContent = "-";
+            if (card.details) card.details.textContent = "";
+            if (card.canvas) {
+                const dpr = window.devicePixelRatio || 1;
+                const width = card.canvas.clientWidth || 286;
+                const height = 110;
+                if (card.canvas.width !== Math.round(width * dpr) || card.canvas.height !== Math.round(height * dpr)) {
+                    card.canvas.width = Math.round(width * dpr);
+                    card.canvas.height = Math.round(height * dpr);
+                }
+                const ctx = card.canvas.getContext("2d");
+                ctx.clearRect(0, 0, card.canvas.width, card.canvas.height);
+            }
+            return;
+        }
+
         const last = history[history.length - 1];
 
-        $popover.find(".popover-title").text(last.title || last.metricId);
-        $popover.find(".popover-current").text(last.formatted + (last.unit ? " " + last.unit : ""));
+        if (card.title) card.title.textContent = last.title || last.metricId;
+        if (card.current) card.current.textContent = last.formatted + (last.unit ? " " + last.unit : "");
 
         // Calculate Min, Max, Avg for val1
         let min1 = Infinity;
         let max1 = -Infinity;
         let sum1 = 0;
         let count1 = 0;
-        history.forEach(h => {
+        for (let i = 0; i < history.length; i++) {
+            const h = history[i];
             if (typeof h.val1 === "number") {
                 if (h.val1 < min1) min1 = h.val1;
                 if (h.val1 > max1) max1 = h.val1;
                 sum1 += h.val1;
                 count1++;
             }
-        });
+        }
         const avg1 = count1 > 0 ? (sum1 / count1) : 0;
 
         const formatVal = (v) => {
@@ -5098,64 +5935,71 @@ class MetricsViewer {
             return Number.isInteger(v) ? v : v.toFixed(1);
         };
 
-        $popover.find(".stat-min").text(count1 > 0 ? formatVal(min1) : "-");
-        $popover.find(".stat-max").text(count1 > 0 ? formatVal(max1) : "-");
-        $popover.find(".stat-avg").text(count1 > 0 ? formatVal(avg1) : "-");
+        if (card.statMin) card.statMin.textContent = count1 > 0 ? formatVal(min1) : "-";
+        if (card.statMax) card.statMax.textContent = count1 > 0 ? formatVal(max1) : "-";
+        if (card.statAvg) card.statAvg.textContent = count1 > 0 ? formatVal(avg1) : "-";
 
         // Details breakdown
-        const $details = $popover.find(".popover-details").empty();
-        if (last.metricId === "cpu") {
-            if (typeof last.data.systemCpu === "number" && last.data.systemCpu >= 0) {
-                $details.append(`<span><strong>System:</strong>${last.data.systemCpu}%</span>`);
+        const detailsEl = card.details;
+        if (detailsEl) {
+            detailsEl.textContent = "";
+            const frag = document.createDocumentFragment();
+            if (last.metricId === "cpu") {
+                if (typeof last.data.systemCpu === "number" && last.data.systemCpu >= 0) {
+                    this.appendDetailItem(frag, "System", last.data.systemCpu + "%");
+                }
+                if (last.data.systemLoad !== undefined && last.data.systemLoad >= 0) {
+                    this.appendDetailItem(frag, "Load", last.data.systemLoad);
+                }
+                if (last.data.processors) {
+                    this.appendDetailItem(frag, "Cores", last.data.processors);
+                }
+            } else if (last.metricId === "heap") {
+                if (last.data.maxKB) {
+                    this.appendDetailItem(frag, "Max", last.data.maxKB);
+                }
+                if (last.data.usedKB) {
+                    this.appendDetailItem(frag, "Used", last.data.usedKB);
+                }
+            } else if (last.metricId.endsWith("-tp") || last.metricId === "tp") {
+                if (last.data.max !== undefined) {
+                    this.appendDetailItem(frag, "Max Pool", last.data.max < 0 ? "Unbounded" : last.data.max);
+                }
+                if (last.data.queued !== undefined) {
+                    this.appendDetailItem(frag, "Queued", last.data.queued);
+                }
+                if (last.data.workerName) {
+                    this.appendDetailItem(frag, "Worker", last.data.workerName);
+                }
+            } else if (last.metricId.startsWith("cp") || last.metricId.endsWith("-cp") || last.metricId === "cp" || last.data.poolName) {
+                if (last.data.idle !== undefined) {
+                    this.appendDetailItem(frag, "Idle", last.data.idle);
+                }
+                if (last.data.awaiting !== undefined) {
+                    this.appendDetailItem(frag, "Awaiting", last.data.awaiting);
+                }
+                if (last.data.active !== undefined) {
+                    this.appendDetailItem(frag, "Active", last.data.active);
+                }
+                if (last.data.poolName) {
+                    this.appendDetailItem(frag, "Pool", last.data.poolName);
+                }
             }
-            if (last.data.systemLoad !== undefined && last.data.systemLoad >= 0) {
-                $details.append(`<span><strong>Load:</strong>${last.data.systemLoad}</span>`);
-            }
-            if (last.data.processors) {
-                $details.append(`<span><strong>Cores:</strong>${last.data.processors}</span>`);
-            }
-        } else if (last.metricId === "heap") {
-            if (last.data.maxKB) {
-                $details.append(`<span><strong>Max:</strong>${last.data.maxKB}</span>`);
-            }
-            if (last.data.usedKB) {
-                $details.append(`<span><strong>Used:</strong>${last.data.usedKB}</span>`);
-            }
-        } else if (last.metricId.endsWith("-tp") || last.metricId === "tp") {
-            if (last.data.max !== undefined) {
-                $details.append(`<span><strong>Max Pool:</strong>${last.data.max < 0 ? 'Unbounded' : last.data.max}</span>`);
-            }
-            if (last.data.queued !== undefined) {
-                $details.append(`<span><strong>Queued:</strong>${last.data.queued}</span>`);
-            }
-            if (last.data.workerName) {
-                $details.append(`<span><strong>Worker:</strong>${last.data.workerName}</span>`);
-            }
-        } else if (last.metricId.startsWith("cp") || last.metricId.endsWith("-cp") || last.metricId === "cp" || last.data.poolName) {
-            if (last.data.idle !== undefined) {
-                $details.append(`<span><strong>Idle:</strong>${last.data.idle}</span>`);
-            }
-            if (last.data.awaiting !== undefined) {
-                $details.append(`<span><strong>Awaiting:</strong>${last.data.awaiting}</span>`);
-            }
-            if (last.data.active !== undefined) {
-                $details.append(`<span><strong>Active:</strong>${last.data.active}</span>`);
-            }
-            if (last.data.poolName) {
-                $details.append(`<span><strong>Pool:</strong>${last.data.poolName}</span>`);
-            }
+            detailsEl.appendChild(frag);
         }
 
         // Render Canvas
-        const canvas = $popover.find("canvas.popover-chart")[0];
+        const canvas = card.canvas;
         if (!canvas) return;
 
         const dpr = window.devicePixelRatio || 1;
-        const width = 286;
+        const width = canvas.clientWidth || 286;
         const height = 110;
-        if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-            canvas.width = width * dpr;
-            canvas.height = height * dpr;
+        const targetW = Math.round(width * dpr);
+        const targetH = Math.round(height * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
         }
 
         const ctx = canvas.getContext("2d");
@@ -5190,8 +6034,9 @@ class MetricsViewer {
         const plotH = height - padTop - padBottom;
 
         // Grid lines (3 horizontal lines)
-        const gridColor = "rgba(0, 0, 0, 0.08)";
-        const textColor = "#64748b";
+        const dark = this.isDarkMode();
+        const gridColor = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)";
+        const textColor = dark ? "#94a3b8" : "#64748b";
 
         ctx.strokeStyle = gridColor;
         ctx.lineWidth = 1;
@@ -5284,10 +6129,23 @@ class MetricsViewer {
     }
 
     clear() {
+        for (const barEl of Array.from(this.expandedBars)) {
+            this.collapseBarCharts(barEl);
+        }
+        this.expandedBars.clear();
+        this.expandedCardsByKey.clear();
+        if (this.panelResizeObserver) {
+            this.panelResizeObserver.disconnect();
+            this.panelResizeObserver = null;
+        }
+        if (this.themeObserver) {
+            this.themeObserver.disconnect();
+            this.themeObserver = null;
+        }
         this.metrics = {};
         this.metricHistories = {};
-        this.activePopoverKey = null;
-        $("#metric-popover").hide();
+        this.hideMetricPopover();
+        this.popoverCache = null;
     }
 }
 
@@ -5296,12 +6154,12 @@ class MetricsViewer {
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-10
+ * @last-modified 2026-12-17
  */
 class DashboardBuilder {
     constructor(options = {}) {
         this.options = options;
-        this.options.onRenderUptime = ($el, startTime) => this.renderUptime($el, startTime);
+        this.options.onRenderUptime = (el, startTime) => this.renderUptime(el, startTime);
         this.uptimeMode = "uptime";
         this.uptimeTimer = null;
         this.settings = {};
@@ -5319,7 +6177,8 @@ class DashboardBuilder {
         this.currentGroupId = null;
         this.selectedNodeIdByGroup = {};
         this.metricsExpandedByGroup = {};
-        this.currentAjax = null;
+        this.currentFetchController = null;
+        this.eventsAbortController = null;
         this.nodeJoinedTimer = null;
         this.refreshTimer = null;
         this.refreshChartTimer = null;
@@ -5344,161 +6203,185 @@ class DashboardBuilder {
         this.currentBaseDate = dayjs();
         this.consoleWideMode = false;
 
-        if (this.currentAjax) {
-            this.currentAjax.abort();
-            this.currentAjax = null;
+        if (this.currentFetchController) {
+            this.currentFetchController.abort();
+            this.currentFetchController = null;
         }
 
         this.suspendMonitoring();
         this.showLoadingMessage();
-        this.currentAjax = $.ajax({
-            url: baseUrl + "/appmon/config/data",
-            type: "get",
-            dataType: "json",
-            data: {
-                nodeToSubscribe: nodeToSubscribe || null,
-                appsToSubscribe: appsToSubscribe || null
-            },
-            success: (data) => {
-                this.currentAjax = null;
-                if (data) {
-                    if (!data.nodes || !data.nodes.length || !data.appsToSubscribe || !data.apps || !data.apps.length) {
-                        this.showEmptyAppMessage();
-                        return;
-                    }
-                    if (appsToSubscribe) {
-                        this.appsToSubscribe = data.appsToSubscribe;
-                    }
 
-                    this.settings = { ...data.settings };
-                    this.clusterMode = this.settings.clusterMode || "direct";
-                    this.isGatewayMode = (this.settings.clusterMode === "gateway");
-                    this.counterPersistInterval = this.settings.counterPersistInterval || 5;
-                    this.groups = [];
-                    this.nodes = [];
-                    this.apps = [];
-                    this.viewers = [];
-                    this.groupViewers = {};
-                    this.metricsViewer.clear();
-                    this.clients = [];
+        const abortController = new AbortController();
+        this.currentFetchController = abortController;
 
-                    let index = 0;
-                    data.nodes.forEach(nodeInfo => {
-                        if (this.nodeToSubscribe && this.nodeToSubscribe !== nodeInfo.id) {
-                            return;
-                        }
-                        const isOffline = (nodeInfo.status && nodeInfo.status.toLowerCase() === "offline");
-                        const node = {
-                            ...nodeInfo,
-                            index: index++,
-                            active: false,
-                            alive: !isOffline,
-                            primary: false,
-                            subscribed: false,
-                            subscribeAttempts: 0
-                        };
-                        node.endpoint.mode = node.endpoint.mode || "auto";
-                        node.endpoint.path = baseUrl + node.endpoint.path;
-                        node.endpoint.token = data.token;
-                        this.nodes.push(node);
-                        this.viewers[node.index] = new DashboardViewer(this.counterPersistInterval * 60, this.options);
-                        console.log(index, "node", node);
-                    });
+        const params = new URLSearchParams();
+        if (nodeToSubscribe) {
+            params.append("nodeToSubscribe", nodeToSubscribe);
+        }
+        if (appsToSubscribe) {
+            params.append("appsToSubscribe", appsToSubscribe);
+        }
+        const qs = params.toString();
+        const url = baseUrl + "/appmon/config/data" + (qs ? "?" + qs : "");
 
-                    // Assign group-specific logical numbers to each node
-                    const groupNodeCounts = {};
-                    this.nodes.forEach(node => {
-                        const groupId = node.group;
-                        if (!groupNodeCounts[groupId]) {
-                            groupNodeCounts[groupId] = 0;
-                        }
-                        groupNodeCounts[groupId]++;
-                        node.nodeNoInGroup = groupNodeCounts[groupId];
-                    });
-
-                    if (data.groups) {
-                        data.groups.forEach(groupInfo => {
-                            if (this.nodes.some(node => node.group === groupInfo.id)) {
-                                const group = { ...groupInfo, active: false };
-                                if (data.myGroupId && groupInfo.id === data.myGroupId) {
-                                    this.groups.unshift(group);
-                                } else {
-                                    this.groups.push(group);
-                                }
-                            }
-                        });
-                    }
-
-                    // Create a Group DashboardViewer for each group
-                    this.groups.forEach(group => {
-                        const groupViewer = new DashboardViewer(this.counterPersistInterval * 60, this.options);
-                        groupViewer.setIsGroupView(true, group.id);
-                        this.groupViewers[group.id] = groupViewer;
-                    });
-
-                    data.apps.forEach(appInfo => {
-                        const app = { ...appInfo, active: false };
-                        this.apps.push(app);
-                        console.log("app", app);
-                    });
-
-                    this.clearView();
-                    this.buildView();
-                    this.bindEvents();
-
-                    // Select the initial group and app synchronously before connecting
-                    if (this.groups.length > 0) {
-                        let initialGroupId = null;
-                        if (this.nodeToSubscribe) {
-                            const targetNode = data.nodes.find(n => n.id === this.nodeToSubscribe);
-                            if (targetNode && targetNode.group) {
-                                initialGroupId = targetNode.group;
-                            }
-                        }
-                        if (!initialGroupId) {
-                            initialGroupId = this.groups[0].id;
-                        }
-                        this.changeGroup(initialGroupId);
-                    } else {
-                        this.changeApp();
-                    }
-
-                    if (location.hash) {
-                        const appId = location.hash.substring(1);
-                        const targetApp = this.apps.find(app => app.id === appId);
-                        if (targetApp) {
-                            if (targetApp.group && targetApp.group !== this.currentGroupId) {
-                                this.changeGroup(targetApp.group);
-                            }
-                            this.changeApp(appId);
-                        }
-                    }
-
-                    if (this.nodes.length) {
-                        let initialNodeIndex = 0;
-                        if (this.isGatewayMode && data.myNodeId) {
-                            const myIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
-                            if (myIndex !== -1) {
-                                initialNodeIndex = myIndex;
-                            }
-                        }
-                        console.log("cluster mode:", this.clusterMode);
-                        console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
-                        this.connect(initialNodeIndex);
-                    }
-                }
-            },
-            error: (xhr, status) => {
-                this.currentAjax = null;
-                if (status === "abort") {
-                    return;
-                }
-                if (xhr.status === 403) {
+        fetch(url, {
+            method: "GET",
+            headers: { "Accept": "application/json" },
+            signal: abortController.signal
+        })
+            .then(async (response) => {
+                if (response.status === 403) {
                     alert("Authentication has expired. You will be redirected to the main page.");
                     window.location.href = baseUrl;
+                    return null;
                 }
-            }
-        });
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                const text = await response.text();
+                return text ? JSON.parse(text) : null;
+            })
+            .then((data) => {
+                if (this.currentFetchController === abortController) {
+                    this.currentFetchController = null;
+                }
+                if (this.destroyed || !data) {
+                    return;
+                }
+                if (!data.nodes || !data.nodes.length || !data.appsToSubscribe || !data.apps || !data.apps.length) {
+                    this.showEmptyAppMessage();
+                    return;
+                }
+                if (appsToSubscribe) {
+                    this.appsToSubscribe = data.appsToSubscribe;
+                }
+
+                this.settings = { ...data.settings };
+                this.clusterMode = this.settings.clusterMode || "direct";
+                this.isGatewayMode = (this.settings.clusterMode === "gateway");
+                this.counterPersistInterval = this.settings.counterPersistInterval || 5;
+                this.groups = [];
+                this.nodes = [];
+                this.apps = [];
+                this.viewers = [];
+                this.groupViewers = {};
+                this.metricsViewer.clear();
+                this.clients = [];
+
+                let index = 0;
+                data.nodes.forEach(nodeInfo => {
+                    if (this.nodeToSubscribe && this.nodeToSubscribe !== nodeInfo.id) {
+                        return;
+                    }
+                    const isOffline = (nodeInfo.status && nodeInfo.status.toLowerCase() === "offline");
+                    const node = {
+                        ...nodeInfo,
+                        index: index++,
+                        active: false,
+                        alive: !isOffline,
+                        primary: false,
+                        subscribed: false,
+                        subscribeAttempts: 0
+                    };
+                    node.endpoint.mode = node.endpoint.mode || "auto";
+                    node.endpoint.path = baseUrl + node.endpoint.path;
+                    node.endpoint.token = data.token;
+                    this.nodes.push(node);
+                    this.viewers[node.index] = new DashboardViewer(this.counterPersistInterval * 60, this.options);
+                    console.log(index, "node", node);
+                });
+
+                // Assign group-specific logical numbers to each node
+                const groupNodeCounts = {};
+                this.nodes.forEach(node => {
+                    const groupId = node.group;
+                    if (!groupNodeCounts[groupId]) {
+                        groupNodeCounts[groupId] = 0;
+                    }
+                    groupNodeCounts[groupId]++;
+                    node.nodeNoInGroup = groupNodeCounts[groupId];
+                });
+
+                if (data.groups) {
+                    data.groups.forEach(groupInfo => {
+                        if (this.nodes.some(node => node.group === groupInfo.id)) {
+                            const group = { ...groupInfo, active: false };
+                            if (data.myGroupId && groupInfo.id === data.myGroupId) {
+                                this.groups.unshift(group);
+                            } else {
+                                this.groups.push(group);
+                            }
+                        }
+                    });
+                }
+
+                // Create a Group DashboardViewer for each group
+                this.groups.forEach(group => {
+                    const groupViewer = new DashboardViewer(this.counterPersistInterval * 60, this.options);
+                    groupViewer.setIsGroupView(true, group.id);
+                    this.groupViewers[group.id] = groupViewer;
+                });
+
+                data.apps.forEach(appInfo => {
+                    const app = { ...appInfo, active: false };
+                    this.apps.push(app);
+                    console.log("app", app);
+                });
+
+                this.clearView();
+                this.buildView();
+                this.bindEvents();
+
+                // Select the initial group and app synchronously before connecting
+                if (this.groups.length > 0) {
+                    let initialGroupId = null;
+                    if (this.nodeToSubscribe) {
+                        const targetNode = data.nodes.find(n => n.id === this.nodeToSubscribe);
+                        if (targetNode && targetNode.group) {
+                            initialGroupId = targetNode.group;
+                        }
+                    }
+                    if (!initialGroupId) {
+                        initialGroupId = this.groups[0].id;
+                    }
+                    this.changeGroup(initialGroupId);
+                } else {
+                    this.changeApp();
+                }
+
+                if (location.hash) {
+                    const appId = location.hash.substring(1);
+                    const targetApp = this.apps.find(app => app.id === appId);
+                    if (targetApp) {
+                        if (targetApp.group && targetApp.group !== this.currentGroupId) {
+                            this.changeGroup(targetApp.group);
+                        }
+                        this.changeApp(appId);
+                    }
+                }
+
+                if (this.nodes.length) {
+                    let initialNodeIndex = 0;
+                    if (this.isGatewayMode && data.myNodeId) {
+                        const myIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
+                        if (myIndex !== -1) {
+                            initialNodeIndex = myIndex;
+                        }
+                    }
+                    console.log("cluster mode:", this.clusterMode);
+                    console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
+                    this.connect(initialNodeIndex);
+                }
+            })
+            .catch((error) => {
+                if (this.currentFetchController === abortController) {
+                    this.currentFetchController = null;
+                }
+                if (error && error.name === "AbortError") {
+                    return;
+                }
+                console.error("Failed to load AppMon config data:", error);
+            });
     }
 
     rebuild() {
@@ -5723,14 +6606,21 @@ class DashboardBuilder {
     }
 
     showNewNodeNotification(nodeId) {
-        const $notification = $("#new-node-notification");
-        if ($notification.length > 0) {
-            $notification.find(".node-id").text(nodeId);
-            $notification.find(".refresh-btn").off("click").on("click", () => {
-                $notification.hide();
-                this.rebuild();
-            });
-            $notification.fadeIn();
+        const notification = document.getElementById("new-node-notification");
+        if (notification) {
+            const nodeIdEl = notification.querySelector(".node-id");
+            if (nodeIdEl) nodeIdEl.textContent = nodeId;
+            const refreshBtn = notification.querySelector(".refresh-btn");
+            if (refreshBtn) {
+                refreshBtn.onclick = () => {
+                    notification.style.display = "none";
+                    this.rebuild();
+                };
+            }
+            notification.style.display = "";
+            if (typeof notification.animate === "function") {
+                notification.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" });
+            }
         } else {
             const result = confirm("A new node '" + nodeId + "' has joined the cluster. Would you like to refresh the dashboard?");
             if (result) {
@@ -5783,33 +6673,37 @@ class DashboardBuilder {
         }
     }
 
-    scrollTabIntoView($tab) {
-        if (!$tab || !$tab.length) return;
-        const tabEl = $tab[0];
-        const container = tabEl.closest('.tabs');
+    scrollTabIntoView(tabEl) {
+        if (!tabEl) return;
+        const container = tabEl.closest(".tabs");
         if (!container || container.scrollWidth <= container.clientWidth) return;
         const tabRect = tabEl.getBoundingClientRect();
         const containerRect = container.getBoundingClientRect();
         if (tabRect.left < containerRect.left) {
             container.scrollTo({
                 left: container.scrollLeft + (tabRect.left - containerRect.left),
-                behavior: 'smooth'
+                behavior: "smooth"
             });
         } else if (tabRect.right > containerRect.right) {
             container.scrollTo({
                 left: container.scrollLeft + (tabRect.right - containerRect.right),
-                behavior: 'smooth'
+                behavior: "smooth"
             });
         }
     }
 
     updateNodeTabs() {
-        const availableTabs = $(`.node.tabs .tabs-title[data-group-id=${this.currentGroupId}]`);
-        availableTabs.removeClass("active");
+        const groupAttr = this.currentGroupId ? this.esc(this.currentGroupId) : "";
+        const availableTabs = document.querySelectorAll(`.node.tabs .tabs-title[data-group-id="${groupAttr}"]`);
+        for (let i = 0; i < availableTabs.length; i++) {
+            availableTabs[i].classList.remove("active");
+        }
         this.nodes.filter(d => d.active && d.group === this.currentGroupId).forEach(d => {
-            const $tab = $(".node.tabs .tabs-title[data-node-index=" + d.index + "]");
-            $tab.addClass("active");
-            this.scrollTabIntoView($tab);
+            const tabEl = document.querySelector(`.node.tabs .tabs-title[data-node-index="${d.index}"]`);
+            if (tabEl) {
+                tabEl.classList.add("active");
+                this.scrollTabIntoView(tabEl);
+            }
         });
     }
 
@@ -5820,29 +6714,28 @@ class DashboardBuilder {
         const selectedNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : this.selectedNodeIdByGroup[groupId];
         const isGroupView = !isSingleNodeGroup && !selectedNodeId;
 
-        // Control Group-view DOM
-        const groupSelector = `[data-group-id=${groupId}][data-app-id=${appId}]`;
-        if (isGroupView) {
-            $(`.event-box.group-view${groupSelector}`).show();
-            $(`.charts-box.group-view${groupSelector}`).show();
-            $(`.console-box.group-view${groupSelector}`).show();
+        const escGroup = groupId ? this.esc(groupId) : "";
+        const escApp = appId ? this.esc(appId) : "";
+        const groupSelector = `[data-group-id="${escGroup}"][data-app-id="${escApp}"]`;
 
-            $(`.event-box.group-view:not(${groupSelector})`).hide();
-            $(`.charts-box.group-view:not(${groupSelector})`).hide();
-            $(`.console-box.group-view:not(${groupSelector})`).hide();
+        // Control Group-view DOM
+        if (isGroupView) {
+            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
+            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
 
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(true);
-                $(`.console-box.group-view${groupSelector}`).each((_, el) => {
-                    const $console = $(el).find(".console");
-                    if (!$console.data("pause")) {
-                        this.groupViewers[groupId].refreshConsole($console);
+                const groupConsoles = document.querySelectorAll(`.console-box.group-view${groupSelector} .console`);
+                for (let i = 0; i < groupConsoles.length; i++) {
+                    const consoleEl = groupConsoles[i];
+                    if (consoleEl.dataset.pause !== "true") {
+                        this.groupViewers[groupId].refreshConsole(consoleEl);
                     }
-                });
+                }
                 this.groupViewers[groupId].updateCanvasWidth();
             }
         } else {
-            $(`.event-box.group-view, .charts-box.group-view, .console-box.group-view`).hide();
+            this.hideAll(".event-box.group-view, .charts-box.group-view, .console-box.group-view");
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(false);
             }
@@ -5851,23 +6744,26 @@ class DashboardBuilder {
         // Control Node-view DOM
         this.nodes.forEach(node => {
             const isNodeVisible = (!isGroupView && node.group === groupId && (isSingleNodeGroup || node.id === selectedNodeId));
-            const action = isNodeVisible ? "show" : "hide";
+            const nodeSelector = `[data-node-index="${node.index}"][data-app-id="${escApp}"]`;
+            const otherAppSelector = `[data-node-index="${node.index}"]:not([data-app-id="${escApp}"])`;
 
-            const nodeSelector = `[data-node-index=${node.index}][data-app-id=${appId}]`;
-            const otherAppSelector = `[data-node-index=${node.index}][data-app-id!=${appId}]`;
-
-            $(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`).hide();
-            $(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`)[action]();
+            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
+            if (isNodeVisible) {
+                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+            } else {
+                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+            }
 
             this.viewers[node.index].setVisible(isNodeVisible);
             if (isNodeVisible) {
-                $(`.track-box[data-node-index=${node.index}] .bullet`).remove();
-                $(`.console-box:not(.group-view)${nodeSelector}`).each((_, el) => {
-                    const $console = $(el).find(".console");
-                    if (!$console.data("pause")) {
-                        this.viewers[node.index].refreshConsole($console);
+                this.removeAll(`.track-box[data-node-index="${node.index}"] .bullet`);
+                const nodeConsoles = document.querySelectorAll(`.console-box:not(.group-view)${nodeSelector} .console`);
+                for (let i = 0; i < nodeConsoles.length; i++) {
+                    const consoleEl = nodeConsoles[i];
+                    if (consoleEl.dataset.pause !== "true") {
+                        this.viewers[node.index].refreshConsole(consoleEl);
                     }
-                });
+                }
                 this.viewers[node.index].updateCanvasWidth();
             }
         });
@@ -5894,62 +6790,91 @@ class DashboardBuilder {
         const isSingleNodeGroup = (nodesInGroup.length <= 1);
         const selectedNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : this.selectedNodeIdByGroup[groupId];
         const isGroupView = !isSingleNodeGroup && !selectedNodeId;
-        const $metricsOptions = $(".metrics-options");
-        const $metricsToggle = $(".metrics-options .metrics-toggle");
 
         if (isGroupView) {
-            $metricsOptions.show();
+            this.showAll(".metrics-options");
             const isExpanded = this.isMetricsExpanded(groupId);
+            const toggles = document.querySelectorAll(".metrics-options .metrics-toggle");
+            for (let i = 0; i < toggles.length; i++) {
+                toggles[i].classList.toggle("on", isExpanded);
+            }
+            this.hideAll(".node.metrics-bar");
             if (isExpanded) {
-                $metricsToggle.addClass("on");
-                $(`.node.metrics-bar`).hide();
-                $(`.node.metrics-bar[data-has-metrics=true]`).each((_, el) => {
-                    const nodeIdx = $(el).data("node-index");
+                const bars = document.querySelectorAll('.node.metrics-bar[data-has-metrics="true"]');
+                for (let i = 0; i < bars.length; i++) {
+                    const bar = bars[i];
+                    const nodeIdx = Number(bar.dataset.nodeIndex);
                     const node = this.nodes[nodeIdx];
                     if (node && node.group === groupId) {
-                        $(el).show();
-                        $(el).find(".app-metrics").hide();
+                        this.showEl(bar);
+                        this.hideAll(".app-metrics", bar);
                     }
-                });
-            } else {
-                $metricsToggle.removeClass("on");
-                $(`.node.metrics-bar`).hide();
+                }
             }
         } else {
-            $metricsOptions.hide();
-            $(`.node.metrics-bar`).hide();
+            this.hideAll(".metrics-options");
+            this.hideAll(".node.metrics-bar");
             const targetNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : selectedNodeId;
             const selectedNode = this.nodes.find(n => n.id === targetNodeId && n.group === groupId);
             if (selectedNode) {
-                const $bar = $(`.node.metrics-bar[data-node-index=${selectedNode.index}][data-has-metrics=true]`).show();
-                if (appId) {
-                    const $currentAppMetrics = $bar.find(`.app-metrics .metric[data-app-id=${appId}]`);
-                    $bar.find(`.app-metrics .metric[data-app-id!=${appId}]`).hide();
-                    if ($currentAppMetrics.length > 0) {
-                        $currentAppMetrics.show();
-                        $bar.find(".app-metrics").show();
+                const bar = document.querySelector(`.node.metrics-bar[data-node-index="${selectedNode.index}"][data-has-metrics="true"]`);
+                if (bar) {
+                    this.showEl(bar);
+                    if (appId) {
+                        const escApp = this.esc(appId);
+                        const currentAppMetrics = bar.querySelectorAll(`.app-metrics .metric[data-app-id="${escApp}"]`);
+                        this.hideAll(`.app-metrics .metric:not([data-app-id="${escApp}"])`, bar);
+                        if (currentAppMetrics.length > 0) {
+                            for (let i = 0; i < currentAppMetrics.length; i++) {
+                                this.showEl(currentAppMetrics[i]);
+                            }
+                            this.showAll(".app-metrics", bar);
+                        } else {
+                            this.hideAll(".app-metrics", bar);
+                        }
                     } else {
-                        $bar.find(".app-metrics").hide();
+                        this.hideAll(".app-metrics", bar);
                     }
-                } else {
-                    $bar.find(".app-metrics").hide();
                 }
             }
+        }
+        if (this.metricsViewer && typeof this.metricsViewer.refreshExpandedBars === "function") {
+            this.metricsViewer.refreshExpandedBars();
         }
     }
 
     changeNodeState(node, errorOccurred) {
-        const $indicator = $(`.node.tabs .tabs-title[data-node-index=${node.index}] .indicator`);
-        $indicator.removeClass($indicator.data("icon-connected") + " connected " +
-                           $indicator.data("icon-disconnected") + " disconnected " +
-                           $indicator.data("icon-error") + " error");
+        const indicator = document.querySelector(`.node.tabs .tabs-title[data-node-index="${node.index}"] .indicator`);
+        if (!indicator) return;
+
+        const iconConnected = indicator.dataset.iconConnected || "";
+        const iconDisconnected = indicator.dataset.iconDisconnected || "";
+        const iconError = indicator.dataset.iconError || "";
+
+        const toRemove = ["connected", "disconnected", "error"];
+        if (iconConnected) toRemove.push(...iconConnected.split(/\s+/));
+        if (iconDisconnected) toRemove.push(...iconDisconnected.split(/\s+/));
+        if (iconError) toRemove.push(...iconError.split(/\s+/));
+        for (let i = 0; i < toRemove.length; i++) {
+            if (toRemove[i]) indicator.classList.remove(toRemove[i]);
+        }
+
         const isOffline = (node.status && node.status.toLowerCase() === "offline");
+        let classesToAdd;
         if (errorOccurred) {
-            $indicator.addClass($indicator.data("icon-error") + " error");
+            classesToAdd = [iconError, "error"];
         } else if (!isOffline && node.subscribed && node.alive) {
-            $indicator.addClass($indicator.data("icon-connected") + " connected");
+            classesToAdd = [iconConnected, "connected"];
         } else {
-            $indicator.addClass($indicator.data("icon-disconnected") + " disconnected");
+            classesToAdd = [iconDisconnected, "disconnected"];
+        }
+        for (let i = 0; i < classesToAdd.length; i++) {
+            const cls = classesToAdd[i];
+            if (cls) {
+                cls.split(/\s+/).forEach(c => {
+                    if (c) indicator.classList.add(c);
+                });
+            }
         }
     }
 
@@ -5958,14 +6883,18 @@ class DashboardBuilder {
         this.currentGroupId = groupId;
 
         this.groups.forEach(group => {
-            const $tabTitle = $(".group.tabs .tabs-title[data-group-id=" + group.id + "]");
+            const tabTitle = document.querySelector(`.group.tabs .tabs-title[data-group-id="${this.esc(group.id)}"]`);
             if (group.id === groupId) {
                 group.active = true;
-                $tabTitle.addClass("active");
-                this.scrollTabIntoView($tabTitle);
+                if (tabTitle) {
+                    tabTitle.classList.add("active");
+                    this.scrollTabIntoView(tabTitle);
+                }
             } else {
                 group.active = false;
-                $tabTitle.removeClass("active");
+                if (tabTitle) {
+                    tabTitle.classList.remove("active");
+                }
             }
         });
 
@@ -5978,8 +6907,10 @@ class DashboardBuilder {
         }
 
         this.nodes.forEach(node => {
-            const $tab = $(".node.tabs .tabs-title[data-node-index=" + node.index + "]");
-            if (!groupId || node.group === groupId) $tab.show(); else $tab.hide();
+            const tab = document.querySelector(`.node.tabs .tabs-title[data-node-index="${node.index}"]`);
+            if (tab) {
+                tab.style.display = (!groupId || node.group === groupId) ? "" : "none";
+            }
             if (selectedNodeId) {
                 node.active = (node.id === selectedNodeId);
             } else {
@@ -5989,8 +6920,10 @@ class DashboardBuilder {
 
         // Filter App Tabs
         this.apps.forEach(app => {
-            const $tab = $(".app.tabs .tabs-title[data-app-id=" + app.id + "]");
-            if (!groupId || !app.group || app.group === groupId) $tab.show(); else $tab.hide();
+            const tab = document.querySelector(`.app.tabs .tabs-title[data-app-id="${this.esc(app.id)}"]`);
+            if (tab) {
+                tab.style.display = (!groupId || !app.group || app.group === groupId) ? "" : "none";
+            }
         });
 
         // Select first available app in the new group context
@@ -6006,13 +6939,15 @@ class DashboardBuilder {
         let exists = false;
         this.apps.forEach(app => {
             if (!appId) appId = app.id;
-            const $tabTitle = $(".app.tabs .tabs-title[data-app-id=" + app.id + "]");
+            const tabTitle = document.querySelector(`.app.tabs .tabs-title[data-app-id="${this.esc(app.id)}"]`);
             if (app.id === appId) {
                 app.active = true;
                 this.showNodeApp(appId);
                 this.resetDateOffsetOptions(appId);
-                $tabTitle.addClass("active");
-                this.scrollTabIntoView($tabTitle);
+                if (tabTitle) {
+                    tabTitle.classList.add("active");
+                    this.scrollTabIntoView(tabTitle);
+                }
                 exists = true;
                 const activeNode = this.nodes.find(n => n.primary) || this.nodes.find(n => n.subscribed);
                 if (activeNode) {
@@ -6026,7 +6961,9 @@ class DashboardBuilder {
                 }
             } else {
                 app.active = false;
-                $tabTitle.removeClass("active");
+                if (tabTitle) {
+                    tabTitle.classList.remove("active");
+                }
             }
         });
         if (!exists && appId) return this.changeApp();
@@ -6041,81 +6978,130 @@ class DashboardBuilder {
     updateSpeedOptionsVisibility() {
         const isPolling = this.nodes.some(d => d.endpoint && d.endpoint.mode === "polling") ||
             this.clients.some(c => c && c.constructor.name === "PollingClient");
-        if (isPolling) {
-            $(".speed-options").removeClass("d-none hide").show();
-        } else {
-            $(".speed-options").addClass("d-none").hide();
+        const speedOptions = document.querySelectorAll(".speed-options");
+        for (let i = 0; i < speedOptions.length; i++) {
+            const el = speedOptions[i];
+            if (isPolling) {
+                el.classList.remove("d-none", "hide");
+                el.style.display = "";
+            } else {
+                el.classList.add("d-none");
+                el.style.display = "none";
+            }
         }
     }
 
     initView() {
-        if (this.groups.length) $(".group-bar").show();
+        if (this.groups.length) this.showAll(".group-bar");
         this.updateSpeedOptionsVisibility();
         this.updateDateNavigator();
         this.apps.forEach(app => {
-            const $eventBox = $(`.event-box[data-app-id=${app.id}]`);
-            const $chartsBox = $(`.charts-box[data-app-id=${app.id}]`);
-            if ($eventBox.length && $chartsBox.length && $eventBox.find(".session-box.available").length === 0) {
-                $eventBox.removeClass("col-lg-6").addClass("fixed-layout");
-                $chartsBox.removeClass("col-lg-6").addClass("fixed-layout");
+            const escApp = this.esc(app.id);
+            const eventBoxes = document.querySelectorAll(`.event-box[data-app-id="${escApp}"]`);
+            const chartsBoxes = document.querySelectorAll(`.charts-box[data-app-id="${escApp}"]`);
+            let hasSessionBox = false;
+            for (let i = 0; i < eventBoxes.length; i++) {
+                if (eventBoxes[i].querySelector(".session-box.available")) {
+                    hasSessionBox = true;
+                    break;
+                }
+            }
+            if (eventBoxes.length && chartsBoxes.length && !hasSessionBox) {
+                for (let i = 0; i < eventBoxes.length; i++) {
+                    eventBoxes[i].classList.remove("col-lg-6");
+                    eventBoxes[i].classList.add("fixed-layout");
+                }
+                for (let i = 0; i < chartsBoxes.length; i++) {
+                    chartsBoxes[i].classList.remove("col-lg-6");
+                    chartsBoxes[i].classList.add("fixed-layout");
+                }
             }
         });
     }
 
     bindEvents() {
-        $(".group.tabs .tabs-title.available a").off("click").on("click", (e) => {
-            const groupId = $(e.currentTarget).closest(".tabs-title").data("group-id");
-            this.changeGroup(groupId);
+        if (this.eventsAbortController) {
+            this.eventsAbortController.abort();
+        }
+        this.eventsAbortController = new AbortController();
+        const signal = this.eventsAbortController.signal;
+
+        const onAll = (selector, eventName, handler) => {
+            const els = document.querySelectorAll(selector);
+            for (let i = 0; i < els.length; i++) {
+                els[i].addEventListener(eventName, handler, { signal });
+            }
+        };
+
+        onAll(".group.tabs .tabs-title.available a", "click", (e) => {
+            const tab = e.currentTarget.closest(".tabs-title");
+            if (tab) this.changeGroup(tab.dataset.groupId);
         });
-        $(".node.tabs .tabs-title.available a").off("click").on("click", (e) => {
-            const nodeIndex = $(e.currentTarget).closest(".tabs-title").data("node-index");
-            this.changeNode(nodeIndex);
+        onAll(".node.tabs .tabs-title.available a", "click", (e) => {
+            const tab = e.currentTarget.closest(".tabs-title");
+            if (tab) this.changeNode(Number(tab.dataset.nodeIndex));
         });
-        $(".app.tabs .tabs-title.available a").off("click").on("click", (e) => {
-            const appId = $(e.currentTarget).closest(".tabs-title").data("app-id");
-            this.changeApp(appId);
+        onAll(".app.tabs .tabs-title.available a", "click", (e) => {
+            const tab = e.currentTarget.closest(".tabs-title");
+            if (tab) this.changeApp(tab.dataset.appId);
         });
-        $(".date-unit-options .btn").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const appId = $btn.closest(".charts-box").data("app-id");
-            const period = $btn.data("period") || "live";
+        onAll(".date-unit-options .btn", "click", (e) => {
+            const btn = e.currentTarget;
+            const chartsBox = btn.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
+            const period = btn.dataset.period || "live";
             this.currentPeriod = period;
             this.dateUnit = (period === "live" ? null : period);
 
-            const $chartsBoxes = $(".charts-box.available");
-            $chartsBoxes.find(".date-unit-options .btn").removeClass("on");
-            $chartsBoxes.find(`.date-unit-options .btn[data-period="${period}"]`).addClass("on");
-
+            const chartsBoxes = document.querySelectorAll(".charts-box.available");
+            for (let i = 0; i < chartsBoxes.length; i++) {
+                const box = chartsBoxes[i];
+                const unitBtns = box.querySelectorAll(".date-unit-options .btn");
+                for (let j = 0; j < unitBtns.length; j++) {
+                    unitBtns[j].classList.toggle("on", unitBtns[j].dataset.period === period);
+                }
+                if (period === "live") {
+                    this.showAll(".date-offset-options", box);
+                    this.hideAll(".date-navigator", box);
+                } else {
+                    this.hideAll(".date-offset-options", box);
+                    this.showAll(".date-navigator", box);
+                }
+            }
             if (period === "live") {
-                $chartsBoxes.find(".date-offset-options").show();
-                $chartsBoxes.find(".date-navigator").hide();
                 this.resetDateOffsetOptions(appId);
             } else {
-                $chartsBoxes.find(".date-offset-options").hide();
-                $chartsBoxes.find(".date-navigator").show();
                 this.updateDateNavigator();
             }
             this.viewers.forEach(v => v.updateCanvasWidth());
             Object.values(this.groupViewers).forEach(v => v.updateCanvasWidth());
             this.refreshChartData(appId);
         });
-        $(".date-offset-options .btn").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            if ($btn.hasClass("disabled")) return;
-            const appId = $btn.closest(".charts-box").data("app-id");
-            const offset = $btn.data("offset") || "";
-            const $dateOffsetOptions = $(`.charts-box[data-app-id=${appId}] .date-offset-options`);
-            if (offset === "previous") {
-                $dateOffsetOptions.find(".btn.current").removeClass("disabled");
-            } else if (offset === "current") {
-                $dateOffsetOptions.find(".btn.current").addClass("disabled");
-                $dateOffsetOptions.find(".btn.previous").removeClass("disabled");
+        onAll(".date-offset-options .btn", "click", (e) => {
+            const btn = e.currentTarget;
+            if (btn.classList.contains("disabled")) return;
+            const chartsBox = btn.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
+            const offset = btn.dataset.offset || "";
+            if (appId) {
+                const dateOffsetOptions = document.querySelectorAll(`.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options`);
+                for (let i = 0; i < dateOffsetOptions.length; i++) {
+                    const opt = dateOffsetOptions[i];
+                    const curBtn = opt.querySelector(".btn.current");
+                    const prevBtn = opt.querySelector(".btn.previous");
+                    if (offset === "previous") {
+                        if (curBtn) curBtn.classList.remove("disabled");
+                    } else if (offset === "current") {
+                        if (curBtn) curBtn.classList.add("disabled");
+                        if (prevBtn) prevBtn.classList.remove("disabled");
+                    }
+                }
             }
             this.refreshChartData(appId, offset);
         });
-        $(".date-navigator .btn-prev").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const appId = $btn.closest(".charts-box").data("app-id");
+        onAll(".date-navigator .btn-prev", "click", (e) => {
+            const chartsBox = e.currentTarget.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             if (this.currentPeriod === "day") {
                 this.currentBaseDate = this.currentBaseDate.subtract(1, "day");
             } else if (this.currentPeriod === "week") {
@@ -6128,10 +7114,11 @@ class DashboardBuilder {
             this.updateDateNavigator();
             this.refreshChartData(appId);
         });
-        $(".date-navigator .btn-next").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            if ($btn.hasClass("disabled")) return;
-            const appId = $btn.closest(".charts-box").data("app-id");
+        onAll(".date-navigator .btn-next", "click", (e) => {
+            const btn = e.currentTarget;
+            if (btn.classList.contains("disabled")) return;
+            const chartsBox = btn.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             if (this.currentPeriod === "day") {
                 this.currentBaseDate = this.currentBaseDate.add(1, "day");
             } else if (this.currentPeriod === "week") {
@@ -6144,53 +7131,58 @@ class DashboardBuilder {
             this.updateDateNavigator();
             this.refreshChartData(appId);
         });
-        $(".date-navigator .btn-today").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const appId = $btn.closest(".charts-box").data("app-id");
+        onAll(".date-navigator .btn-today", "click", (e) => {
+            const chartsBox = e.currentTarget.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             this.currentBaseDate = dayjs();
             this.updateDateNavigator();
             this.refreshChartData(appId);
         });
-        $(".date-navigator .btn-date").off().on("click", (e) => {
-            const $picker = $(e.currentTarget).find(".date-picker-input");
-            if ($picker.length) {
-                if (typeof $picker[0].showPicker === "function") {
+        onAll(".date-navigator .btn-date", "click", (e) => {
+            const picker = e.currentTarget.querySelector(".date-picker-input");
+            if (picker) {
+                if (typeof picker.showPicker === "function") {
                     try {
-                        $picker[0].showPicker();
+                        picker.showPicker();
                     } catch (err) {
                         // ignore if already open or unsupported (e.g. WebKit bug #261703)
                     }
                 } else {
-                    $picker[0].focus();
+                    picker.focus();
                 }
             }
         });
-        $(".date-navigator .date-picker-input").off().on("change", (e) => {
-            const val = $(e.currentTarget).val();
-            const appId = $(e.currentTarget).closest(".charts-box").data("app-id");
+        onAll(".date-navigator .date-picker-input", "change", (e) => {
+            const input = e.currentTarget;
+            const val = input.value;
+            const chartsBox = input.closest(".charts-box");
+            const appId = chartsBox ? chartsBox.dataset.appId : null;
             if (val) {
                 this.currentBaseDate = dayjs(val);
                 this.updateDateNavigator();
                 this.refreshChartData(appId);
             }
         });
-        $(".metrics-options .metrics-toggle").off("click").on("click", (e) => {
+        onAll(".metrics-options .metrics-toggle", "click", () => {
             const groupId = this.currentGroupId;
             const currentExpanded = this.isMetricsExpanded(groupId);
             this.metricsExpandedByGroup[groupId] = !currentExpanded;
             this.updateMetricsVisibility();
         });
-        $(".speed-options .btn").off().on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const faster = !$btn.hasClass("on");
-            $(".speed-options .btn").toggleClass("on", faster);
+        onAll(".speed-options .btn", "click", (e) => {
+            const btn = e.currentTarget;
+            const faster = !btn.classList.contains("on");
+            const speedBtns = document.querySelectorAll(".speed-options .btn");
+            for (let i = 0; i < speedBtns.length; i++) {
+                speedBtns[i].classList.toggle("on", faster);
+            }
             [...new Set(this.clients)].forEach(client => {
                 if (client && typeof client.changePollingInterval === "function") {
                     client.changePollingInterval(faster ? 1 : 0);
                 }
             });
         });
-        $(".open-popup").off("click").on("click", (e) => {
+        onAll(".open-popup", "click", () => {
             let url = this.baseUrl + "/appmon/dashboard/popup/" + (this.appsToSubscribe || "");
             if (this.nodeToSubscribe) {
                 url += "?nodeId=" + encodeURIComponent(this.nodeToSubscribe);
@@ -6204,189 +7196,295 @@ class DashboardBuilder {
                 popup.focus();
             }
         });
-        $(document).off("click.appmonDashboard", ".session-box .status-panel")
-            .on("click.appmonDashboard", ".session-box .status-panel", function(e) {
-                if ($(e.target).closest(".uptime, .stat-card").length) return;
 
-                const $panel = $(this);
-                const isMobile = $panel.find(".knob-bar").is(":visible");
-                if (!isMobile) return;
+        // Delegated clicks on document
+        document.addEventListener("click", (e) => {
+            const target = e.target;
+            if (!target || typeof target.closest !== "function") return;
 
-                if (!$panel.hasClass("expanded")) {
-                    $panel.addClass("expanded");
-                } else if ($(e.target).closest(".knob-bar").length) {
-                    $panel.removeClass("expanded");
+            const closePopoverBtn = target.closest("#metric-popover .btn-close-popover");
+            if (closePopoverBtn) {
+                e.stopPropagation();
+                this.metricsViewer.hideMetricPopover();
+                return;
+            }
+
+            const toggleChartsBtn = target.closest(".node.metrics-bar .btn-toggle-charts");
+            if (toggleChartsBtn) {
+                e.stopPropagation();
+                const barEl = toggleChartsBtn.closest(".node.metrics-bar");
+                if (barEl) {
+                    this.metricsViewer.toggleBarCharts(barEl);
                 }
-            });
-        $(document).off("click.appmonDashboard", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)")
-            .on("click.appmonDashboard", ".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)", (e) => {
+                return;
+            }
+
+            const metricItem = target.closest(".metrics-bar .metric.available");
+            if (metricItem) {
+                e.stopPropagation();
+                const nodeIndex = metricItem.dataset.nodeIndex;
+                const exporterKey = metricItem.dataset.exporterKey;
+                const node = (nodeIndex !== undefined) ? this.nodes[Number(nodeIndex)] : null;
+                const nodeId = node ? node.id : null;
+                this.metricsViewer.toggleMetricPopover(exporterKey, metricItem, nodeId);
+                return;
+            }
+
+            if (!target.closest("#metric-popover, .metrics-bar .metric.available")) {
+                this.metricsViewer.hideMetricPopover();
+            }
+
+            const statCard = target.closest(".session-box .stat-card.stat-users, .session-box .stat-card:has(.numberOfUsers)");
+            if (statCard) {
                 e.preventDefault();
                 e.stopPropagation();
-                const $card = $(e.currentTarget);
-                const $sessionBox = $card.closest(".session-box");
-                const groupId = $sessionBox.data("group-id");
-                const nodeIndex = $sessionBox.data("node-index");
+                const sessionBox = statCard.closest(".session-box");
+                if (sessionBox) {
+                    const groupId = sessionBox.dataset.groupId;
+                    const nodeIndex = sessionBox.dataset.nodeIndex;
+                    let viewer = null;
+                    if (groupId && this.groupViewers[groupId]) {
+                        viewer = this.groupViewers[groupId];
+                    } else if (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]) {
+                        viewer = this.viewers[Number(nodeIndex)];
+                    }
+                    if (viewer && typeof viewer.toggleSessionTableView === "function") {
+                        viewer.toggleSessionTableView(sessionBox);
+                    }
+                }
+                return;
+            }
 
-                let viewer = null;
-                if (groupId && this.groupViewers[groupId]) {
-                    viewer = this.groupViewers[groupId];
-                } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                    viewer = this.viewers[nodeIndex];
-                }
-
-                if (viewer && typeof viewer.toggleSessionTableView === "function") {
-                    viewer.toggleSessionTableView($sessionBox);
-                }
-            });
-        $(document).off("keydown.sessionTable.appmonDashboard")
-            .on("keydown.sessionTable.appmonDashboard", (e) => {
-                if (e.key === "Escape") {
-                    $(".session-box.is-table-view").each((_, el) => {
-                        const $box = $(el);
-                        const groupId = $box.data("group-id");
-                        const nodeIndex = $box.data("node-index");
-                        const viewer = (groupId && this.groupViewers[groupId]) || (nodeIndex !== undefined && this.viewers[nodeIndex]);
-                        if (viewer && typeof viewer.closeSessionTableView === "function") {
-                            viewer.closeSessionTableView($box);
-                        }
-                    });
-                }
-            });
-        $(document).off("click.appmonDashboard", ".session-box .status-panel .uptime")
-            .on("click.appmonDashboard", ".session-box .status-panel .uptime", (e) => {
+            const uptimeEl = target.closest(".session-box .status-panel .uptime");
+            if (uptimeEl) {
                 e.preventDefault();
                 this.uptimeMode = (this.uptimeMode === "uptime" ? "since" : "uptime");
                 this.renderUptime();
-            });
-        $(document).off("click.appmonDashboard", ".session-box .session-node-filter .btn")
-            .on("click.appmonDashboard", ".session-box .session-node-filter .btn", (e) => {
-                const $btn = $(e.currentTarget);
-                const $filter = $btn.closest(".session-node-filter");
-                const $sessionBox = $btn.closest(".session-box");
-                const groupId = $sessionBox.data("group-id");
-                const appId = $sessionBox.data("app-id");
-                const eventId = $sessionBox.data("event-id");
-                const nodeId = $btn.attr("data-node-id") || "";
+                return;
+            }
 
-                $filter.find(".btn").removeClass("on");
-                $btn.addClass("on");
+            const filterBtn = target.closest(".session-box .session-node-filter .btn");
+            if (filterBtn) {
+                const filter = filterBtn.closest(".session-node-filter");
+                const sessionBox = filterBtn.closest(".session-box");
+                if (filter && sessionBox) {
+                    const groupId = sessionBox.dataset.groupId;
+                    const appId = sessionBox.dataset.appId;
+                    const eventId = sessionBox.dataset.eventId;
+                    const nodeId = filterBtn.getAttribute("data-node-id") || "";
 
-                if (groupId && this.groupViewers[groupId]) {
-                    this.groupViewers[groupId].setSessionFilter(appId, eventId, nodeId);
+                    const btns = filter.querySelectorAll(".btn");
+                    for (let i = 0; i < btns.length; i++) {
+                        btns[i].classList.remove("on");
+                    }
+                    filterBtn.classList.add("on");
+
+                    if (groupId && this.groupViewers[groupId]) {
+                        this.groupViewers[groupId].setSessionFilter(appId, eventId, nodeId);
+                    }
                 }
-            });
-        $(document).off("click.appmonDashboard", ".session-box ul.sessions li")
-            .on("click.appmonDashboard", ".session-box ul.sessions li", function() {
-                $(this).toggleClass("designated");
-            });
-        $(".console-box .tailing-switch").off("click").on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const $consoleBox = $btn.closest(".console-box");
-            const $console = $consoleBox.find(".console");
-            const nodeIndex = $consoleBox.data("node-index");
-            const groupId = $consoleBox.data("group-id");
-            const isTailing = !!$console.data("tailing");
+                return;
+            }
+
+            const sessionLi = target.closest(".session-box ul.sessions li");
+            if (sessionLi) {
+                sessionLi.classList.toggle("designated");
+                return;
+            }
+
+            const statusPanel = target.closest(".session-box .status-panel");
+            if (statusPanel) {
+                if (target.closest(".uptime, .stat-card")) return;
+                const knobBar = statusPanel.querySelector(".knob-bar");
+                const isMobile = knobBar ? (knobBar.getClientRects().length > 0) : false;
+                if (!isMobile) return;
+
+                if (!statusPanel.classList.contains("expanded")) {
+                    statusPanel.classList.add("expanded");
+                } else if (target.closest(".knob-bar")) {
+                    statusPanel.classList.remove("expanded");
+                }
+            }
+        }, { signal });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                const tableBoxes = document.querySelectorAll(".session-box.is-table-view");
+                for (let i = 0; i < tableBoxes.length; i++) {
+                    const box = tableBoxes[i];
+                    const groupId = box.dataset.groupId;
+                    const nodeIndex = box.dataset.nodeIndex;
+                    const viewer = (groupId && this.groupViewers[groupId]) ||
+                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                    if (viewer && typeof viewer.closeSessionTableView === "function") {
+                        viewer.closeSessionTableView(box);
+                    }
+                }
+                this.metricsViewer.hideMetricPopover();
+            }
+        }, { signal });
+
+        onAll(".console-box .tailing-switch", "click", (e) => {
+            const btn = e.currentTarget;
+            const consoleBox = btn.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            if (!consoleEl) return;
+
+            const nodeIndex = consoleBox.dataset.nodeIndex;
+            const groupId = consoleBox.dataset.groupId;
+            const isTailing = (consoleEl.dataset.tailing === "true");
             const newTailingState = !isTailing;
 
-            $console.data("tailing", newTailingState);
-            $consoleBox.find(".tailing-status").toggleClass("on", newTailingState);
-            $btn.attr("title", newTailingState ? $btn.data("title-on") : $btn.data("title-off"));
+            consoleEl.dataset.tailing = newTailingState ? "true" : "false";
+            const statusEl = consoleBox.querySelector(".tailing-status");
+            if (statusEl) statusEl.classList.toggle("on", newTailingState);
+            btn.setAttribute("title", newTailingState ? (btn.dataset.titleOn || "") : (btn.dataset.titleOff || ""));
 
             if (newTailingState) {
                 if (groupId && this.groupViewers[groupId]) {
-                    this.groupViewers[groupId].refreshConsole($console);
-                } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                    this.viewers[nodeIndex].refreshConsole($console);
+                    this.groupViewers[groupId].refreshConsole(consoleEl);
+                } else if (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]) {
+                    this.viewers[Number(nodeIndex)].refreshConsole(consoleEl);
                 }
             }
         });
-        $(".console-box .pause-switch").off("click").on("click", function() {
-            const $btn = $(this);
-            const $icon = $btn.find(".icon");
-            const $console = $btn.closest(".console-box").find(".console");
-            const isPause = !!$console.data("pause");
+
+        onAll(".console-box .pause-switch", "click", (e) => {
+            const btn = e.currentTarget;
+            const icon = btn.querySelector(".icon");
+            const consoleBox = btn.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            if (!consoleEl) return;
+
+            const isPause = (consoleEl.dataset.pause === "true");
             const newPauseState = !isPause;
 
-            $console.data("pause", newPauseState);
-            $btn.toggleClass("on", newPauseState);
+            consoleEl.dataset.pause = newPauseState ? "true" : "false";
+            btn.classList.toggle("on", newPauseState);
 
             if (newPauseState) {
-                $btn.attr("title", $btn.data("title-resume"));
-                $icon.removeClass($icon.data("icon-pause")).addClass($icon.data("icon-resume"));
+                btn.setAttribute("title", btn.dataset.titleResume || "");
+                if (icon) {
+                    if (icon.dataset.iconPause) icon.classList.remove(icon.dataset.iconPause);
+                    if (icon.dataset.iconResume) icon.classList.add(icon.dataset.iconResume);
+                }
             } else {
-                $btn.attr("title", $btn.data("title-pause"));
-                $icon.removeClass($icon.data("icon-resume")).addClass($icon.data("icon-pause"));
+                btn.setAttribute("title", btn.dataset.titlePause || "");
+                if (icon) {
+                    if (icon.dataset.iconResume) icon.classList.remove(icon.dataset.iconResume);
+                    if (icon.dataset.iconPause) icon.classList.add(icon.dataset.iconPause);
+                }
             }
         });
-        $(".console-box .wide-switch").off("click").on("click", () => {
+
+        onAll(".console-box .wide-switch", "click", () => {
             this.setConsoleWideMode(!this.consoleWideMode);
         });
-        $(".console-box .expand-switch").off("click").on("click", function() {
-            const $btn = $(this);
-            const $icon = $btn.find(".icon");
-            const $consoleBox = $btn.closest(".console-box");
-            const isMaximized = $consoleBox.hasClass("maximized");
+
+        onAll(".console-box .expand-switch", "click", (e) => {
+            const btn = e.currentTarget;
+            const icon = btn.querySelector(".icon");
+            const consoleBox = btn.closest(".console-box");
+            if (!consoleBox) return;
+
+            const isMaximized = consoleBox.classList.contains("maximized");
             const newMaximizedState = !isMaximized;
 
-            $consoleBox.toggleClass("maximized", newMaximizedState);
-            $btn.toggleClass("on", newMaximizedState);
+            consoleBox.classList.toggle("maximized", newMaximizedState);
+            btn.classList.toggle("on", newMaximizedState);
 
+            const wideSwitch = consoleBox.querySelector(".wide-switch");
             if (newMaximizedState) {
-                $btn.attr("title", $btn.data("title-compress"));
-                $icon.removeClass($icon.data("icon-expand")).addClass($icon.data("icon-compress"));
-                $consoleBox.find(".wide-switch").removeClass("d-lg-inline-block").hide();
-                $("body").css("overflow", "hidden");
+                btn.setAttribute("title", btn.dataset.titleCompress || "");
+                if (icon) {
+                    if (icon.dataset.iconExpand) icon.classList.remove(icon.dataset.iconExpand);
+                    if (icon.dataset.iconCompress) icon.classList.add(icon.dataset.iconCompress);
+                }
+                if (wideSwitch) {
+                    wideSwitch.classList.remove("d-lg-inline-block");
+                    wideSwitch.style.display = "none";
+                }
+                document.body.style.overflow = "hidden";
             } else {
-                $btn.attr("title", $btn.data("title-expand"));
-                $icon.removeClass($icon.data("icon-compress")).addClass($icon.data("icon-expand"));
-                $consoleBox.find(".wide-switch").addClass("d-lg-inline-block").css("display", "");
-                $("body").css("overflow", "");
+                btn.setAttribute("title", btn.dataset.titleExpand || "");
+                if (icon) {
+                    if (icon.dataset.iconCompress) icon.classList.remove(icon.dataset.iconCompress);
+                    if (icon.dataset.iconExpand) icon.classList.add(icon.dataset.iconExpand);
+                }
+                if (wideSwitch) {
+                    wideSwitch.classList.add("d-lg-inline-block");
+                    wideSwitch.style.display = "";
+                }
+                document.body.style.overflow = "";
             }
         });
-        $(".console-box .clear-screen").off("click").on("click", (e) => {
-            const $consoleBox = $(e.currentTarget).closest(".console-box");
-            const groupId = $consoleBox.data("group-id");
-            const nodeIndex = $consoleBox.data("node-index");
+
+        onAll(".console-box .clear-screen", "click", (e) => {
+            const consoleBox = e.currentTarget.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            const groupId = consoleBox.dataset.groupId;
+            const nodeIndex = consoleBox.dataset.nodeIndex;
             if (groupId && this.groupViewers[groupId]) {
-                this.groupViewers[groupId].clearConsole($consoleBox.find(".console"));
-            } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                this.viewers[nodeIndex].clearConsole($consoleBox.find(".console"));
+                this.groupViewers[groupId].clearConsole(consoleEl);
+            } else if (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]) {
+                this.viewers[Number(nodeIndex)].clearConsole(consoleEl);
             }
         });
-        $(".console-box .console").off("scroll").on("scroll", (e) => {
-            const $console = $(e.currentTarget);
-            const $consoleBox = $console.closest(".console-box");
-            if ($console.scrollTop() === 0) {
-                $consoleBox.find(".load-previous").fadeIn();
+
+        onAll(".console-box .console", "scroll", (e) => {
+            const consoleEl = e.currentTarget;
+            const consoleBox = consoleEl.closest(".console-box");
+            const loadPrev = consoleBox ? consoleBox.querySelector(".load-previous") : null;
+            if (!loadPrev) return;
+
+            const shouldShow = (consoleEl.scrollTop === 0);
+            const isShown = (loadPrev.dataset.scrollShown !== "false");
+            if (shouldShow === isShown) return;
+
+            loadPrev.dataset.scrollShown = shouldShow ? "true" : "false";
+            if (shouldShow) {
+                loadPrev.style.display = "";
+                if (typeof loadPrev.animate === "function") {
+                    loadPrev.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+                }
             } else {
-                $consoleBox.find(".load-previous").fadeOut();
+                loadPrev.style.display = "none";
             }
-        });
-        $(".console-box .load-previous").off("click").on("click", (e) => {
-            const $btn = $(e.currentTarget);
-            const $consoleBox = $btn.closest(".console-box");
-            const $console = $consoleBox.find(".console");
-            const nodeIndex = $consoleBox.data("node-index");
-            const groupId = $consoleBox.data("group-id");
-            const appId = $consoleBox.data("app-id");
-            const logId = $consoleBox.data("log-id");
+        }, { passive: true });
+
+        onAll(".console-box .load-previous", "click", (e) => {
+            const consoleBox = e.currentTarget.closest(".console-box");
+            if (!consoleBox) return;
+            const consoleEl = consoleBox.querySelector(".console");
+            const nodeIndex = consoleBox.dataset.nodeIndex;
+            const groupId = consoleBox.dataset.groupId;
+            const appId = consoleBox.dataset.appId;
+            const logId = consoleBox.dataset.logId;
 
             if (groupId && this.groupViewers[groupId]) {
-                const loadedLines = this.groupViewers[groupId].prepareToLoadPrevious($console);
+                const loadedLines = this.groupViewers[groupId].prepareToLoadPrevious(consoleEl);
                 const aliveNodes = this.nodes.filter(n => n.group === groupId && n.alive);
                 aliveNodes.forEach(node => {
                     this.clients[node.index].loadPrevious(appId, logId, loadedLines, node.id);
                 });
-            } else if (nodeIndex !== undefined && this.viewers[nodeIndex]) {
-                const loadedLines = this.viewers[nodeIndex].prepareToLoadPrevious($console);
-                this.clients[nodeIndex].loadPrevious(appId, logId, loadedLines, this.nodes[nodeIndex].id);
+            } else if (nodeIndex !== undefined) {
+                const idx = Number(nodeIndex);
+                if (this.viewers[idx]) {
+                    const loadedLines = this.viewers[idx].prepareToLoadPrevious(consoleEl);
+                    this.clients[idx].loadPrevious(appId, logId, loadedLines, this.nodes[idx].id);
+                }
             }
         });
-        $(window).off("resize.appmonDashboard").on("resize.appmonDashboard", () => {
+
+        window.addEventListener("resize", () => {
             this.viewers.forEach(v => v.updateCanvasWidth());
             Object.values(this.groupViewers).forEach(v => v.updateCanvasWidth());
-        });
-        $(document).off("visibilitychange.appmonDashboard").on("visibilitychange.appmonDashboard", () => {
+        }, { signal });
+
+        document.addEventListener("visibilitychange", () => {
             if (!document.hidden && !this.destroyed) {
                 this.viewers.forEach(v => {
                     v.resetCurrentActivityCounts();
@@ -6400,34 +7498,7 @@ class DashboardBuilder {
                     }
                 });
             }
-        });
-        $(document).off("click.metricPopover.appmonDashboard", ".metrics-bar .metric.available")
-            .on("click.metricPopover.appmonDashboard", ".metrics-bar .metric.available", (e) => {
-                e.stopPropagation();
-                const $metric = $(e.currentTarget);
-                const nodeIndex = $metric.data("node-index");
-                const exporterKey = $metric.data("exporter-key");
-                const node = (nodeIndex !== undefined) ? this.nodes[nodeIndex] : null;
-                const nodeId = node ? node.id : null;
-                this.metricsViewer.toggleMetricPopover(exporterKey, $metric, nodeId);
-            });
-        $(document).off("click.metricPopoverClose.appmonDashboard", "#metric-popover .btn-close-popover")
-            .on("click.metricPopoverClose.appmonDashboard", "#metric-popover .btn-close-popover", (e) => {
-                e.stopPropagation();
-                this.metricsViewer.hideMetricPopover();
-            });
-        $(document).off("click.metricPopoverOutside.appmonDashboard")
-            .on("click.metricPopoverOutside.appmonDashboard", (e) => {
-                if (!$(e.target).closest("#metric-popover, .metrics-bar .metric.available").length) {
-                    this.metricsViewer.hideMetricPopover();
-                }
-            });
-        $(document).off("keydown.metricPopover.appmonDashboard")
-            .on("keydown.metricPopover.appmonDashboard", (e) => {
-                if (e.key === "Escape") {
-                    this.metricsViewer.hideMetricPopover();
-                }
-            });
+        }, { signal });
     }
 
     formatUptime(startTime) {
@@ -6465,26 +7536,28 @@ class DashboardBuilder {
         return `up ${parts.join(", ")}`;
     }
 
-    renderUptime($uptime, startTime) {
-        const $targets = ($uptime && $uptime.length) ? $uptime : $(".session-box .status-panel .uptime");
+    renderUptime(uptimeEl, startTime) {
+        const unwrapped = uptimeEl && uptimeEl.nodeType ? uptimeEl : (uptimeEl && uptimeEl[0] ? uptimeEl[0] : null);
+        const targets = unwrapped ? [unwrapped] : document.querySelectorAll(".session-box .status-panel .uptime");
         const mode = this.uptimeMode || "uptime";
 
-        $targets.each((_, el) => {
-            const $el = $(el);
-            const time = startTime || $el.attr("data-start-time");
-            if (!time) return;
+        for (let i = 0; i < targets.length; i++) {
+            const el = targets[i];
+            const time = startTime || el.getAttribute("data-start-time");
+            if (!time) continue;
 
             const uptimeStr = this.formatUptime(time);
             const sinceStr = "Since " + dayjs.utc(time).local().format("LLL");
+            const textEl = el.querySelector(".uptime-text");
 
             if (mode === "uptime") {
-                $el.find(".uptime-text").text(uptimeStr);
-                $el.attr("title", `${sinceStr} (Click to toggle)`);
+                if (textEl) textEl.textContent = uptimeStr;
+                el.setAttribute("title", `${sinceStr} (Click to toggle)`);
             } else {
-                $el.find(".uptime-text").text(sinceStr);
-                $el.attr("title", `${uptimeStr} (Click to toggle)`);
+                if (textEl) textEl.textContent = sinceStr;
+                el.setAttribute("title", `${uptimeStr} (Click to toggle)`);
             }
-        });
+        }
 
         if (!this.uptimeTimer && typeof window !== "undefined") {
             this.uptimeTimer = setInterval(() => {
@@ -6517,10 +7590,17 @@ class DashboardBuilder {
             isTodayOrFuture = !this.currentBaseDate.isBefore(now, "year");
         }
 
-        const $boxes = $(".charts-box.available");
-        $boxes.find(".date-navigator .date-label").text(label);
-        $boxes.find(".date-navigator .date-picker-input").val(this.currentBaseDate.format("YYYY-MM-DD"));
-        $boxes.find(".date-navigator .btn-next").toggleClass("disabled", isTodayOrFuture);
+        const dateStr = this.currentBaseDate.format("YYYY-MM-DD");
+        const boxes = document.querySelectorAll(".charts-box.available");
+        for (let i = 0; i < boxes.length; i++) {
+            const box = boxes[i];
+            const dateLabel = box.querySelector(".date-navigator .date-label");
+            if (dateLabel) dateLabel.textContent = label;
+            const datePicker = box.querySelector(".date-navigator .date-picker-input");
+            if (datePicker) datePicker.value = dateStr;
+            const nextBtn = box.querySelector(".date-navigator .btn-next");
+            if (nextBtn) nextBtn.classList.toggle("disabled", isTodayOrFuture);
+        }
     }
 
     getDateUnit() {
@@ -6531,11 +7611,16 @@ class DashboardBuilder {
     }
 
     resetDateOffsetOptions(appId) {
-        const $options = appId
-            ? $(`.charts-box[data-app-id=${appId}] .date-offset-options`)
-            : $(".charts-box.available .date-offset-options");
-        $options.find(".btn.current").addClass("disabled");
-        $options.find(".btn.previous").removeClass("disabled");
+        const selector = appId
+            ? `.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options`
+            : ".charts-box.available .date-offset-options";
+        const options = document.querySelectorAll(selector);
+        for (let i = 0; i < options.length; i++) {
+            const cur = options[i].querySelector(".btn.current");
+            const prev = options[i].querySelector(".btn.previous");
+            if (cur) cur.classList.add("disabled");
+            if (prev) prev.classList.remove("disabled");
+        }
         this.updateDateNavigator();
     }
 
@@ -6574,7 +7659,10 @@ class DashboardBuilder {
             if (maxStartDate) {
                 options.push("dateOffset:" + maxStartDate);
             } else {
-                $(`.charts-box[data-app-id=${appId}] .date-offset-options .btn.previous`).addClass("disabled");
+                const prevBtns = document.querySelectorAll(`.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options .btn.previous`);
+                for (let i = 0; i < prevBtns.length; i++) {
+                    prevBtns[i].classList.add("disabled");
+                }
                 return;
             }
         }
@@ -6648,7 +7736,10 @@ class DashboardBuilder {
             if (maxStartDate) {
                 options.push("dateOffset:" + maxStartDate);
             } else {
-                $(`.charts-box[data-app-id=${appId}] .date-offset-options .btn.previous`).addClass("disabled");
+                const prevBtns = document.querySelectorAll(`.charts-box[data-app-id="${this.esc(appId)}"] .date-offset-options .btn.previous`);
+                for (let i = 0; i < prevBtns.length; i++) {
+                    prevBtns[i].classList.add("disabled");
+                }
                 return;
             }
         }
@@ -6729,118 +7820,143 @@ class DashboardBuilder {
 
     showLoadingMessage() {
         this.clearView();
-        $("#appmon-loading-message").show();
+        this.showEl(document.getElementById("appmon-loading-message"));
     }
 
     showEmptyAppMessage() {
         this.clearView();
-        const $emptyBox = $("#appmon-empty-message");
-        if ($emptyBox.length > 0) {
-            $emptyBox.find(".retry-btn").off("click").on("click", () => {
-                $emptyBox.hide();
-                this.rebuild();
-            });
-            $emptyBox.show();
+        const emptyBox = document.getElementById("appmon-empty-message");
+        if (emptyBox) {
+            const retryBtn = emptyBox.querySelector(".retry-btn");
+            if (retryBtn) {
+                retryBtn.onclick = () => {
+                    emptyBox.style.display = "none";
+                    this.rebuild();
+                };
+            }
+            emptyBox.style.display = "";
         }
     }
 
     showPopupModeMessage() {
         this.clearView();
-        const $messageBox = $("#appmon-popup-message");
-        if ($messageBox.length > 0) {
-            $messageBox.find(".resume-here").off("click").on("click", () => {
-                location.reload();
-            });
-            $messageBox.show();
+        const messageBox = document.getElementById("appmon-popup-message");
+        if (messageBox) {
+            const resumeBtn = messageBox.querySelector(".resume-here");
+            if (resumeBtn) {
+                resumeBtn.onclick = () => {
+                    location.reload();
+                };
+            }
+            messageBox.style.display = "";
         }
     }
 
     clearView() {
-        $("#appmon-loading-message").hide();
-        $("#appmon-empty-message").hide();
-        $("#appmon-popup-message").hide();
-        $(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .dashboard-grid").hide();
-        $(".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
-          ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
-          ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available").remove();
-        $(".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
-          ".node.metrics-bar:not(.available), .console-box:not(.available)").hide();
+        this.hideEl(document.getElementById("appmon-loading-message"));
+        this.hideEl(document.getElementById("appmon-empty-message"));
+        this.hideEl(document.getElementById("appmon-popup-message"));
+        this.hideAll(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .dashboard-grid");
+        this.removeAll(
+            ".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
+            ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
+            ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available"
+        );
+        this.hideAll(
+            ".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
+            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .console-box:not(.available)"
+        );
     }
 
     clearConsole(nodeIndex) {
-        $(`.console-box[data-node-index=${nodeIndex}] .console`).each((_, el) => {
+        const consoleEls = document.querySelectorAll(`.console-box[data-node-index="${nodeIndex}"] .console`);
+        for (let i = 0; i < consoleEls.length; i++) {
+            const el = consoleEls[i];
             if (this.viewers[nodeIndex]) {
-                this.viewers[nodeIndex].clearConsole($(el));
+                this.viewers[nodeIndex].clearConsole(el);
             } else {
-                $(el).empty();
+                el.textContent = "";
             }
-        });
+        }
     }
 
     clearSessions(nodeIndex) {
-        $(`.session-box[data-node-index=${nodeIndex}] .sessions`).empty();
+        const sessionsEls = document.querySelectorAll(`.session-box[data-node-index="${nodeIndex}"] .sessions`);
+        for (let i = 0; i < sessionsEls.length; i++) {
+            sessionsEls[i].textContent = "";
+        }
+    }
+
+    applyWideSwitchState(consoleBoxes, isWide) {
+        for (let i = 0; i < consoleBoxes.length; i++) {
+            const box = consoleBoxes[i];
+            box.classList.toggle("col-lg-6", !isWide);
+            box.classList.toggle("col-lg-12", isWide);
+            const switches = box.querySelectorAll(".wide-switch");
+            for (let j = 0; j < switches.length; j++) {
+                const sw = switches[j];
+                sw.classList.toggle("on", isWide);
+                sw.setAttribute("title", isWide ? (sw.dataset.titleNormal || "Half width") : (sw.dataset.titleWide || "Full width"));
+                const icons = sw.querySelectorAll(".icon");
+                for (let k = 0; k < icons.length; k++) {
+                    const ic = icons[k];
+                    if (isWide) {
+                        if (ic.dataset.iconWide) ic.classList.remove(ic.dataset.iconWide);
+                        if (ic.dataset.iconNormal) ic.classList.add(ic.dataset.iconNormal);
+                    } else {
+                        if (ic.dataset.iconNormal) ic.classList.remove(ic.dataset.iconNormal);
+                        if (ic.dataset.iconWide) ic.classList.add(ic.dataset.iconWide);
+                    }
+                }
+            }
+        }
     }
 
     setConsoleWideMode(isWide) {
         this.consoleWideMode = isWide;
         this.apps.forEach(app => {
             if (app.logs && app.logs.length > 1) {
-                const $boxes = $(`.console-box.available[data-app-id=${app.id}]`);
-                $boxes.toggleClass("col-lg-6", !isWide).toggleClass("col-lg-12", isWide);
-                const $switches = $boxes.find(".wide-switch");
-                $switches.toggleClass("on", isWide);
-                if (isWide) {
-                    $switches.attr("title", function() { return $(this).data("title-normal") || "Half width"; })
-                        .find(".icon").each(function() {
-                        const $ic = $(this);
-                        $ic.removeClass($ic.data("icon-wide")).addClass($ic.data("icon-normal"));
-                    });
-                } else {
-                    $switches.attr("title", function() { return $(this).data("title-wide") || "Full width"; })
-                        .find(".icon").each(function() {
-                        const $ic = $(this);
-                        $ic.removeClass($ic.data("icon-normal")).addClass($ic.data("icon-wide"));
-                    });
-                }
+                const boxes = document.querySelectorAll(`.console-box.available[data-app-id="${this.esc(app.id)}"]`);
+                this.applyWideSwitchState(boxes, isWide);
             }
         });
     }
 
     buildView() {
-        $(".node-bar, .app-bar, .app.tabs, .dashboard-grid").show();
+        this.showAll(".node-bar, .app-bar, .app.tabs, .dashboard-grid");
         if (this.groups.length > 0) {
-            $(".group-bar").show();
+            this.showAll(".group-bar");
             this.groups.forEach(group => {
-                const $groupTab = this.addGroupTab(group);
-                const $groupIndicator = $groupTab.find(".indicator");
+                const groupTab = this.addGroupTab(group);
+                const groupIndicator = groupTab ? groupTab.querySelector(".indicator") : null;
                 const groupViewer = this.groupViewers[group.id];
                 if (groupViewer) {
-                    groupViewer.putIndicator$("group", "event", "", $groupIndicator);
+                    groupViewer.putIndicator("group", "event", "", groupIndicator);
                 }
                 this.nodes.forEach(node => {
                     if (node.group === group.id) {
-                        this.viewers[node.index].putIndicator$("group", "event", "", $groupIndicator);
+                        this.viewers[node.index].putIndicator("group", "event", "", groupIndicator);
                     }
                 });
             });
         } else {
-            $(".group-bar").hide();
+            this.hideAll(".group-bar");
         }
 
         this.nodes.forEach(node => {
-            const $nodeTab = this.addNodeTab(node);
-            const $nodeIndicator = $nodeTab.find(".indicator");
+            const nodeTab = this.addNodeTab(node);
+            const nodeIndicator = nodeTab ? nodeTab.querySelector(".indicator") : null;
             this.changeNodeState(node);
-            this.viewers[node.index].putIndicator$("node", "event", node.id, $nodeIndicator);
+            this.viewers[node.index].putIndicator("node", "event", node.id, nodeIndicator);
             if (node.group && this.groupViewers[node.group]) {
-                this.groupViewers[node.group].putIndicator$("node", "event", node.id, $nodeIndicator);
+                this.groupViewers[node.group].putIndicator("node", "event", node.id, nodeIndicator);
             }
             this.addNodeMetricsBar(node);
         });
 
         this.apps.forEach(app => {
-            const $appTab = this.addAppTab(app);
-            const $appIndicator = $appTab.find(".indicator");
+            const appTab = this.addAppTab(app);
+            const appIndicator = appTab ? appTab.querySelector(".indicator") : null;
 
             // Setup Group-level DOM and Viewers for multi-node groups
             this.groups.forEach(group => {
@@ -6848,33 +7964,37 @@ class DashboardBuilder {
                 if (nodesInGroup.length > 1 && (!app.group || app.group === group.id)) {
                     const groupViewer = this.groupViewers[group.id];
                     if (groupViewer) {
-                        groupViewer.putIndicator$("app", "event", app.id, $appIndicator);
+                        groupViewer.putIndicator("app", "event", app.id, appIndicator);
                         if (app.events && app.events.length) {
-                            const $groupEventBox = this.addGroupEventBox(group, app);
+                            const groupEventBox = this.addGroupEventBox(group, app);
                             app.events.forEach(event => {
                                 if (event.id === "activity") {
-                                    const $trackBox = this.addGroupTrackBox($groupEventBox, group, app, event);
-                                    groupViewer.putDisplay$(app.id, event.id, $trackBox);
-                                    groupViewer.putIndicator$(app.id, "event", event.id, $trackBox.find(".activity-status"));
+                                    const trackBox = this.addGroupTrackBox(groupEventBox, group, app, event);
+                                    groupViewer.putDisplay(app.id, event.id, trackBox);
+                                    groupViewer.putIndicator(app.id, "event", event.id, trackBox.querySelector(".activity-status"));
                                 } else if (event.id === "session") {
-                                    groupViewer.putDisplay$(app.id, event.id, this.addGroupSessionBox($groupEventBox, group, app, event));
+                                    groupViewer.putDisplay(app.id, event.id, this.addGroupSessionBox(groupEventBox, group, app, event));
                                 }
                             });
-                            const $groupChartsBox = this.addGroupChartsBox(group, app);
-                            $groupChartsBox.find(".control-bar").find(".date-unit-options .btn.default").text(this.counterPersistInterval + "m");
+                            const groupChartsBox = this.addGroupChartsBox(group, app);
+                            const defaultBtn = groupChartsBox.querySelector(".control-bar .date-unit-options .btn.default");
+                            if (defaultBtn) defaultBtn.textContent = this.counterPersistInterval + "m";
                             app.events.forEach(event => {
                                 if (event.id === "activity" || event.id === "session") {
-                                    groupViewer.putChart$(app.id, event.id, this.addGroupChartBox($groupChartsBox, group, app, event).find(".chart"));
+                                    const chartBox = this.addGroupChartBox(groupChartsBox, group, app, event);
+                                    groupViewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                                 }
                             });
                         }
                         if (app.logs) {
                             app.logs.forEach(logInfo => {
-                                const $groupConsoleBox = this.addGroupConsoleBox(group, app, logInfo);
-                                const $console = $groupConsoleBox.find(".console").data("tailing", true);
-                                $groupConsoleBox.find(".tailing-status").addClass("on");
-                                groupViewer.putConsole$(app.id, logInfo.id, $console);
-                                groupViewer.putIndicator$(app.id, "log", logInfo.id, $groupConsoleBox.find(".status-bar"));
+                                const groupConsoleBox = this.addGroupConsoleBox(group, app, logInfo);
+                                const consoleEl = groupConsoleBox.querySelector(".console");
+                                if (consoleEl) consoleEl.dataset.tailing = "true";
+                                const tailingStatus = groupConsoleBox.querySelector(".tailing-status");
+                                if (tailingStatus) tailingStatus.classList.add("on");
+                                groupViewer.putConsole(app.id, logInfo.id, consoleEl);
+                                groupViewer.putIndicator(app.id, "log", logInfo.id, groupConsoleBox.querySelector(".status-bar"));
                             });
                         }
                     }
@@ -6885,42 +8005,48 @@ class DashboardBuilder {
             this.nodes.forEach(node => {
                 if (!app.group || app.group === node.group) {
                     const viewer = this.viewers[node.index];
-                    viewer.putIndicator$("app", "event", app.id, $appIndicator);
+                    viewer.putIndicator("app", "event", app.id, appIndicator);
                     if (app.metrics && app.metrics.length) {
                         app.metrics.forEach(metric => {
-                            const $metric = metric.heading ?
+                            const metricEl = metric.heading ?
                                 this.addNodeMetric(node, metric) :
                                 this.addAppMetric(node, app, metric);
-                            $metric.data("exporter-key", app.id + ":metric:" + metric.id);
-                            this.metricsViewer.putMetric$(node.id, app.id, metric.id, $metric);
+                            if (metricEl) {
+                                metricEl.dataset.exporterKey = app.id + ":metric:" + metric.id;
+                                this.metricsViewer.putMetric(node.id, app.id, metric.id, metricEl);
+                            }
                         });
                     }
                     if (app.events && app.events.length) {
-                        const $eventBox = this.addEventBox(node, app);
+                        const eventBox = this.addEventBox(node, app);
                         app.events.forEach(event => {
                             if (event.id === "activity") {
-                                const $trackBox = this.addTrackBox($eventBox, node, app, event);
-                                viewer.putDisplay$(app.id, event.id, $trackBox);
-                                viewer.putIndicator$(app.id, "event", event.id, $trackBox.find(".activity-status"));
+                                const trackBox = this.addTrackBox(eventBox, node, app, event);
+                                viewer.putDisplay(app.id, event.id, trackBox);
+                                viewer.putIndicator(app.id, "event", event.id, trackBox.querySelector(".activity-status"));
                             } else if (event.id === "session") {
-                                viewer.putDisplay$(app.id, event.id, this.addSessionBox($eventBox, node, app, event));
+                                viewer.putDisplay(app.id, event.id, this.addSessionBox(eventBox, node, app, event));
                             }
                         });
-                        const $chartsBox = this.addChartsBox(node, app);
-                        $chartsBox.find(".control-bar").find(".date-unit-options .btn.default").text(this.counterPersistInterval + "m");
+                        const chartsBox = this.addChartsBox(node, app);
+                        const defaultBtn = chartsBox.querySelector(".control-bar .date-unit-options .btn.default");
+                        if (defaultBtn) defaultBtn.textContent = this.counterPersistInterval + "m";
                         app.events.forEach(event => {
                             if (event.id === "activity" || event.id === "session") {
-                                viewer.putChart$(app.id, event.id, this.addChartBox($chartsBox, node, app, event).find(".chart"));
+                                const chartBox = this.addChartBox(chartsBox, node, app, event);
+                                viewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                             }
                         });
                     }
                     if (app.logs) {
                         app.logs.forEach(logInfo => {
-                            const $consoleBox = this.addConsoleBox(node, app, logInfo);
-                            const $console = $consoleBox.find(".console").data("tailing", true);
-                            $consoleBox.find(".tailing-status").addClass("on");
-                            viewer.putConsole$(app.id, logInfo.id, $console);
-                            viewer.putIndicator$(app.id, "log", logInfo.id, $consoleBox.find(".status-bar"));
+                            const consoleBox = this.addConsoleBox(node, app, logInfo);
+                            const consoleEl = consoleBox.querySelector(".console");
+                            if (consoleEl) consoleEl.dataset.tailing = "true";
+                            const tailingStatus = consoleBox.querySelector(".tailing-status");
+                            if (tailingStatus) tailingStatus.classList.add("on");
+                            viewer.putConsole(app.id, logInfo.id, consoleEl);
+                            viewer.putIndicator(app.id, "log", logInfo.id, consoleBox.querySelector(".status-bar"));
                         });
                     }
                 }
@@ -6930,207 +8056,377 @@ class DashboardBuilder {
     }
 
     addGroupTab(groupInfo) {
-        const $tabs = $(".group.tabs");
-        const $tab = $tabs.find(".tabs-title").first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "title": groupInfo.description });
-        $tab.find("a .title").text(" " + (groupInfo.title || groupInfo.id) + " ");
-        return $tab.show().appendTo($tabs);
+        const tabs = document.querySelector(".group.tabs");
+        const tab = this.cloneTemplate(".tabs-title", tabs);
+        if (!tab) return null;
+        tab.classList.add("available");
+        this.setAttrs(tab, { "data-group-id": groupInfo.id, "title": groupInfo.description });
+        const titleEl = tab.querySelector("a .title");
+        if (titleEl) titleEl.textContent = " " + (groupInfo.title || groupInfo.id) + " ";
+        tabs.appendChild(tab);
+        this.showEl(tab);
+        return tab;
     }
 
     addNodeTab(nodeInfo) {
-        const $tabs = $(".node.tabs");
-        const $tab = $tabs.find(".tabs-title").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-node-id": nodeInfo.id , "data-group-id": nodeInfo.group });
-        $tab.find("a .title").text(" " + (nodeInfo.title || nodeInfo.id) + " ");
+        const tabs = document.querySelector(".node.tabs");
+        const tab = this.cloneTemplate(".tabs-title", tabs);
+        if (!tab) return null;
+        tab.classList.add("available");
+        this.setAttrs(tab, {
+            "data-node-index": nodeInfo.index,
+            "data-node-id": nodeInfo.id,
+            "data-group-id": nodeInfo.group
+        });
+        const titleEl = tab.querySelector("a .title");
+        if (titleEl) titleEl.textContent = " " + (nodeInfo.title || nodeInfo.id) + " ";
         const nodesInGroup = this.nodes.filter(n => n.group === nodeInfo.group);
-        if (nodesInGroup.length > 1) {
-            $tab.find(".number").text(" " + nodeInfo.nodeNoInGroup);
-        } else {
-            $tab.find(".number").empty();
+        const numEl = tab.querySelector(".number");
+        if (numEl) {
+            numEl.textContent = (nodesInGroup.length > 1) ? (" " + nodeInfo.nodeNoInGroup) : "";
         }
-        return $tab.show().appendTo($tabs);
+        tabs.appendChild(tab);
+        this.showEl(tab);
+        return tab;
     }
 
     addAppTab(appInfo) {
-        const $tabs = $(".app.tabs");
-        const $tab = $tabs.find(".tabs-title").first().hide().clone().addClass("available")
-            .attr({ "data-app-id": appInfo.id, "data-group-id": appInfo.group, "title": appInfo.title });
-        $tab.find("a .title").text(" " + appInfo.title + " ");
-        return $tab.show().appendTo($tabs);
+        const tabs = document.querySelector(".app.tabs");
+        const tab = this.cloneTemplate(".tabs-title", tabs);
+        if (!tab) return null;
+        tab.classList.add("available");
+        this.setAttrs(tab, {
+            "data-app-id": appInfo.id,
+            "data-group-id": appInfo.group,
+            "title": appInfo.title
+        });
+        const titleEl = tab.querySelector("a .title");
+        if (titleEl) titleEl.textContent = " " + appInfo.title + " ";
+        tabs.appendChild(tab);
+        this.showEl(tab);
+        return tab;
     }
 
     addNodeMetricsBar(nodeInfo) {
-        const $bar = $(".node.metrics-bar");
-        const $newBar = $bar.first().hide().clone().addClass("available").attr("data-node-index", nodeInfo.index);
-        $newBar.find(".number").text(" " + nodeInfo.nodeNoInGroup);
-        return $newBar.insertAfter($bar.last());
-    }
+        const bars = document.querySelectorAll(".node.metrics-bar");
+        if (!bars.length) return null;
+        bars[0].style.display = "none";
+        const newBar = bars[0].cloneNode(true);
+        newBar.style.display = "none";
+        newBar.classList.add("available");
+        newBar.classList.remove("charts-expanded");
+        newBar.setAttribute("data-node-index", String(nodeInfo.index));
+        const numEl = newBar.querySelector(".number");
+        if (numEl) numEl.textContent = " " + nodeInfo.nodeNoInGroup;
 
-    addNodeMetric(nodeInfo, metricInfo) {
-        const $bar = $(`.node.metrics-bar[data-node-index=${nodeInfo.index}]`).show();
-        $bar.attr("data-has-metrics", true);
-        const $container = $bar.find(".node-metrics").show();
-        const $metric = $container.find(".metric").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-metric-id": metricInfo.id });
-        $metric.find("dt .name").text(metricInfo.title).attr("title", metricInfo.description);
-        if (metricInfo.unit) {
-            $metric.find(".unit").text(metricInfo.unit);
-        }
-        return $metric.appendTo($container).show();
-    }
-
-    addAppMetric(nodeInfo, appInfo, metricInfo) {
-        const $bar = $(`.node.metrics-bar[data-node-index=${nodeInfo.index}]`).show();
-        $bar.attr("data-has-metrics", true);
-        const $container = $bar.find(".app-metrics").show();
-        const $metric = $container.find(".metric").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-metric-id": metricInfo.id });
-        $metric.find("dt .name").text(metricInfo.title).attr("title", metricInfo.description);
-        if (metricInfo.unit) {
-            $metric.find(".unit").text(metricInfo.unit);
-        }
-        return $metric.appendTo($container).show();
-    }
-
-    addGroupEventBox(groupInfo, appInfo) {
-        const $box = $(".event-box").first().hide().clone().addClass("available group-view")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id });
-        return $box.insertBefore($(".console-box").first());
-    }
-
-    addGroupTrackBox($eventBox, groupInfo, appInfo, eventInfo) {
-        const $track = $eventBox.find(".track-box");
-        return $track.first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .insertAfter($track.last()).show();
-    }
-
-    addGroupSessionBox($eventBox, groupInfo, appInfo, eventInfo) {
-        const $session = $eventBox.find(".session-box");
-        const $newSession = $session.first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-event-id": eventInfo.id });
-
-        const nodesInGroup = this.nodes.filter(n => n.group === groupInfo.id);
-        if (nodesInGroup.length > 1) {
-            const $filter = $newSession.find(".session-node-filter").show();
-            $filter.empty();
-            $(`<button type="button" class="btn btn-node on" data-node-id="">All</button>`).appendTo($filter);
-            nodesInGroup.forEach(node => {
-                const label = node.nodeNoInGroup || node.id;
-                $(`<button type="button" class="btn btn-node" data-node-id="${node.id}" title="${node.id}" style="display: none;">${label}</button>`).appendTo($filter);
-            });
-
-            const sessionsEl = $newSession.find("ul.sessions")[0];
-            if (sessionsEl && window.MutationObserver) {
-                const observer = new MutationObserver(() => {
-                    const groupViewer = this.groupViewers[groupInfo.id];
-                    if (groupViewer) {
-                        groupViewer.updateSessionNodeFilterButtons($newSession);
-                    }
-                });
-                observer.observe(sessionsEl, { childList: true });
-                this.observers.push(observer);
+        let actionsEl = newBar.querySelector(".metrics-bar-actions");
+        if (!actionsEl) {
+            actionsEl = document.createElement("div");
+            actionsEl.className = "metrics-bar-actions";
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-toggle-charts";
+            btn.title = "Expand metric charts";
+            btn.setAttribute("aria-expanded", "false");
+            const icon = document.createElement("i");
+            icon.className = "bi bi-graph-up";
+            btn.appendChild(icon);
+            actionsEl.appendChild(btn);
+            newBar.appendChild(actionsEl);
+        } else {
+            const btn = actionsEl.querySelector(".btn-toggle-charts");
+            if (btn) {
+                btn.classList.remove("on");
+                btn.setAttribute("aria-expanded", "false");
+                btn.setAttribute("title", "Expand metric charts");
             }
         }
 
-        return $newSession.insertAfter($session.last()).show();
+        const panel = newBar.querySelector(".metrics-charts-panel");
+        if (panel) {
+            panel.style.display = "none";
+            panel.textContent = "";
+        }
+
+        return this.insertAfter(newBar, bars[bars.length - 1]);
+    }
+
+    addNodeMetric(nodeInfo, metricInfo) {
+        const bar = document.querySelector(`.node.metrics-bar[data-node-index="${nodeInfo.index}"]`);
+        if (!bar) return null;
+        this.showEl(bar);
+        bar.setAttribute("data-has-metrics", "true");
+        const container = bar.querySelector(".node-metrics");
+        if (!container) return null;
+        this.showEl(container);
+        const metricEl = this.cloneTemplate(".metric", container);
+        if (!metricEl) return null;
+        metricEl.classList.add("available");
+        this.setAttrs(metricEl, {
+            "data-node-index": nodeInfo.index,
+            "data-metric-id": metricInfo.id
+        });
+        const nameEl = metricEl.querySelector("dt .name");
+        if (nameEl) {
+            nameEl.textContent = metricInfo.title || "";
+            if (metricInfo.description !== undefined && metricInfo.description !== null) {
+                nameEl.setAttribute("title", metricInfo.description);
+            }
+        }
+        if (metricInfo.unit) {
+            const unitEl = metricEl.querySelector(".unit");
+            if (unitEl) unitEl.textContent = metricInfo.unit;
+        }
+        container.appendChild(metricEl);
+        this.showEl(metricEl);
+        return metricEl;
+    }
+
+    addAppMetric(nodeInfo, appInfo, metricInfo) {
+        const bar = document.querySelector(`.node.metrics-bar[data-node-index="${nodeInfo.index}"]`);
+        if (!bar) return null;
+        this.showEl(bar);
+        bar.setAttribute("data-has-metrics", "true");
+        const container = bar.querySelector(".app-metrics");
+        if (!container) return null;
+        this.showEl(container);
+        const metricEl = this.cloneTemplate(".metric", container);
+        if (!metricEl) return null;
+        metricEl.classList.add("available");
+        this.setAttrs(metricEl, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-metric-id": metricInfo.id
+        });
+        const nameEl = metricEl.querySelector("dt .name");
+        if (nameEl) {
+            nameEl.textContent = metricInfo.title || "";
+            if (metricInfo.description !== undefined && metricInfo.description !== null) {
+                nameEl.setAttribute("title", metricInfo.description);
+            }
+        }
+        if (metricInfo.unit) {
+            const unitEl = metricEl.querySelector(".unit");
+            if (unitEl) unitEl.textContent = metricInfo.unit;
+        }
+        container.appendChild(metricEl);
+        this.showEl(metricEl);
+        return metricEl;
+    }
+
+    addGroupEventBox(groupInfo, appInfo) {
+        const box = this.cloneTemplate(".event-box");
+        if (!box) return null;
+        box.classList.add("available", "group-view");
+        this.setAttrs(box, { "data-group-id": groupInfo.id, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
+    }
+
+    addGroupTrackBox(eventBox, groupInfo, appInfo, eventInfo) {
+        const tracks = eventBox.querySelectorAll(".track-box");
+        if (!tracks.length) return null;
+        tracks[0].style.display = "none";
+        const newTrack = tracks[0].cloneNode(true);
+        newTrack.classList.add("available");
+        this.setAttrs(newTrack, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        this.insertAfter(newTrack, tracks[tracks.length - 1]);
+        this.showEl(newTrack);
+        return newTrack;
+    }
+
+    addGroupSessionBox(eventBox, groupInfo, appInfo, eventInfo) {
+        const sessions = eventBox.querySelectorAll(".session-box");
+        if (!sessions.length) return null;
+        sessions[0].style.display = "none";
+        const newSession = sessions[0].cloneNode(true);
+        newSession.classList.add("available");
+        this.setAttrs(newSession, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+
+        const nodesInGroup = this.nodes.filter(n => n.group === groupInfo.id);
+        if (nodesInGroup.length > 1) {
+            const filter = newSession.querySelector(".session-node-filter");
+            if (filter) {
+                this.showEl(filter);
+                filter.textContent = "";
+                const allBtn = document.createElement("button");
+                allBtn.type = "button";
+                allBtn.className = "btn btn-node on";
+                allBtn.setAttribute("data-node-id", "");
+                allBtn.textContent = "All";
+                filter.appendChild(allBtn);
+
+                nodesInGroup.forEach(node => {
+                    const label = node.nodeNoInGroup || node.id;
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "btn btn-node";
+                    btn.setAttribute("data-node-id", node.id);
+                    btn.setAttribute("title", node.id);
+                    btn.style.display = "none";
+                    btn.textContent = String(label);
+                    filter.appendChild(btn);
+                });
+            }
+        }
+
+        this.insertAfter(newSession, sessions[sessions.length - 1]);
+        this.showEl(newSession);
+        return newSession;
     }
 
     addGroupChartsBox(groupInfo, appInfo) {
-        return $(".charts-box").first().hide().clone().addClass("available group-view")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id })
-            .insertBefore($(".console-box").first());
+        const box = this.cloneTemplate(".charts-box");
+        if (!box) return null;
+        box.classList.add("available", "group-view");
+        this.setAttrs(box, { "data-group-id": groupInfo.id, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
-    addGroupChartBox($chartsBox, groupInfo, appInfo, eventInfo) {
-        const $chart = $chartsBox.find(".chart-box");
-        return $chart.first().hide().clone().addClass("available")
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .appendTo($chartsBox).show();
+    addGroupChartBox(chartsBox, groupInfo, appInfo, eventInfo) {
+        const chart = this.cloneTemplate(".chart-box", chartsBox);
+        if (!chart) return null;
+        chart.classList.add("available");
+        this.setAttrs(chart, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        chartsBox.appendChild(chart);
+        this.showEl(chart);
+        return chart;
     }
 
     addGroupConsoleBox(groupInfo, appInfo, logInfo) {
         const isSingle = (appInfo.logs && appInfo.logs.length === 1);
         const isWide = isSingle || this.consoleWideMode;
         const colClass = isWide ? "col-lg-12" : "col-lg-6";
-        const $console = $(".console-box");
-        const $newBox = $console.first().hide().clone().addClass("available group-view " + colClass)
-            .attr({ "data-group-id": groupInfo.id, "data-app-id": appInfo.id, "data-log-id": logInfo.id });
-        $newBox.find(".status-bar h4").text(logInfo.file);
+        const consoles = document.querySelectorAll(".console-box");
+        if (!consoles.length) return null;
+        consoles[0].style.display = "none";
+        const newBox = consoles[0].cloneNode(true);
+        newBox.style.display = "none";
+        newBox.classList.add("available", "group-view", colClass);
+        this.setAttrs(newBox, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-log-id": logInfo.id
+        });
+        const h4 = newBox.querySelector(".status-bar h4");
+        if (h4) h4.textContent = logInfo.file;
         if (isSingle) {
-            $newBox.find(".wide-switch").remove();
+            const ws = newBox.querySelector(".wide-switch");
+            if (ws) ws.remove();
         } else if (this.consoleWideMode) {
-            $newBox.find(".wide-switch").addClass("on")
-                .attr("title", function() { return $(this).data("title-normal") || "Half width"; })
-                .find(".icon").each(function() {
-                    const $ic = $(this);
-                    $ic.removeClass($ic.data("icon-wide")).addClass($ic.data("icon-normal"));
-                });
+            this.applyWideSwitchState([newBox], true);
         }
-        return $newBox.insertAfter($console.last());
+        return this.insertAfter(newBox, consoles[consoles.length - 1]);
     }
 
     addEventBox(nodeInfo, appInfo) {
-        const $box = $(".event-box").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id });
-        return $box.insertBefore($(".console-box").first());
+        const box = this.cloneTemplate(".event-box");
+        if (!box) return null;
+        box.classList.add("available");
+        this.setAttrs(box, { "data-node-index": nodeInfo.index, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
-    addTrackBox($eventBox, nodeInfo, appInfo, eventInfo) {
-        const $track = $eventBox.find(".track-box");
-        return $track.first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .insertAfter($track.last()).show();
+    addTrackBox(eventBox, nodeInfo, appInfo, eventInfo) {
+        const tracks = eventBox.querySelectorAll(".track-box");
+        if (!tracks.length) return null;
+        tracks[0].style.display = "none";
+        const newTrack = tracks[0].cloneNode(true);
+        newTrack.classList.add("available");
+        this.setAttrs(newTrack, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        this.insertAfter(newTrack, tracks[tracks.length - 1]);
+        this.showEl(newTrack);
+        return newTrack;
     }
 
-    addSessionBox($eventBox, nodeInfo, appInfo, eventInfo) {
-        const $session = $eventBox.find(".session-box");
-        return $session.first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .insertAfter($session.last()).show();
+    addSessionBox(eventBox, nodeInfo, appInfo, eventInfo) {
+        const sessions = eventBox.querySelectorAll(".session-box");
+        if (!sessions.length) return null;
+        sessions[0].style.display = "none";
+        const newSession = sessions[0].cloneNode(true);
+        newSession.classList.add("available");
+        this.setAttrs(newSession, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        this.insertAfter(newSession, sessions[sessions.length - 1]);
+        this.showEl(newSession);
+        return newSession;
     }
 
     addChartsBox(nodeInfo, appInfo) {
-        return $(".charts-box").first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id })
-            .insertBefore($(".console-box").first());
+        const box = this.cloneTemplate(".charts-box");
+        if (!box) return null;
+        box.classList.add("available");
+        this.setAttrs(box, { "data-node-index": nodeInfo.index, "data-app-id": appInfo.id });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
-    addChartBox($chartsBox, nodeInfo, appInfo, eventInfo) {
-        const $chart = $chartsBox.find(".chart-box");
-        return $chart.first().hide().clone().addClass("available")
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-event-id": eventInfo.id })
-            .appendTo($chartsBox).show();
+    addChartBox(chartsBox, nodeInfo, appInfo, eventInfo) {
+        const chart = this.cloneTemplate(".chart-box", chartsBox);
+        if (!chart) return null;
+        chart.classList.add("available");
+        this.setAttrs(chart, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        chartsBox.appendChild(chart);
+        this.showEl(chart);
+        return chart;
     }
 
     addConsoleBox(nodeInfo, appInfo, logInfo) {
         const isSingle = (appInfo.logs && appInfo.logs.length === 1);
         const isWide = isSingle || this.consoleWideMode;
         const colClass = isWide ? "col-lg-12" : "col-lg-6";
-        const $console = $(".console-box");
-        const $newBox = $console.first().hide().clone().addClass("available " + colClass)
-            .attr({ "data-node-index": nodeInfo.index, "data-app-id": appInfo.id, "data-log-id": logInfo.id });
-        $newBox.find(".status-bar h4").text(logInfo.file);
+        const consoles = document.querySelectorAll(".console-box");
+        if (!consoles.length) return null;
+        consoles[0].style.display = "none";
+        const newBox = consoles[0].cloneNode(true);
+        newBox.style.display = "none";
+        newBox.classList.add("available", colClass);
+        this.setAttrs(newBox, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-log-id": logInfo.id
+        });
+        const h4 = newBox.querySelector(".status-bar h4");
+        if (h4) h4.textContent = logInfo.file;
         if (isSingle) {
-            $newBox.find(".wide-switch").remove();
+            const ws = newBox.querySelector(".wide-switch");
+            if (ws) ws.remove();
         } else if (this.consoleWideMode) {
-            $newBox.find(".wide-switch").addClass("on")
-                .attr("title", function() { return $(this).data("title-normal") || "Half width"; })
-                .find(".icon").each(function() {
-                    const $ic = $(this);
-                    $ic.removeClass($ic.data("icon-wide")).addClass($ic.data("icon-normal"));
-                });
+            this.applyWideSwitchState([newBox], true);
         }
-        return $newBox.insertAfter($console.last());
+        return this.insertAfter(newBox, consoles[consoles.length - 1]);
     }
 
     destroy() {
         this.destroyed = true;
-        $(document).off(".appmonDashboard");
-        $(window).off(".appmonDashboard");
-        if (this.currentAjax) {
-            this.currentAjax.abort();
-            this.currentAjax = null;
+        if (this.eventsAbortController) {
+            this.eventsAbortController.abort();
+            this.eventsAbortController = null;
+        }
+        if (this.currentFetchController) {
+            this.currentFetchController.abort();
+            this.currentFetchController = null;
         }
         if (this.uptimeTimer) {
             clearInterval(this.uptimeTimer);
@@ -7160,5 +8456,78 @@ class DashboardBuilder {
             this.metricsViewer.clear();
         }
         this.clearView();
+    }
+
+    showEl(el, display = "") {
+        if (!el) return;
+        el.style.display = display;
+        if (!display) {
+            const computed = el.isConnected ? getComputedStyle(el).display : "";
+            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box")))) {
+                el.style.display = "block";
+            }
+        }
+    }
+
+    hideEl(el) {
+        if (el) el.style.display = "none";
+    }
+
+    showAll(selector, root = document, display = "") {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            this.showEl(els[i], display);
+        }
+    }
+
+    hideAll(selector, root = document) {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            els[i].style.display = "none";
+        }
+    }
+
+    removeAll(selector, root = document) {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            els[i].remove();
+        }
+    }
+
+    setAttrs(el, attrs) {
+        if (!el || !attrs) return;
+        for (const key in attrs) {
+            const val = attrs[key];
+            if (val !== undefined && val !== null) {
+                el.setAttribute(key, String(val));
+            }
+        }
+    }
+
+    cloneTemplate(selector, root = document) {
+        const template = root.querySelector(selector);
+        if (!template) return null;
+        template.style.display = "none";
+        const clone = template.cloneNode(true);
+        clone.style.display = "none";
+        return clone;
+    }
+
+    insertAfter(newEl, refEl) {
+        if (newEl && refEl && refEl.parentNode) {
+            refEl.parentNode.insertBefore(newEl, refEl.nextSibling);
+        }
+        return newEl;
+    }
+
+    insertBefore(newEl, refEl) {
+        if (newEl && refEl && refEl.parentNode) {
+            refEl.parentNode.insertBefore(newEl, refEl);
+        }
+        return newEl;
+    }
+
+    esc(val) {
+        return CSS.escape(String(val));
     }
 }

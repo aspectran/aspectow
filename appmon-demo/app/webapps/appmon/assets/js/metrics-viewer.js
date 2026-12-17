@@ -20,7 +20,7 @@
  * sparkline history charts, and metric detail popovers.
  *
  * @version 4.5
- * @last-modified 2026-10-09
+ * @last-modified 2026-12-17
  */
 class MetricsViewer {
     constructor() {
@@ -28,15 +28,107 @@ class MetricsViewer {
         this.metricHistories = {};
         this.maxMetricHistory = 30;
         this.activePopoverKey = null;
+        this.popoverCache = null;
+        this.expandedBars = new Set();
+        this.expandedCardsByBar = new WeakMap();
+        this.expandedCardsByKey = new Map();
+        this.panelResizeObserver = null;
+        this.themeObserver = null;
     }
 
-    putMetric$(nodeId, appId, metricId, $metric) {
-        const key = nodeId + ":" + appId + ":metric:" + metricId;
-        this.metrics[key] = $metric;
+    unwrapElement(target) {
+        if (!target) return null;
+        return target.nodeType ? target : (target[0] || null);
     }
 
-    getMetric$(nodeId, exporterKey) {
-        return this.metrics[nodeId + ":" + exporterKey];
+    isDarkMode() {
+        return document.documentElement.getAttribute("data-bs-theme") === "dark" ||
+            document.body.classList.contains("dark-mode");
+    }
+
+    ensureObservers() {
+        if (!this.panelResizeObserver && typeof ResizeObserver !== "undefined") {
+            this.panelResizeObserver = new ResizeObserver((entries) => {
+                for (let i = 0; i < entries.length; i++) {
+                    const panel = entries[i].target;
+                    const barEl = panel.closest(".node.metrics-bar");
+                    if (barEl && this.expandedBars.has(barEl)) {
+                        const cardMap = this.expandedCardsByBar.get(barEl);
+                        if (cardMap) {
+                            for (const [historyKey, card] of cardMap.entries()) {
+                                const history = this.metricHistories[historyKey];
+                                this.renderDetailCard(card, history || null, card.fallbackTitle);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        if (!this.themeObserver && typeof MutationObserver !== "undefined") {
+            this.themeObserver = new MutationObserver(() => {
+                if (this.activePopoverKey) {
+                    this.renderPopoverChart();
+                }
+                for (const barEl of this.expandedBars) {
+                    const cardMap = this.expandedCardsByBar.get(barEl);
+                    if (cardMap) {
+                        for (const [historyKey, card] of cardMap.entries()) {
+                            const history = this.metricHistories[historyKey];
+                            this.renderDetailCard(card, history || null, card.fallbackTitle);
+                        }
+                    }
+                }
+            });
+            this.themeObserver.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ["data-bs-theme"]
+            });
+            if (document.body) {
+                this.themeObserver.observe(document.body, {
+                    attributes: true,
+                    attributeFilter: ["class"]
+                });
+            }
+        }
+    }
+
+    putMetric(nodeId, appId, metricId, metricEl) {
+        const el = this.unwrapElement(metricEl);
+        if (!el) return;
+        const exporterKey = appId + ":metric:" + metricId;
+        const key = nodeId + ":" + exporterKey;
+        const dd = el.querySelector("dd:not(.sparkline-wrap)");
+        const nameEl = el.querySelector("dt .name");
+        const entry = {
+            el,
+            nodeId,
+            appId,
+            metricId,
+            exporterKey,
+            historyKey: key,
+            isAppMetric: !!el.closest(".app-metrics"),
+            titleText: nameEl ? nameEl.textContent.trim() : metricId,
+            dd,
+            valEl: dd ? dd.querySelector(".value") : null,
+            unitEl: dd ? dd.querySelector(".unit") : null,
+            sparklineCanvas: el.querySelector("canvas.sparkline"),
+            lastText: null,
+            lastUnit: null,
+            lastData: null,
+            titleDirty: false
+        };
+        el.dataset.historyKey = key;
+        el.addEventListener("mouseenter", () => {
+            if (entry.titleDirty && entry.lastData) {
+                entry.titleDirty = false;
+                el.setAttribute("title", JSON.stringify(entry.lastData, null, 2));
+            }
+        }, { passive: true });
+        this.metrics[key] = entry;
+    }
+
+    getMetric(nodeId, exporterKey) {
+        return this.metrics[nodeId + ":" + exporterKey] || null;
     }
 
     processMessage(nodeId, message) {
@@ -70,40 +162,61 @@ class MetricsViewer {
     }
 
     processMetricData(nodeId, appId, exporterType, metricId, exporterKey, metricData) {
-        const $metric = this.getMetric$(nodeId, exporterKey);
+        const entry = this.getMetric(nodeId, exporterKey);
         const historyKey = nodeId + ":" + exporterKey;
-        if ($metric) {
-            const $dd = $metric.find("dd").not(".sparkline-wrap");
-            let $val = $dd.find(".value");
-            if (!$val.length) {
-                $dd.empty();
-                $val = $("<span class=\"value\"></span>").appendTo($dd);
-                if (metricData.unit) {
-                    $("<small class=\"unit\"></small>").text(metricData.unit).appendTo($dd);
-                }
-            } else {
-                const $unit = $dd.find(".unit");
-                if ($unit.length && !$unit.text() && metricData.unit) {
-                    $unit.text(metricData.unit);
+        if (entry) {
+            const dd = entry.dd;
+            if (dd) {
+                if (!entry.valEl) {
+                    dd.textContent = "";
+                    const valEl = document.createElement("span");
+                    valEl.className = "value";
+                    dd.appendChild(valEl);
+                    entry.valEl = valEl;
+                    if (metricData.unit) {
+                        const unitEl = document.createElement("small");
+                        unitEl.className = "unit";
+                        unitEl.textContent = metricData.unit;
+                        dd.appendChild(unitEl);
+                        entry.unitEl = unitEl;
+                        entry.lastUnit = metricData.unit;
+                    }
+                } else if (entry.unitEl && !entry.lastUnit && !entry.unitEl.textContent && metricData.unit) {
+                    entry.unitEl.textContent = metricData.unit;
+                    entry.lastUnit = metricData.unit;
                 }
             }
-            let formatted = metricData.format;
-            for (let key in metricData.data) {
-                formatted = formatted.replace("{" + key + "}", metricData.data[key]);
+            let formatted = metricData.format || "";
+            if (metricData.data) {
+                for (let key in metricData.data) {
+                    formatted = formatted.replace("{" + key + "}", metricData.data[key]);
+                }
             }
-            $val.text(formatted);
-            $metric.attr("title", JSON.stringify(metricData.data, null, 2));
+            if (entry.valEl && entry.lastText !== formatted) {
+                entry.lastText = formatted;
+                entry.valEl.textContent = formatted;
+            }
+            entry.lastData = metricData.data;
+            entry.titleDirty = true;
 
             // Record history and render sparkline
             this.recordMetricHistory(historyKey, metricId, metricData, formatted);
-            const $sparkline = $metric.find("canvas.sparkline");
-            if ($sparkline.length) {
-                this.renderSparkline($sparkline[0], historyKey, metricId);
+            if (entry.sparklineCanvas) {
+                this.renderSparkline(entry.sparklineCanvas, historyKey, metricId);
             }
 
             // Update popover chart if this metric is currently displayed
             if (this.activePopoverKey === historyKey) {
                 this.renderPopoverChart();
+            }
+
+            // Update any expanded inline detail cards for this metric
+            const expandedCards = this.expandedCardsByKey.get(historyKey);
+            if (expandedCards && expandedCards.size > 0) {
+                const history = this.metricHistories[historyKey];
+                for (const card of expandedCards) {
+                    this.renderDetailCard(card, history, card.fallbackTitle);
+                }
             }
         }
     }
@@ -283,44 +396,89 @@ class MetricsViewer {
         ctx.restore();
     }
 
-    toggleMetricPopover(exporterKey, $metric, nodeId) {
+    getPopoverElements() {
+        const root = document.getElementById("metric-popover");
+        if (!root) return null;
+        if (!this.popoverCache || this.popoverCache.root !== root) {
+            this.popoverCache = {
+                root,
+                arrow: root.querySelector(".popover-arrow"),
+                title: root.querySelector(".popover-title"),
+                current: root.querySelector(".popover-current"),
+                statMin: root.querySelector(".stat-min"),
+                statMax: root.querySelector(".stat-max"),
+                statAvg: root.querySelector(".stat-avg"),
+                details: root.querySelector(".popover-details"),
+                canvas: root.querySelector("canvas.popover-chart")
+            };
+        }
+        return this.popoverCache;
+    }
+
+    toggleMetricPopover(exporterKey, metricEl, nodeId) {
         const historyKey = nodeId ? (nodeId + ":" + exporterKey) : exporterKey;
         if (this.activePopoverKey === historyKey) {
             this.hideMetricPopover();
         } else {
-            this.showMetricPopover(exporterKey, $metric, nodeId);
+            this.showMetricPopover(exporterKey, metricEl, nodeId);
         }
     }
 
-    showMetricPopover(exporterKey, $metric, nodeId) {
+    showMetricPopover(exporterKey, metricEl, nodeId) {
+        const el = this.unwrapElement(metricEl);
+        if (!el) return;
         const historyKey = nodeId ? (nodeId + ":" + exporterKey) : exporterKey;
         const history = this.metricHistories[historyKey];
         if (!history || !history.length) return;
 
         this.activePopoverKey = historyKey;
 
-        const $popover = $("#metric-popover");
-        if (!$popover.length) return;
+        const pop = this.getPopoverElements();
+        if (!pop) return;
 
-        const offset = $metric.offset();
-        const mWidth = $metric.outerWidth();
-        const mHeight = $metric.outerHeight();
+        const rect = el.getBoundingClientRect();
+        const offsetTop = rect.top + window.scrollY;
+        const offsetLeft = rect.left + window.scrollX;
+        const mWidth = rect.width;
+        const mHeight = rect.height;
         const pWidth = 310;
 
-        let top = offset.top + mHeight + 7;
-        let left = offset.left + (mWidth / 2) - (pWidth / 2);
-        left = Math.max(10, Math.min(left, $(window).width() - pWidth - 10));
+        let top = offsetTop + mHeight + 7;
+        let left = offsetLeft + (mWidth / 2) - (pWidth / 2);
+        left = Math.max(10, Math.min(left, document.documentElement.clientWidth - pWidth - 10));
 
-        const arrowLeft = offset.left + (mWidth / 2) - left;
-        $popover.find(".popover-arrow").css("left", Math.max(14, Math.min(arrowLeft, pWidth - 18)) + "px");
+        const arrowLeft = offsetLeft + (mWidth / 2) - left;
+        if (pop.arrow) {
+            pop.arrow.style.left = Math.max(14, Math.min(arrowLeft, pWidth - 18)) + "px";
+        }
 
-        $popover.css({ top: top + "px", left: left + "px" }).fadeIn(120);
+        const popover = pop.root;
+        popover.style.top = top + "px";
+        popover.style.left = left + "px";
+        if (popover.style.display === "none" || getComputedStyle(popover).display === "none") {
+            popover.style.display = "block";
+            if (typeof popover.animate === "function") {
+                popover.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+            }
+        }
         this.renderPopoverChart();
     }
 
     hideMetricPopover() {
         this.activePopoverKey = null;
-        $("#metric-popover").hide();
+        const popover = document.getElementById("metric-popover");
+        if (popover) {
+            popover.style.display = "none";
+        }
+    }
+
+    appendDetailItem(container, label, value) {
+        const span = document.createElement("span");
+        const strong = document.createElement("strong");
+        strong.textContent = label + ":";
+        span.appendChild(strong);
+        span.appendChild(document.createTextNode(String(value)));
+        container.appendChild(span);
     }
 
     renderPopoverChart() {
@@ -328,25 +486,305 @@ class MetricsViewer {
         const history = this.metricHistories[this.activePopoverKey];
         if (!history || !history.length) return;
 
-        const $popover = $("#metric-popover");
+        const pop = this.getPopoverElements();
+        if (!pop) return;
+        this.renderDetailCard(pop, history);
+    }
+
+    createDetailCardElement(historyKey, titleText, scopeLabel, isAppMetric = false) {
+        const card = document.createElement("div");
+        card.className = isAppMetric ? "metric-detail-card is-app-metric" : "metric-detail-card";
+        card.dataset.historyKey = historyKey;
+
+        const header = document.createElement("div");
+        header.className = "popover-header";
+
+        const titleArea = document.createElement("div");
+        titleArea.className = "popover-title-area";
+        const titleEl = document.createElement("span");
+        titleEl.className = "popover-title";
+        titleEl.textContent = titleText || "";
+        const currentEl = document.createElement("span");
+        currentEl.className = "popover-current";
+        currentEl.textContent = "-";
+        titleArea.appendChild(titleEl);
+        titleArea.appendChild(currentEl);
+        header.appendChild(titleArea);
+
+        if (scopeLabel) {
+            const badge = document.createElement("span");
+            badge.className = "metric-scope-badge";
+            badge.textContent = scopeLabel;
+            header.appendChild(badge);
+        }
+
+        const body = document.createElement("div");
+        body.className = "popover-body";
+
+        const chartWrap = document.createElement("div");
+        chartWrap.className = "popover-chart-wrap";
+        const canvas = document.createElement("canvas");
+        canvas.className = "popover-chart";
+        canvas.width = 286;
+        canvas.height = 110;
+        chartWrap.appendChild(canvas);
+
+        const stats = document.createElement("div");
+        stats.className = "popover-stats";
+        const makeStat = (label, cls) => {
+            const item = document.createElement("span");
+            item.className = "stat-item";
+            const lbl = document.createElement("span");
+            lbl.className = "stat-label";
+            lbl.textContent = label;
+            const val = document.createElement("span");
+            val.className = "stat-val " + cls;
+            val.textContent = "-";
+            item.appendChild(lbl);
+            item.appendChild(val);
+            return { item, val };
+        };
+        const minStat = makeStat("Min", "stat-min");
+        const maxStat = makeStat("Max", "stat-max");
+        const avgStat = makeStat("Avg", "stat-avg");
+        stats.appendChild(minStat.item);
+        stats.appendChild(maxStat.item);
+        stats.appendChild(avgStat.item);
+
+        const details = document.createElement("div");
+        details.className = "popover-details";
+
+        body.appendChild(chartWrap);
+        body.appendChild(stats);
+        body.appendChild(details);
+        card.appendChild(header);
+        card.appendChild(body);
+
+        return {
+            root: card,
+            historyKey,
+            fallbackTitle: titleText || "",
+            title: titleEl,
+            current: currentEl,
+            statMin: minStat.val,
+            statMax: maxStat.val,
+            statAvg: avgStat.val,
+            details,
+            canvas
+        };
+    }
+
+    isBarChartsExpanded(barEl) {
+        const el = this.unwrapElement(barEl);
+        return !!(el && this.expandedBars.has(el));
+    }
+
+    toggleBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el) return;
+        if (this.expandedBars.has(el)) {
+            this.collapseBarCharts(el);
+        } else {
+            this.expandBarCharts(el);
+        }
+    }
+
+    expandBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el) return;
+        this.ensureObservers();
+        this.hideMetricPopover();
+        this.expandedBars.add(el);
+        el.classList.add("charts-expanded");
+
+        const btn = el.querySelector(".btn-toggle-charts");
+        if (btn) {
+            btn.classList.add("on");
+            btn.setAttribute("aria-expanded", "true");
+            btn.setAttribute("title", "Collapse metric charts");
+        }
+
+        let panel = el.querySelector(":scope > .metrics-charts-panel");
+        if (!panel) {
+            panel = document.createElement("div");
+            panel.className = "metrics-charts-panel";
+            el.appendChild(panel);
+        }
+        panel.style.display = "";
+
+        if (this.panelResizeObserver) {
+            this.panelResizeObserver.observe(panel);
+        }
+        this.syncBarCharts(el);
+    }
+
+    collapseBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el) return;
+        this.expandedBars.delete(el);
+        el.classList.remove("charts-expanded");
+
+        const btn = el.querySelector(".btn-toggle-charts");
+        if (btn) {
+            btn.classList.remove("on");
+            btn.setAttribute("aria-expanded", "false");
+            btn.setAttribute("title", "Expand metric charts");
+        }
+
+        this.unregisterBarCards(el);
+        const panel = el.querySelector(":scope > .metrics-charts-panel");
+        if (panel) {
+            if (this.panelResizeObserver) {
+                this.panelResizeObserver.unobserve(panel);
+            }
+            panel.style.display = "none";
+            panel.textContent = "";
+        }
+    }
+
+    unregisterBarCards(barEl) {
+        const cardMap = this.expandedCardsByBar.get(barEl);
+        if (!cardMap) return;
+        for (const [historyKey, card] of cardMap.entries()) {
+            const set = this.expandedCardsByKey.get(historyKey);
+            if (set) {
+                set.delete(card);
+                if (set.size === 0) {
+                    this.expandedCardsByKey.delete(historyKey);
+                }
+            }
+        }
+        cardMap.clear();
+    }
+
+    getVisibleBarMetricEntries(barEl) {
+        const entries = [];
+        const collectFromGroup = (containerSelector) => {
+            const container = barEl.querySelector(`:scope > ${containerSelector}`);
+            if (!container || container.style.display === "none") return;
+            const metricEls = container.querySelectorAll(":scope > .metric.available");
+            for (let i = 0; i < metricEls.length; i++) {
+                const mEl = metricEls[i];
+                if (mEl.style.display === "none") continue;
+                const historyKey = mEl.dataset.historyKey;
+                const entry = historyKey ? this.metrics[historyKey] : null;
+                if (entry) {
+                    entries.push(entry);
+                }
+            }
+        };
+        collectFromGroup(".node-metrics");
+        collectFromGroup(".app-metrics");
+        return entries;
+    }
+
+    syncBarCharts(barEl) {
+        const el = this.unwrapElement(barEl);
+        if (!el || !this.expandedBars.has(el)) return;
+        const panel = el.querySelector(":scope > .metrics-charts-panel");
+        if (!panel) return;
+
+        const visibleEntries = this.getVisibleBarMetricEntries(el);
+        let prevCards = this.expandedCardsByBar.get(el);
+        if (!prevCards) {
+            prevCards = new Map();
+            this.expandedCardsByBar.set(el, prevCards);
+        }
+
+        // Remove cards for metrics no longer visible
+        const nextKeys = new Set(visibleEntries.map(e => e.historyKey));
+        for (const [historyKey, card] of prevCards.entries()) {
+            if (!nextKeys.has(historyKey)) {
+                const set = this.expandedCardsByKey.get(historyKey);
+                if (set) {
+                    set.delete(card);
+                    if (set.size === 0) this.expandedCardsByKey.delete(historyKey);
+                }
+                if (card.root.parentNode === panel) {
+                    panel.removeChild(card.root);
+                }
+                prevCards.delete(historyKey);
+            }
+        }
+
+        if (visibleEntries.length === 0) {
+            panel.style.display = "none";
+            return;
+        }
+        panel.style.display = "";
+
+        for (let i = 0; i < visibleEntries.length; i++) {
+            const entry = visibleEntries[i];
+            let card = prevCards.get(entry.historyKey);
+            if (!card) {
+                const scopeLabel = entry.isAppMetric ? entry.appId : null;
+                card = this.createDetailCardElement(entry.historyKey, entry.titleText, scopeLabel, entry.isAppMetric);
+                prevCards.set(entry.historyKey, card);
+                let keySet = this.expandedCardsByKey.get(entry.historyKey);
+                if (!keySet) {
+                    keySet = new Set();
+                    this.expandedCardsByKey.set(entry.historyKey, keySet);
+                }
+                keySet.add(card);
+                panel.appendChild(card.root);
+            } else if (panel.children[i] !== card.root) {
+                panel.insertBefore(card.root, panel.children[i] || null);
+            }
+            const history = this.metricHistories[entry.historyKey] || null;
+            this.renderDetailCard(card, history, entry.titleText);
+        }
+    }
+
+    refreshExpandedBars() {
+        for (const barEl of this.expandedBars) {
+            if (barEl.style.display !== "none") {
+                this.syncBarCharts(barEl);
+            }
+        }
+    }
+
+    renderDetailCard(card, history, fallbackTitle = "") {
+        if (!card) return;
+        if (!history || !history.length) {
+            if (card.title && fallbackTitle) card.title.textContent = fallbackTitle;
+            if (card.current) card.current.textContent = "-";
+            if (card.statMin) card.statMin.textContent = "-";
+            if (card.statMax) card.statMax.textContent = "-";
+            if (card.statAvg) card.statAvg.textContent = "-";
+            if (card.details) card.details.textContent = "";
+            if (card.canvas) {
+                const dpr = window.devicePixelRatio || 1;
+                const width = card.canvas.clientWidth || 286;
+                const height = 110;
+                if (card.canvas.width !== Math.round(width * dpr) || card.canvas.height !== Math.round(height * dpr)) {
+                    card.canvas.width = Math.round(width * dpr);
+                    card.canvas.height = Math.round(height * dpr);
+                }
+                const ctx = card.canvas.getContext("2d");
+                ctx.clearRect(0, 0, card.canvas.width, card.canvas.height);
+            }
+            return;
+        }
+
         const last = history[history.length - 1];
 
-        $popover.find(".popover-title").text(last.title || last.metricId);
-        $popover.find(".popover-current").text(last.formatted + (last.unit ? " " + last.unit : ""));
+        if (card.title) card.title.textContent = last.title || last.metricId;
+        if (card.current) card.current.textContent = last.formatted + (last.unit ? " " + last.unit : "");
 
         // Calculate Min, Max, Avg for val1
         let min1 = Infinity;
         let max1 = -Infinity;
         let sum1 = 0;
         let count1 = 0;
-        history.forEach(h => {
+        for (let i = 0; i < history.length; i++) {
+            const h = history[i];
             if (typeof h.val1 === "number") {
                 if (h.val1 < min1) min1 = h.val1;
                 if (h.val1 > max1) max1 = h.val1;
                 sum1 += h.val1;
                 count1++;
             }
-        });
+        }
         const avg1 = count1 > 0 ? (sum1 / count1) : 0;
 
         const formatVal = (v) => {
@@ -358,64 +796,71 @@ class MetricsViewer {
             return Number.isInteger(v) ? v : v.toFixed(1);
         };
 
-        $popover.find(".stat-min").text(count1 > 0 ? formatVal(min1) : "-");
-        $popover.find(".stat-max").text(count1 > 0 ? formatVal(max1) : "-");
-        $popover.find(".stat-avg").text(count1 > 0 ? formatVal(avg1) : "-");
+        if (card.statMin) card.statMin.textContent = count1 > 0 ? formatVal(min1) : "-";
+        if (card.statMax) card.statMax.textContent = count1 > 0 ? formatVal(max1) : "-";
+        if (card.statAvg) card.statAvg.textContent = count1 > 0 ? formatVal(avg1) : "-";
 
         // Details breakdown
-        const $details = $popover.find(".popover-details").empty();
-        if (last.metricId === "cpu") {
-            if (typeof last.data.systemCpu === "number" && last.data.systemCpu >= 0) {
-                $details.append(`<span><strong>System:</strong>${last.data.systemCpu}%</span>`);
+        const detailsEl = card.details;
+        if (detailsEl) {
+            detailsEl.textContent = "";
+            const frag = document.createDocumentFragment();
+            if (last.metricId === "cpu") {
+                if (typeof last.data.systemCpu === "number" && last.data.systemCpu >= 0) {
+                    this.appendDetailItem(frag, "System", last.data.systemCpu + "%");
+                }
+                if (last.data.systemLoad !== undefined && last.data.systemLoad >= 0) {
+                    this.appendDetailItem(frag, "Load", last.data.systemLoad);
+                }
+                if (last.data.processors) {
+                    this.appendDetailItem(frag, "Cores", last.data.processors);
+                }
+            } else if (last.metricId === "heap") {
+                if (last.data.maxKB) {
+                    this.appendDetailItem(frag, "Max", last.data.maxKB);
+                }
+                if (last.data.usedKB) {
+                    this.appendDetailItem(frag, "Used", last.data.usedKB);
+                }
+            } else if (last.metricId.endsWith("-tp") || last.metricId === "tp") {
+                if (last.data.max !== undefined) {
+                    this.appendDetailItem(frag, "Max Pool", last.data.max < 0 ? "Unbounded" : last.data.max);
+                }
+                if (last.data.queued !== undefined) {
+                    this.appendDetailItem(frag, "Queued", last.data.queued);
+                }
+                if (last.data.workerName) {
+                    this.appendDetailItem(frag, "Worker", last.data.workerName);
+                }
+            } else if (last.metricId.startsWith("cp") || last.metricId.endsWith("-cp") || last.metricId === "cp" || last.data.poolName) {
+                if (last.data.idle !== undefined) {
+                    this.appendDetailItem(frag, "Idle", last.data.idle);
+                }
+                if (last.data.awaiting !== undefined) {
+                    this.appendDetailItem(frag, "Awaiting", last.data.awaiting);
+                }
+                if (last.data.active !== undefined) {
+                    this.appendDetailItem(frag, "Active", last.data.active);
+                }
+                if (last.data.poolName) {
+                    this.appendDetailItem(frag, "Pool", last.data.poolName);
+                }
             }
-            if (last.data.systemLoad !== undefined && last.data.systemLoad >= 0) {
-                $details.append(`<span><strong>Load:</strong>${last.data.systemLoad}</span>`);
-            }
-            if (last.data.processors) {
-                $details.append(`<span><strong>Cores:</strong>${last.data.processors}</span>`);
-            }
-        } else if (last.metricId === "heap") {
-            if (last.data.maxKB) {
-                $details.append(`<span><strong>Max:</strong>${last.data.maxKB}</span>`);
-            }
-            if (last.data.usedKB) {
-                $details.append(`<span><strong>Used:</strong>${last.data.usedKB}</span>`);
-            }
-        } else if (last.metricId.endsWith("-tp") || last.metricId === "tp") {
-            if (last.data.max !== undefined) {
-                $details.append(`<span><strong>Max Pool:</strong>${last.data.max < 0 ? 'Unbounded' : last.data.max}</span>`);
-            }
-            if (last.data.queued !== undefined) {
-                $details.append(`<span><strong>Queued:</strong>${last.data.queued}</span>`);
-            }
-            if (last.data.workerName) {
-                $details.append(`<span><strong>Worker:</strong>${last.data.workerName}</span>`);
-            }
-        } else if (last.metricId.startsWith("cp") || last.metricId.endsWith("-cp") || last.metricId === "cp" || last.data.poolName) {
-            if (last.data.idle !== undefined) {
-                $details.append(`<span><strong>Idle:</strong>${last.data.idle}</span>`);
-            }
-            if (last.data.awaiting !== undefined) {
-                $details.append(`<span><strong>Awaiting:</strong>${last.data.awaiting}</span>`);
-            }
-            if (last.data.active !== undefined) {
-                $details.append(`<span><strong>Active:</strong>${last.data.active}</span>`);
-            }
-            if (last.data.poolName) {
-                $details.append(`<span><strong>Pool:</strong>${last.data.poolName}</span>`);
-            }
+            detailsEl.appendChild(frag);
         }
 
         // Render Canvas
-        const canvas = $popover.find("canvas.popover-chart")[0];
+        const canvas = card.canvas;
         if (!canvas) return;
 
         const dpr = window.devicePixelRatio || 1;
-        const width = 286;
+        const width = canvas.clientWidth || 286;
         const height = 110;
-        if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-            canvas.width = width * dpr;
-            canvas.height = height * dpr;
+        const targetW = Math.round(width * dpr);
+        const targetH = Math.round(height * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
         }
 
         const ctx = canvas.getContext("2d");
@@ -450,8 +895,9 @@ class MetricsViewer {
         const plotH = height - padTop - padBottom;
 
         // Grid lines (3 horizontal lines)
-        const gridColor = "rgba(0, 0, 0, 0.08)";
-        const textColor = "#64748b";
+        const dark = this.isDarkMode();
+        const gridColor = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)";
+        const textColor = dark ? "#94a3b8" : "#64748b";
 
         ctx.strokeStyle = gridColor;
         ctx.lineWidth = 1;
@@ -544,9 +990,22 @@ class MetricsViewer {
     }
 
     clear() {
+        for (const barEl of Array.from(this.expandedBars)) {
+            this.collapseBarCharts(barEl);
+        }
+        this.expandedBars.clear();
+        this.expandedCardsByKey.clear();
+        if (this.panelResizeObserver) {
+            this.panelResizeObserver.disconnect();
+            this.panelResizeObserver = null;
+        }
+        if (this.themeObserver) {
+            this.themeObserver.disconnect();
+            this.themeObserver = null;
+        }
         this.metrics = {};
         this.metricHistories = {};
-        this.activePopoverKey = null;
-        $("#metric-popover").hide();
+        this.hideMetricPopover();
+        this.popoverCache = null;
     }
 }

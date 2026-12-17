@@ -19,7 +19,7 @@
  * Responsible for rendering monitoring data, including logs, metrics, and charts.
  *
  * @version 4.5
- * @last-modified 2026-11-25
+ * @last-modified 2026-12-17
  */
 class DashboardViewer {
     constructor(sampleInterval, options = {}) {
@@ -40,7 +40,7 @@ class DashboardViewer {
         this.indicators = {};
 
         this.sampleInterval = sampleInterval;
-        this.maxBullets = 500;
+        this.maxBullets = options.maxBullets || 500;
         this.activeBulletCount = 0;
 
         this.activitiesByNode = {};
@@ -56,9 +56,17 @@ class DashboardViewer {
         this.rawSessionChartDataByApp = {};
 
         this.maxSessionCards = options.maxSessionCards || 500;
+        this.maxConsoleBuffer = options.maxConsoleBuffer || 5000;
+        this.maxConsoleDomLines = options.maxConsoleDomLines || 10000;
+        this.maxConsoleDomTrimThreshold = this.maxConsoleDomLines + 500;
+
         this.uiFlushFrameId = null;
         this.pendingActivityStatus = {};
+        this.dirtyActivityStatus = new Set();
         this.dirtyCurrentCounts = new Set();
+        this.pendingBlinkIndicators = new Set();
+        this.indicatorLastBlinkAt = new WeakMap();
+        this.indicatorBlinkTimers = new WeakMap();
         this.pendingOverflowArrivals = {};
         this.overflowArrivalTimer = null;
         this.activityStatusDomCache = {};
@@ -67,6 +75,16 @@ class DashboardViewer {
         this.sessionSweepTimer = null;
         this.pendingSessionMetaDisplays = new Set();
         this.sessionMetaFlushFrameId = null;
+
+        this.consoleStateByElement = new WeakMap();
+        this.samplingTimerStateByElement = new WeakMap();
+        this.sessionTableAbortByBox = new WeakMap();
+        this.formattedDateCache = new Map();
+    }
+
+    unwrapElement(target) {
+        if (!target) return null;
+        return target.nodeType ? target : (target[0] || null);
     }
 
     onNodeLeft(nodeId) {
@@ -90,8 +108,8 @@ class DashboardViewer {
             }
             for (let key in this.displays) {
                 if (key.includes(":event:session")) {
-                    const $display = this.displays[key];
-                    const state = this.getSessionDisplayState($display);
+                    const displayEl = this.displays[key];
+                    const state = this.getSessionDisplayState(displayEl);
                     if (state && state.entries.size > 0) {
                         const toRemove = [];
                         for (const entry of state.entries.values()) {
@@ -102,12 +120,17 @@ class DashboardViewer {
                         for (let i = 0; i < toRemove.length; i++) {
                             this.removeSessionEntry(state, toRemove[i]);
                         }
-                    } else {
-                        const $sessions = $display.find("ul.sessions");
-                        $sessions.children(`li[data-node-id='${nodeId}']`).remove();
+                    } else if (displayEl) {
+                        const sessionsEl = displayEl.querySelector("ul.sessions");
+                        if (sessionsEl) {
+                            const items = sessionsEl.querySelectorAll(`li[data-node-id="${CSS.escape(targetNodeId)}"]`);
+                            for (let i = 0; i < items.length; i++) {
+                                items[i].remove();
+                            }
+                        }
                     }
-                    this.updateActiveUserCount($display);
-                    this.updateSessionNodeFilterButtons($display);
+                    this.updateActiveUserCount(displayEl);
+                    this.updateSessionNodeFilterButtons(displayEl);
                 }
             }
         }
@@ -137,45 +160,54 @@ class DashboardViewer {
         }
     }
 
-    putDisplay$(appId, eventId, $display) {
+    putDisplay(appId, eventId, displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
         const key = appId + ":event:" + eventId;
-        this.displays[key] = $display;
-        if (eventId === "activity" && $display.hasClass("track-box")) {
-            const canvas = $display.find(".traffic-canvas")[0];
+        this.displays[key] = el;
+        if (eventId === "activity" && el.classList.contains("track-box")) {
+            const canvas = el.querySelector(".traffic-canvas");
             if (canvas) {
                 this.painters[key] = new TrafficPainter(canvas);
             }
         }
     }
 
-    putChart$(appId, eventId, $chart) {
+    putChart(appId, eventId, chartEl) {
+        const el = this.unwrapElement(chartEl);
+        if (!el) return;
         const key = appId + ":data:" + eventId;
-        this.charts[key] = new DashboardChart($chart, eventId);
+        this.charts[key] = new DashboardChart(el, eventId);
     }
 
-    putConsole$(appId, logId, $console) {
+    putConsole(appId, logId, consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
         const key = appId + ":log:" + logId;
-        this.consoles[key] = $console;
+        this.consoles[key] = el;
+        this.getConsoleState(el);
         this.printInitialGroupLogMessage(key);
     }
 
-    putIndicator$(appId, exporterType, exporterName, $indicator) {
-        this.indicators[appId + ":" + exporterType + ":" + exporterName] = $indicator;
+    putIndicator(appId, exporterType, exporterName, indicatorEl) {
+        const el = this.unwrapElement(indicatorEl);
+        if (!el) return;
+        this.indicators[appId + ":" + exporterType + ":" + exporterName] = el;
     }
 
-    getDisplay$(key) {
+    getDisplay(key) {
         return this.displays[key] || null;
     }
 
-    getChart$(key) {
+    getChart(key) {
         return this.charts[key] || null;
     }
 
-    getConsole$(key) {
+    getConsole(key) {
         return this.consoles[key] || null;
     }
 
-    getIndicator$(key) {
+    getIndicator(key) {
         return this.indicators[key] || null;
     }
 
@@ -196,63 +228,90 @@ class DashboardViewer {
     clearAllSessions() {
         for (let key in this.displays) {
             if (key.includes(":event:session")) {
-                const $display = this.displays[key];
-                const state = this.getSessionDisplayState($display);
+                const displayEl = this.displays[key];
+                const state = this.getSessionDisplayState(displayEl);
                 if (state) {
                     state.entries.clear();
                     state.tempResidentByIpKey.clear();
+                    state.tempResidentEntries.clear();
+                    state.inactiveEntries.clear();
                     state.dirtyCountEntries.clear();
                     if (state.sessionsEl) {
                         state.sessionsEl.textContent = "";
                     }
-                } else {
-                    $display.find("ul.sessions").empty();
+                } else if (displayEl) {
+                    const sessionsEl = displayEl.querySelector("ul.sessions");
+                    if (sessionsEl) sessionsEl.textContent = "";
                 }
-                this.updateActiveUserCount($display);
+                this.updateActiveUserCount(displayEl);
                 if (this.isGroupView) {
-                    this.updateSessionNodeFilterButtons($display);
+                    this.updateSessionNodeFilterButtons(displayEl);
                 }
-                if ($display.hasClass("is-table-view")) {
-                    this.renderSessionTable($display);
+                if (displayEl && displayEl.classList.contains("is-table-view")) {
+                    this.renderSessionTable(displayEl);
                 }
             }
         }
     }
 
-    refreshConsole($console) {
-        if ($console) {
-            this.appendToConsole($console);
+    getConsoleState(consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return null;
+        let state = this.consoleStateByElement.get(el);
+        if (!state) {
+            state = {
+                el,
+                consoleBoxEl: el.closest(".console-box"),
+                buffer: [],
+                prevBuffer: [],
+                prevAnchor: null,
+                timer: null,
+                prevTimer: null
+            };
+            this.consoleStateByElement.set(el, state);
+        }
+        return state;
+    }
+
+    refreshConsole(consoleEl) {
+        if (consoleEl) {
+            const el = this.unwrapElement(consoleEl);
+            if (el) {
+                this.appendToConsole(el, true);
+            }
         } else {
             for (let key in this.consoles) {
-                if (!this.consoles[key].data("pause")) {
-                    this.appendToConsole(this.consoles[key]);
+                const el = this.consoles[key];
+                if (el && el.dataset.pause !== "true") {
+                    this.appendToConsole(el, true);
                 }
             }
         }
     }
 
-    clearConsole($console) {
-        if ($console) {
-            let timer = $console.data("timer");
-            if (timer) {
-                clearTimeout(timer);
-                $console.removeData("timer");
+    clearConsole(consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
+        const state = this.getConsoleState(el);
+        if (state) {
+            if (state.timer) {
+                clearTimeout(state.timer);
+                state.timer = null;
             }
-            $console.removeData("log-buffer");
-            let prevTimer = $console.data("prev-timer");
-            if (prevTimer) {
-                clearTimeout(prevTimer);
-                $console.removeData("prev-timer");
+            if (state.prevTimer) {
+                clearTimeout(state.prevTimer);
+                state.prevTimer = null;
             }
-            $console.removeData("log-prev-buffer");
-            $console.removeData("prev-anchor");
-            $console.empty();
-            if (this.isGroupView) {
-                for (let key in this.consoles) {
-                    if (this.consoles[key][0] === $console[0]) {
-                        this.printInitialGroupLogMessage(key);
-                        break;
-                    }
+            state.buffer.length = 0;
+            state.prevBuffer.length = 0;
+            state.prevAnchor = null;
+        }
+        el.textContent = "";
+        if (this.isGroupView) {
+            for (let key in this.consoles) {
+                if (this.consoles[key] === el) {
+                    this.printInitialGroupLogMessage(key);
+                    break;
                 }
             }
         }
@@ -272,12 +331,10 @@ class DashboardViewer {
         for (let key in this.charts) {
             if (key.startsWith(appId + ":")) {
                 const dashboardChart = this.charts[key];
-                const $chartBox = dashboardChart.$container.closest(".chart-box");
-                const $overlay = $chartBox.find(".loading-overlay");
-                if (isLoading) {
-                    $overlay.css("display", "flex");
-                } else {
-                    $overlay.hide();
+                const chartBox = dashboardChart.container ? dashboardChart.container.closest(".chart-box") : null;
+                const overlay = chartBox ? chartBox.querySelector(".loading-overlay") : null;
+                if (overlay) {
+                    overlay.style.display = isLoading ? "flex" : "none";
                 }
             }
         }
@@ -289,17 +346,20 @@ class DashboardViewer {
         }
     }
 
+    pushConsoleBuffer(buffer, item) {
+        buffer.push(item);
+        if (buffer.length >= this.maxConsoleBuffer * 1.5) {
+            buffer.splice(0, buffer.length - this.maxConsoleBuffer);
+        }
+    }
+
     printMessage(message, consoleName) {
         if (consoleName) {
-            const $console = this.getConsole$(consoleName);
-            if ($console) {
-                let buffer = $console.data("log-buffer");
-                if (!buffer) {
-                    buffer = [];
-                    $console.data("log-buffer", buffer);
-                }
-                buffer.push({ html: message, className: "event ellipses" });
-                this.appendToConsole($console);
+            const consoleEl = this.getConsole(consoleName);
+            if (consoleEl) {
+                const state = this.getConsoleState(consoleEl);
+                this.pushConsoleBuffer(state.buffer, { html: message, className: "event ellipses" });
+                this.appendToConsole(consoleEl);
             }
         } else {
             for (let key in this.consoles) {
@@ -310,15 +370,11 @@ class DashboardViewer {
 
     printErrorMessage(message, consoleName) {
         if (consoleName || !Object.keys(this.consoles).length) {
-            const $console = this.getConsole$(consoleName);
-            if ($console) {
-                let buffer = $console.data("log-buffer");
-                if (!buffer) {
-                    buffer = [];
-                    $console.data("log-buffer", buffer);
-                }
-                buffer.push({ html: message, className: "event error" });
-                this.appendToConsole($console);
+            const consoleEl = this.getConsole(consoleName);
+            if (consoleEl) {
+                const state = this.getConsoleState(consoleEl);
+                this.pushConsoleBuffer(state.buffer, { html: message, className: "event error" });
+                this.appendToConsole(consoleEl);
             }
         } else {
             for (let key in this.consoles) {
@@ -327,112 +383,140 @@ class DashboardViewer {
         }
     }
 
-    prepareToLoadPrevious($console) {
-        if (!$console) return 0;
-        const loadedLines = $console.children("div:not(.event)").length;
+    prepareToLoadPrevious(consoleEl) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return 0;
+        const loadedLines = el.querySelectorAll(":scope > div:not(.event)").length;
 
-        if ($console.data("tailing")) {
-            $console.data("tailing", false);
-            const $consoleBox = $console.closest(".console-box");
-            const $tailingSwitch = $consoleBox.find(".tailing-switch");
-            $consoleBox.find(".tailing-status").removeClass("on");
-            $tailingSwitch.attr("title", $tailingSwitch.data("title-off"));
+        if (el.dataset.tailing === "true") {
+            el.dataset.tailing = "false";
+            const consoleBox = el.closest(".console-box");
+            if (consoleBox) {
+                const tailingSwitch = consoleBox.querySelector(".tailing-switch");
+                const tailingStatus = consoleBox.querySelector(".tailing-status");
+                if (tailingStatus) tailingStatus.classList.remove("on");
+                if (tailingSwitch) {
+                    tailingSwitch.setAttribute("title", tailingSwitch.dataset.titleOff || "");
+                }
+            }
         }
 
-        const el = $console[0];
-        if (el && el.firstChild) {
-            $console.data("prev-anchor", el.firstChild);
-        } else {
-            $console.removeData("prev-anchor");
-        }
+        const state = this.getConsoleState(el);
+        state.prevAnchor = el.firstChild || null;
 
         return loadedLines;
     }
 
-    appendToConsole($console) {
-        if (!$console) return;
-        if ($console.data("timer")) {
-            return;
+    createConsoleLineElement(item) {
+        const div = document.createElement("div");
+        if (typeof item === "string") {
+            div.textContent = item;
+        } else if (item.nodeId !== undefined) {
+            const badge = document.createElement("span");
+            badge.className = "node-badge";
+            badge.title = item.nodeId;
+            badge.textContent = item.nodeId;
+            div.appendChild(badge);
+            div.appendChild(document.createTextNode(item.text));
+        } else {
+            if (item.html) div.innerHTML = item.html;
+            else div.textContent = item.text || "";
+            if (item.className) div.className = item.className;
         }
-        const timer = setTimeout(() => {
-            $console.removeData("timer");
-            const el = $console[0];
-            if (!el) return;
-
-            // Process Buffered Messages
-            const buffer = $console.data("log-buffer");
-            if (buffer && buffer.length > 0) {
-                if (buffer.length > 10000) {
-                    buffer.splice(0, buffer.length - 10000);
-                }
-                const fragment = document.createDocumentFragment();
-                for (let i = 0; i < buffer.length; i++) {
-                    const item = buffer[i];
-                    const div = document.createElement("div");
-                    if (typeof item === "string") {
-                        div.textContent = item;
-                    } else {
-                        if (item.html) div.innerHTML = item.html;
-                        else div.textContent = item.text;
-                        if (item.className) div.className = item.className;
-                    }
-                    fragment.appendChild(div);
-                }
-                buffer.length = 0;
-                el.appendChild(fragment);
-            }
-
-            // Scroll to bottom if tailing
-            if ($console.data("tailing")) {
-                el.scrollTop = el.scrollHeight;
-            }
-
-            // Truncate old messages
-            if (el.childElementCount > 11000) {
-                while (el.childElementCount > 10000 && el.firstElementChild) {
-                    el.removeChild(el.firstElementChild);
-                }
-            }
-        }, 200);
-        $console.data("timer", timer);
+        return div;
     }
 
-    prependToConsole($console, noAnchoring) {
-        if (!$console) return;
-        let timer = $console.data("prev-timer");
-        if (timer) {
-            clearTimeout(timer);
-        }
-        timer = setTimeout(() => {
-            requestAnimationFrame(() => {
-                const el = $console[0];
-                if (!el) return;
+    flushConsoleBuffer(state) {
+        const el = state.el;
+        const buffer = state.buffer;
+        if (!el || buffer.length === 0) return;
 
-                const buffer = $console.data("log-prev-buffer");
+        if (buffer.length > this.maxConsoleBuffer) {
+            buffer.splice(0, buffer.length - this.maxConsoleBuffer);
+        }
+
+        const fragment = document.createDocumentFragment();
+        for (let i = 0; i < buffer.length; i++) {
+            fragment.appendChild(this.createConsoleLineElement(buffer[i]));
+        }
+        buffer.length = 0;
+        el.appendChild(fragment);
+
+        if (el.childElementCount > this.maxConsoleDomTrimThreshold) {
+            const excess = el.childElementCount - this.maxConsoleDomLines;
+            if (excess > 0 && el.children[excess - 1]) {
+                const range = document.createRange();
+                range.setStartBefore(el.firstElementChild);
+                range.setEndAfter(el.children[excess - 1]);
+                range.deleteContents();
+            }
+        }
+
+        if (el.dataset.tailing === "true") {
+            el.scrollTop = el.scrollHeight;
+        }
+    }
+
+    appendToConsole(consoleEl, forceFlush = false) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
+        const state = this.getConsoleState(el);
+        if (!state) return;
+
+        if (forceFlush) {
+            if (state.timer) {
+                clearTimeout(state.timer);
+                state.timer = null;
+            }
+            if (el.getClientRects().length > 0) {
+                this.flushConsoleBuffer(state);
+            }
+            return;
+        }
+
+        if (state.timer) {
+            return;
+        }
+
+        state.timer = setTimeout(() => {
+            state.timer = null;
+            // Defer DOM insertions and layout reads while console tab/node is hidden
+            if (el.getClientRects().length === 0) {
+                return;
+            }
+            this.flushConsoleBuffer(state);
+        }, 200);
+    }
+
+    prependToConsole(consoleEl, noAnchoring) {
+        const el = this.unwrapElement(consoleEl);
+        if (!el) return;
+        const state = this.getConsoleState(el);
+        if (!state) return;
+
+        if (state.prevTimer) {
+            clearTimeout(state.prevTimer);
+        }
+        state.prevTimer = setTimeout(() => {
+            state.prevTimer = null;
+            requestAnimationFrame(() => {
+                const buffer = state.prevBuffer;
                 if (buffer && buffer.length > 0) {
                     const oldScrollHeight = el.scrollHeight;
                     const oldScrollTop = el.scrollTop;
 
                     const fragment = document.createDocumentFragment();
-                    while (buffer.length > 0) {
-                        const item = buffer.shift();
-                        const div = document.createElement("div");
-                        if (typeof item === "string") {
-                            div.textContent = item;
-                        } else {
-                            if (item.html) div.innerHTML = item.html;
-                            else div.textContent = item.text;
-                            if (item.className) div.className = item.className;
-                        }
-                        fragment.appendChild(div);
+                    for (let i = 0; i < buffer.length; i++) {
+                        fragment.appendChild(this.createConsoleLineElement(buffer[i]));
                     }
+                    buffer.length = 0;
 
                     if (noAnchoring) {
                         el.prepend(fragment);
                         el.scrollTop = 0;
-                        $console.removeData("prev-anchor");
+                        state.prevAnchor = null;
                     } else {
-                        const anchor = $console.data("prev-anchor");
+                        const anchor = state.prevAnchor;
                         if (anchor && anchor.parentNode === el) {
                             el.insertBefore(fragment, anchor);
                         } else {
@@ -443,7 +527,6 @@ class DashboardViewer {
                 }
             });
         }, 50);
-        $console.data("prev-timer", timer);
     }
 
     processMessage(nodeId, message) {
@@ -459,10 +542,10 @@ class DashboardViewer {
         const exporterName = message.substring(idx2 + 1, idx3);
 
         let subType = "";
-        if (exporterType.includes("/")) {
-            const parts = exporterType.split("/");
-            exporterType = parts[0];
-            subType = parts[1];
+        const slashIdx = exporterType.indexOf("/");
+        if (slashIdx !== -1) {
+            subType = exporterType.substring(slashIdx + 1);
+            exporterType = exporterType.substring(0, slashIdx);
         }
 
         const exporterKey = appId + ":" + exporterType + ":" + exporterName;
@@ -495,56 +578,39 @@ class DashboardViewer {
 
     processLogMessage(nodeId, appId, exporterType, logId, exporterKey, messageContent, subType) {
         this.indicate(nodeId, appId, exporterType, logId);
-        const $console = this.getConsole$(exporterKey);
-        if ($console) {
-            const formatLine = (line) => {
-                if (this.isGroupView && nodeId) {
-                    const safeNodeId = String(nodeId).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                    const safeLine = String(line).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                    return { html: `<span class="node-badge" title="${safeNodeId}">${safeNodeId}</span>` + safeLine };
-                }
-                return line;
-            };
+        const consoleEl = this.getConsole(exporterKey);
+        if (!consoleEl) return;
 
-            if (subType === "p") {
-                if (messageContent) {
-                    const lines = messageContent.split("\n");
-                    let prevBuffer = $console.data("log-prev-buffer");
-                    if (!prevBuffer) {
-                        prevBuffer = [];
-                        $console.data("log-prev-buffer", prevBuffer);
-                    }
-                    for (let i = 0; i < lines.length; i++) {
-                        prevBuffer.push(formatLine(lines[i]));
-                    }
-                    this.prependToConsole($console);
-                } else {
-                    let prevBuffer = $console.data("log-prev-buffer");
-                    if (!prevBuffer) {
-                        prevBuffer = [];
-                        $console.data("log-prev-buffer", prevBuffer);
-                    }
-                    const msg = (this.isGroupView && nodeId ? `[${nodeId}] ` : "") + "No more logs to load.";
-                    prevBuffer.push({ html: msg, className: "event ellipses" });
-                    this.prependToConsole($console, true);
-                    $console.closest(".console-box").find(".load-previous").hide();
+        const state = this.getConsoleState(consoleEl);
+        const isGroupWithNode = (this.isGroupView && nodeId);
+        const nodeLabel = isGroupWithNode ? String(nodeId) : null;
+
+        if (subType === "p") {
+            if (messageContent) {
+                const lines = messageContent.split("\n");
+                for (let i = 0; i < lines.length; i++) {
+                    state.prevBuffer.push(isGroupWithNode ? { nodeId: nodeLabel, text: lines[i] } : lines[i]);
                 }
-            } else if (!$console.data("pause")) {
-                let buffer = $console.data("log-buffer");
-                if (!buffer) {
-                    buffer = [];
-                    $console.data("log-buffer", buffer);
+                this.prependToConsole(consoleEl);
+            } else {
+                const msg = (isGroupWithNode ? `[${nodeLabel}] ` : "") + "No more logs to load.";
+                state.prevBuffer.push({ html: this.escapeHtml(msg), className: "event ellipses" });
+                this.prependToConsole(consoleEl, true);
+                if (state.consoleBoxEl) {
+                    const loadPrevBtn = state.consoleBoxEl.querySelector(".load-previous");
+                    if (loadPrevBtn) loadPrevBtn.style.display = "none";
                 }
-                if (messageContent.includes("\n")) {
-                    const lines = messageContent.split("\n");
-                    for (let i = 0; i < lines.length; i++) {
-                        buffer.push(formatLine(lines[i]));
-                    }
-                } else {
-                    buffer.push(formatLine(messageContent));
-                }
-                this.appendToConsole($console);
             }
+        } else if (consoleEl.dataset.pause !== "true") {
+            if (messageContent.includes("\n")) {
+                const lines = messageContent.split("\n");
+                for (let i = 0; i < lines.length; i++) {
+                    this.pushConsoleBuffer(state.buffer, isGroupWithNode ? { nodeId: nodeLabel, text: lines[i] } : lines[i]);
+                }
+            } else {
+                this.pushConsoleBuffer(state.buffer, isGroupWithNode ? { nodeId: nodeLabel, text: messageContent } : messageContent);
+            }
+            this.appendToConsole(consoleEl);
         }
     }
 
@@ -553,41 +619,39 @@ class DashboardViewer {
             case "activity":
                 this.indicate(nodeId, appId, exporterType, eventId);
                 if (eventData.activities) {
-                    let activities = eventData.activities;
                     if (this.isGroupView && nodeId) {
                         if (!this.activitiesByNode[exporterKey]) {
                             this.activitiesByNode[exporterKey] = {};
                         }
-                        this.activitiesByNode[exporterKey][nodeId] = activities;
-                        activities = this.aggregateActivities(exporterKey);
+                        this.activitiesByNode[exporterKey][nodeId] = eventData.activities;
+                        this.dirtyActivityStatus.add(exporterKey);
+                    } else {
+                        this.pendingActivityStatus[exporterKey] = eventData.activities;
                     }
-                    this.pendingActivityStatus[exporterKey] = activities;
                     this.scheduleUiFlush();
                 }
                 if (this.visible) {
-                    const $track = this.getDisplay$(exporterKey);
-                    if ($track) {
-                        const varName = exporterKey.replace(/:/g, '_');
-                        if (this.currentActivityCounts[varName] === undefined) {
-                            this.currentActivityCounts[varName] = 0;
+                    const trackEl = this.getDisplay(exporterKey);
+                    if (trackEl) {
+                        if (this.currentActivityCounts[exporterKey] === undefined) {
+                            this.currentActivityCounts[exporterKey] = 0;
                             this.dirtyCurrentCounts.add(exporterKey);
                             this.scheduleUiFlush();
                         }
-                        this.launchBullet($track, eventData, () => {
-                            this.currentActivityCounts[varName]++;
+                        this.launchBullet(trackEl, eventData, () => {
+                            this.currentActivityCounts[exporterKey]++;
                             this.dirtyCurrentCounts.add(exporterKey);
                             this.scheduleUiFlush();
                         }, (delta = 1) => {
-                            const curr = this.currentActivityCounts[varName] || 0;
-                            this.currentActivityCounts[varName] = curr > delta ? (curr - delta) : 0;
+                            const curr = this.currentActivityCounts[exporterKey] || 0;
+                            this.currentActivityCounts[exporterKey] = curr > delta ? (curr - delta) : 0;
                             this.dirtyCurrentCounts.add(exporterKey);
                             this.scheduleUiFlush();
                         }, exporterKey);
                     }
                 } else {
-                    const varName = exporterKey.replace(/:/g, '_');
-                    if (this.currentActivityCounts[varName]) {
-                        this.currentActivityCounts[varName] = 0;
+                    if (this.currentActivityCounts[exporterKey]) {
+                        this.currentActivityCounts[exporterKey] = 0;
                     }
                     this.dirtyCurrentCounts.add(exporterKey);
                     this.scheduleUiFlush();
@@ -632,6 +696,12 @@ class DashboardViewer {
     }
 
     flushUiUpdates() {
+        if (this.dirtyActivityStatus.size > 0) {
+            for (const key of this.dirtyActivityStatus) {
+                this.printActivityStatus(key, this.aggregateActivities(key));
+            }
+            this.dirtyActivityStatus.clear();
+        }
         for (const key in this.pendingActivityStatus) {
             const activities = this.pendingActivityStatus[key];
             delete this.pendingActivityStatus[key];
@@ -641,11 +711,27 @@ class DashboardViewer {
         }
         if (this.dirtyCurrentCounts.size > 0) {
             this.dirtyCurrentCounts.forEach((key) => {
-                const varName = key.replace(/:/g, '_');
-                const count = this.visible ? (this.currentActivityCounts[varName] || 0) : 0;
+                const count = this.visible ? (this.currentActivityCounts[key] || 0) : 0;
                 this.printCurrentActivityCount(key, count);
             });
             this.dirtyCurrentCounts.clear();
+        }
+        if (this.pendingBlinkIndicators.size > 0) {
+            const now = Date.now();
+            for (const el of this.pendingBlinkIndicators) {
+                if (!el.classList.contains("on")) {
+                    this.indicatorLastBlinkAt.set(el, now);
+                    el.classList.add("blink", "on");
+                    const prevTimer = this.indicatorBlinkTimers.get(el);
+                    if (prevTimer) clearTimeout(prevTimer);
+                    const timer = setTimeout(() => {
+                        this.indicatorBlinkTimers.delete(el);
+                        el.classList.remove("blink", "on");
+                    }, 500);
+                    this.indicatorBlinkTimers.set(el, timer);
+                }
+            }
+            this.pendingBlinkIndicators.clear();
         }
         for (const state of this.activeSessionStates) {
             if (state.dirtyCountEntries.size > 0) {
@@ -714,7 +800,7 @@ class DashboardViewer {
         }
     }
 
-    launchBullet($track, eventData, onLeaving, onArriving, exporterKey = null) {
+    launchBullet(trackEl, eventData, onLeaving, onArriving, exporterKey = null) {
         if (eventData.elapsedTime === undefined || eventData.elapsedTime === null) return;
 
         // Skip visualization and counting if tab is hidden
@@ -724,8 +810,9 @@ class DashboardViewer {
         let painterKey = exporterKey;
         let painter = painterKey ? this.painters[painterKey] : null;
         if (!painter) {
+            const targetEl = this.unwrapElement(trackEl);
             for (let key in this.displays) {
-                if (this.displays[key][0] === $track[0]) {
+                if (this.displays[key] === targetEl) {
                     painterKey = key;
                     painter = this.painters[key];
                     break;
@@ -762,8 +849,8 @@ class DashboardViewer {
             clearInterval(this.overflowArrivalTimer);
             this.overflowArrivalTimer = null;
         }
-        for (const varName in this.currentActivityCounts) {
-            this.currentActivityCounts[varName] = 0;
+        for (const key in this.currentActivityCounts) {
+            this.currentActivityCounts[key] = 0;
         }
         for (const key in this.indicators) {
             if (key.includes(":event:activity")) {
@@ -774,26 +861,26 @@ class DashboardViewer {
     }
 
     indicate(nodeId, appId, exporterType, exporterName) {
-        this.blink(this.getIndicator$("group:event:"));
-        this.blink(this.getIndicator$("node:event:" + nodeId));
+        const now = Date.now();
+        this.blink(this.getIndicator("group:event:"), now);
+        this.blink(this.getIndicator("node:event:" + nodeId), now);
         if (this.visible) {
-            this.blink(this.getIndicator$("app:event:" + appId));
+            this.blink(this.getIndicator("app:event:" + appId), now);
             if (exporterType === "log") {
-                this.blink(this.getIndicator$(appId + ":log:" + exporterName));
+                this.blink(this.getIndicator(appId + ":log:" + exporterName), now);
             }
         }
     }
 
-    blink($indicator) {
-        if ($indicator && $indicator.length) {
-            const el = $indicator[0];
-            if (!el.classList.contains("on")) {
-                el.classList.add("blink", "on");
-                setTimeout(() => {
-                    el.classList.remove("blink", "on");
-                }, 500);
-            }
+    blink(indicatorEl, now = Date.now()) {
+        const el = this.unwrapElement(indicatorEl);
+        if (!el) return;
+        const lastBlink = this.indicatorLastBlinkAt.get(el) || 0;
+        if (now - lastBlink < 500) {
+            return;
         }
+        this.pendingBlinkIndicators.add(el);
+        this.scheduleUiFlush();
     }
 
     aggregateActivities(exporterKey) {
@@ -813,9 +900,8 @@ class DashboardViewer {
     }
 
     getActivityStatusDom(exporterKey) {
-        const $activityStatus = this.getIndicator$(exporterKey);
-        if (!$activityStatus || !$activityStatus.length) return null;
-        const root = $activityStatus[0];
+        const root = this.getIndicator(exporterKey);
+        if (!root) return null;
         let cache = this.activityStatusDomCache[exporterKey];
         if (!cache || cache.root !== root) {
             const interimEl = root.querySelector(":scope > .interim");
@@ -866,6 +952,7 @@ class DashboardViewer {
 
     resetInterimActivityStatus(exporterKey) {
         delete this.pendingActivityStatus[exporterKey];
+        this.dirtyActivityStatus.delete(exporterKey);
         const dom = this.getActivityStatusDom(exporterKey);
         if (!dom) return;
         if (dom.separatorEl) {
@@ -883,53 +970,85 @@ class DashboardViewer {
     }
 
     resetInterimTimer(exporterKey) {
-        if (this.sampleInterval) {
-            const $activityStatus = this.getIndicator$(exporterKey);
-            if ($activityStatus) {
-                const $samplingTimerBar = $activityStatus.children(".sampling-timer-bar");
-                const $samplingTimerStatus = $activityStatus.children(".sampling-timer-status");
-                if ($samplingTimerBar.length) {
-                    const now = Date.now();
-                    const lastReset = $samplingTimerBar.data("last-reset") || 0;
-                    if (now - lastReset < 1000) {
-                        return;
-                    }
-                    $samplingTimerBar.data("last-reset", now);
+        if (!this.sampleInterval) return;
+        const activityStatusEl = this.getIndicator(exporterKey);
+        if (!activityStatusEl) return;
 
-                    let timer = $samplingTimerBar.data("timer");
-                    if (timer) {
-                        clearInterval(timer);
-                        $samplingTimerBar.removeData("timer");
-                    }
-                    $samplingTimerBar.stop(true, false);
-                    let second = (dayjs().minute() * 60 + dayjs().second()) % this.sampleInterval;
-                    $samplingTimerBar.animate({ height: 0 }, 600);
-                    $samplingTimerBar.animate({ height: (second++ / this.sampleInterval * 100).toFixed(2) + "%" }, 400);
-                    $samplingTimerStatus.text(second + "/" + this.sampleInterval);
-                    timer = setInterval(() => {
-                        if (!this.enable) {
-                            clearInterval(timer);
-                            $samplingTimerBar.removeData("timer");
-                            return;
-                        }
-                        const percent = second++ / this.sampleInterval * 100;
-                        $samplingTimerBar.css("height", percent.toFixed(2) + "%");
-                        $samplingTimerStatus.text(second + "/" + this.sampleInterval);
-                        if (second > this.sampleInterval) second = 0;
-                        else if (second % 10 === 0) {
-                            second = (dayjs().minute() * 60 + dayjs().second()) % this.sampleInterval;
-                        }
-                    }, 1000);
-                    $samplingTimerBar.data("timer", timer);
-                }
-            }
+        const barEl = activityStatusEl.querySelector(":scope > .sampling-timer-bar");
+        const statusEl = activityStatusEl.querySelector(":scope > .sampling-timer-status");
+        if (!barEl) return;
+
+        let state = this.samplingTimerStateByElement.get(barEl);
+        if (!state) {
+            state = { lastReset: 0, timer: null, anim: null };
+            this.samplingTimerStateByElement.set(barEl, state);
         }
+
+        const now = Date.now();
+        if (now - state.lastReset < 1000) {
+            return;
+        }
+        state.lastReset = now;
+
+        if (state.timer) {
+            clearInterval(state.timer);
+            state.timer = null;
+        }
+        if (state.anim) {
+            state.anim.cancel();
+            state.anim = null;
+        }
+
+        const nowDate = new Date();
+        let second = (nowDate.getMinutes() * 60 + nowDate.getSeconds()) % this.sampleInterval;
+        const targetPercent = ((second++ / this.sampleInterval) * 100).toFixed(2) + "%";
+
+        if (typeof barEl.animate === "function") {
+            const startHeight = barEl.style.height || getComputedStyle(barEl).height || "0%";
+            state.anim = barEl.animate(
+                [
+                    { height: startHeight, offset: 0 },
+                    { height: "0%", offset: 0.6 },
+                    { height: targetPercent, offset: 1 }
+                ],
+                { duration: 1000, easing: "ease-out" }
+            );
+            state.anim.onfinish = () => {
+                barEl.style.height = targetPercent;
+                state.anim = null;
+            };
+        } else {
+            barEl.style.height = targetPercent;
+        }
+
+        if (statusEl) {
+            statusEl.textContent = second + "/" + this.sampleInterval;
+        }
+
+        state.timer = setInterval(() => {
+            if (!this.enable) {
+                clearInterval(state.timer);
+                state.timer = null;
+                return;
+            }
+            const percent = (second++ / this.sampleInterval) * 100;
+            barEl.style.height = percent.toFixed(2) + "%";
+            if (statusEl) {
+                statusEl.textContent = second + "/" + this.sampleInterval;
+            }
+            if (second > this.sampleInterval) {
+                second = 0;
+            } else if (second % 10 === 0) {
+                const d = new Date();
+                second = (d.getMinutes() * 60 + d.getSeconds()) % this.sampleInterval;
+            }
+        }, 1000);
     }
 
     resetAllInterimTimers() {
         for (let key in this.indicators) {
-            const $activityStatus = this.getIndicator$(key);
-            if ($activityStatus.hasClass("activity-status")) {
+            const indicatorEl = this.getIndicator(key);
+            if (indicatorEl && indicatorEl.classList.contains("activity-status")) {
                 this.resetInterimTimer(key);
             }
         }
@@ -945,7 +1064,7 @@ class DashboardViewer {
             }
         }
     }
-    
+
     aggregateSessionStats(exporterKey, baseEventData = {}) {
         let numberOfCreated = 0;
         let numberOfExpired = 0;
@@ -984,23 +1103,22 @@ class DashboardViewer {
         };
     }
 
-    getSessionDisplayState($display) {
-        if (!$display || !$display.length) return null;
-        const $sessionBox = $display.hasClass("session-box") ? $display : $display.closest(".session-box");
-        if (!$sessionBox.length) return null;
-        const boxEl = $sessionBox[0];
+    getSessionDisplayState(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return null;
+        const boxEl = el.classList.contains("session-box") ? el : el.closest(".session-box");
+        if (!boxEl) return null;
         let state = this.sessionStateByElement.get(boxEl);
         if (!state) {
             const sessionsEl = boxEl.querySelector("ul.sessions");
             const statsEl = boxEl.querySelector(".session-stats");
             const uptimeEl = boxEl.querySelector(".uptime");
             state = {
-                $display: $sessionBox,
+                displayEl: boxEl,
                 boxEl,
                 sessionsEl,
-                $sessions: sessionsEl ? $(sessionsEl) : $(),
-                appId: $sessionBox.data("app-id") || $sessionBox.attr("data-app-id"),
-                eventId: $sessionBox.data("event-id") || $sessionBox.attr("data-event-id"),
+                appId: boxEl.dataset.appId || boxEl.getAttribute("data-app-id"),
+                eventId: boxEl.dataset.eventId || boxEl.getAttribute("data-event-id"),
                 stats: statsEl ? {
                     numberOfUsersEl: statsEl.querySelector(".numberOfUsers"),
                     numberOfCreatedEl: statsEl.querySelector(".numberOfCreated"),
@@ -1013,10 +1131,11 @@ class DashboardViewer {
                     rejectedItemEl: statsEl.querySelector(".rejected-item")
                 } : null,
                 uptimeEl,
-                $uptime: uptimeEl ? $(uptimeEl) : null,
                 filterEl: boxEl.querySelector(".session-node-filter"),
                 entries: new Map(),
                 tempResidentByIpKey: new Map(),
+                tempResidentEntries: new Set(),
+                inactiveEntries: new Set(),
                 dirtyCountEntries: new Set(),
                 lastStats: {},
                 lastActiveUsersCount: null,
@@ -1027,6 +1146,8 @@ class DashboardViewer {
         } else if (state.sessionsEl && state.sessionsEl.children.length === 0 && state.entries.size > 0) {
             state.entries.clear();
             state.tempResidentByIpKey.clear();
+            state.tempResidentEntries.clear();
+            state.inactiveEntries.clear();
             state.dirtyCountEntries.clear();
         }
         return state;
@@ -1049,6 +1170,8 @@ class DashboardViewer {
 
     unlinkSessionEntry(state, key, entry) {
         state.entries.delete(key);
+        state.tempResidentEntries.delete(entry);
+        state.inactiveEntries.delete(entry);
         state.dirtyCountEntries.delete(entry);
         if (entry.tempResident && entry.ipKey) {
             const set = state.tempResidentByIpKey.get(entry.ipKey);
@@ -1072,27 +1195,18 @@ class DashboardViewer {
         if (state.entries.size < this.maxSessionCards) return true;
         let victim = null;
         if (isTempResident) {
-            for (const entry of state.entries.values()) {
-                if (entry.tempResident) {
-                    victim = entry;
-                    break;
-                }
+            if (state.tempResidentEntries.size === 0) {
+                return false;
             }
-            if (!victim) return false;
+            victim = state.tempResidentEntries.values().next().value;
         } else {
-            let inactiveCandidate = null;
-            let oldestCandidate = null;
-            for (const entry of state.entries.values()) {
-                if (!oldestCandidate) oldestCandidate = entry;
-                if (entry.tempResident) {
-                    victim = entry;
-                    break;
-                }
-                if (!inactiveCandidate && entry.inactive) {
-                    inactiveCandidate = entry;
-                }
+            if (state.tempResidentEntries.size > 0) {
+                victim = state.tempResidentEntries.values().next().value;
+            } else if (state.inactiveEntries.size > 0) {
+                victim = state.inactiveEntries.values().next().value;
+            } else {
+                victim = state.entries.values().next().value;
             }
-            if (!victim) victim = inactiveCandidate || oldestCandidate;
         }
         if (victim) {
             this.removeSessionEntry(state, victim);
@@ -1128,7 +1242,7 @@ class DashboardViewer {
                 removedAny = true;
             }
             if (removedAny) {
-                this.scheduleSessionMetaUpdate(state.$display);
+                this.scheduleSessionMetaUpdate(state.displayEl);
             }
         }
         if (!hasPendingExpirations && this.sessionSweepTimer) {
@@ -1137,9 +1251,10 @@ class DashboardViewer {
         }
     }
 
-    scheduleSessionMetaUpdate($display) {
-        if (!$display || !$display.length) return;
-        this.pendingSessionMetaDisplays.add($display);
+    scheduleSessionMetaUpdate(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        this.pendingSessionMetaDisplays.add(el);
         if (this.sessionMetaFlushFrameId !== null) return;
         const schedule = (typeof requestAnimationFrame === "function")
             ? requestAnimationFrame
@@ -1158,9 +1273,9 @@ class DashboardViewer {
     }
 
     printSessionEventData(nodeId, exporterKey, eventData) {
-        const $display = this.getDisplay$(exporterKey);
-        if (!$display) return;
-        const state = this.getSessionDisplayState($display);
+        const displayEl = this.getDisplay(exporterKey);
+        if (!displayEl) return;
+        const state = this.getSessionDisplayState(displayEl);
         if (!state) return;
 
         if (state.stats) {
@@ -1215,14 +1330,14 @@ class DashboardViewer {
             }
         }
 
-        if (eventData.startTime && state.$uptime) {
+        if (eventData.startTime && state.uptimeEl) {
             state.uptimeEl.setAttribute("data-start-time", eventData.startTime);
             if (typeof this.onRenderUptime === "function") {
-                this.onRenderUptime(state.$uptime, eventData.startTime);
+                this.onRenderUptime(state.uptimeEl, eventData.startTime);
             }
         }
 
-        const $sessions = state.$sessions;
+        const sessionsEl = state.sessionsEl;
         const parsedCreated = eventData.createdSessions
             ? eventData.createdSessions.map(s => (typeof s === "string" ? JSON.parse(s) : s))
             : null;
@@ -1247,7 +1362,7 @@ class DashboardViewer {
         }
 
         if (parsedCreated && parsedCreated.length > 0) {
-            this.addSessionsBatch($sessions, parsedCreated, nodeId, state);
+            this.addSessionsBatch(sessionsEl, parsedCreated, nodeId, state);
         }
 
         if (eventData.destroyedSessions) {
@@ -1269,6 +1384,7 @@ class DashboardViewer {
                     continue;
                 }
                 entry.inactive = true;
+                state.inactiveEntries.add(entry);
                 entry.li.classList.add("inactive");
                 const rawInterval = entry.inactiveInterval || 0;
                 const inactiveMs = (rawInterval <= 0 ? this.tempResidentInactiveSecs : Math.min(rawInterval, this.tempResidentInactiveSecs)) * 1000;
@@ -1279,20 +1395,20 @@ class DashboardViewer {
 
         if (eventData.residedSessions && eventData.residedSessions.length > 0) {
             const parsedResided = eventData.residedSessions.map(s => (typeof s === "string" ? JSON.parse(s) : s));
-            this.addSessionsBatch($sessions, parsedResided, nodeId, state);
+            this.addSessionsBatch(sessionsEl, parsedResided, nodeId, state);
         }
 
         if (eventData.changedSessions) {
             for (let oldSessionId in eventData.changedSessions) {
                 const session = eventData.changedSessions[oldSessionId];
-                this.changeSessionId($sessions, oldSessionId, typeof session === "string" ? JSON.parse(session) : session, nodeId);
+                this.changeSessionId(sessionsEl, oldSessionId, typeof session === "string" ? JSON.parse(session) : session, nodeId);
             }
         }
 
-        this.scheduleSessionMetaUpdate($display);
+        this.scheduleSessionMetaUpdate(displayEl);
     }
 
-    addSessionsBatch($sessions, sessions, nodeId, state) {
+    addSessionsBatch(sessionsEl, sessions, nodeId, state) {
         let sessionsToAdd = sessions;
         if (sessionsToAdd.length > this.maxSessionCards) {
             const regular = [];
@@ -1315,7 +1431,7 @@ class DashboardViewer {
             appendFrag: document.createDocumentFragment()
         };
         for (let i = 0; i < sessionsToAdd.length; i++) {
-            this.addSession($sessions, sessionsToAdd[i], nodeId, insertBatches, state);
+            this.addSession(sessionsEl, sessionsToAdd[i], nodeId, insertBatches, state);
         }
         if (state.sessionsEl) {
             if (insertBatches.prependFrag.childNodes.length > 0) {
@@ -1327,22 +1443,46 @@ class DashboardViewer {
         }
     }
 
-    changeSessionId($sessions, oldSessionId, session, nodeId) {
-        const state = this.getSessionDisplayState($sessions.closest(".session-box"));
+    changeSessionId(sessionsEl, oldSessionId, session, nodeId) {
+        const el = this.unwrapElement(sessionsEl);
+        const sessionBox = el ? el.closest(".session-box") : null;
+        const state = this.getSessionDisplayState(sessionBox);
         if (state) {
             const oldEntry = this.getSessionEntry(state, nodeId, oldSessionId);
             if (oldEntry) {
                 this.removeSessionEntry(state, oldEntry);
             }
-        } else {
-            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id='${nodeId}']` : "";
-            $sessions.children(`li[data-sid='${oldSessionId}']${nodeSelector}`).remove();
+        } else if (el) {
+            const nodeSelector = (this.isGroupView && nodeId) ? `[data-node-id="${CSS.escape(String(nodeId))}"]` : "";
+            const items = el.querySelectorAll(`:scope > li[data-sid="${CSS.escape(String(oldSessionId))}"]${nodeSelector}`);
+            for (let i = 0; i < items.length; i++) {
+                items[i].remove();
+            }
         }
-        this.addSession($sessions, session, nodeId, null, state);
+        this.addSession(el, session, nodeId, null, state);
     }
 
-    addSession($sessions, session, nodeId, insertBatches = null, cachedState = null) {
-        const state = cachedState || this.getSessionDisplayState($sessions.closest(".session-box"));
+    formatSessionDate(createAt) {
+        if (!createAt) return "";
+        const ts = typeof createAt === "number" ? createAt : Date.parse(createAt);
+        if (!isNaN(ts)) {
+            const minuteBucket = Math.floor(ts / 60000);
+            let cached = this.formattedDateCache.get(minuteBucket);
+            if (cached === undefined) {
+                cached = dayjs.utc(ts).local().format("LLL");
+                if (this.formattedDateCache.size > 1000) {
+                    this.formattedDateCache.clear();
+                }
+                this.formattedDateCache.set(minuteBucket, cached);
+            }
+            return cached;
+        }
+        return dayjs.utc(createAt).local().format("LLL");
+    }
+
+    addSession(sessionsEl, session, nodeId, insertBatches = null, cachedState = null) {
+        const el = this.unwrapElement(sessionsEl);
+        const state = cachedState || (el ? this.getSessionDisplayState(el.closest(".session-box")) : null);
         if (!state || !state.sessionsEl) return;
 
         const existingEntry = this.getSessionEntry(state, nodeId, session.sessionId);
@@ -1407,16 +1547,22 @@ class DashboardViewer {
             li.classList.add("inactive");
         }
 
+        let flagSrc = "";
+        let countryCode = "";
+        let countryName = "";
         if (session.countryCode) {
-            const code = session.countryCode.toLowerCase();
-            const countryInfo = (typeof countries !== "undefined" && countries[session.countryCode])
-                ? countries[session.countryCode]
+            countryCode = session.countryCode;
+            const code = countryCode.toLowerCase();
+            const countryInfo = (typeof countries !== "undefined" && countries[countryCode])
+                ? countries[countryCode]
                 : null;
+            flagSrc = this.flagsUrl + code + ".png";
+            countryName = countryInfo ? countryInfo.name : countryCode;
             const img = document.createElement("img");
             img.className = "flag";
-            img.src = this.flagsUrl + code + ".png";
-            img.alt = session.countryCode;
-            img.title = countryInfo ? countryInfo.name : session.countryCode;
+            img.src = flagSrc;
+            img.alt = countryCode;
+            img.title = countryName;
             li.appendChild(img);
         }
 
@@ -1427,13 +1573,14 @@ class DashboardViewer {
             li.appendChild(usernameEl);
         }
 
+        const createdAtText = this.formatSessionDate(session.createAt);
         const detailEl = document.createElement("div");
         detailEl.className = "detail";
         const pSid = document.createElement("p");
         pSid.textContent = session.sessionId;
         detailEl.appendChild(pSid);
         const pDate = document.createElement("p");
-        pDate.textContent = dayjs.utc(session.createAt).local().format("LLL");
+        pDate.textContent = createdAtText;
         detailEl.appendChild(pDate);
         if (session.ipAddress) {
             const pIp = document.createElement("p");
@@ -1453,6 +1600,12 @@ class DashboardViewer {
             nodeId: nodeId ? String(nodeId) : "",
             userKey,
             ipKey,
+            username: session.username || "",
+            ipAddress: session.ipAddress || "",
+            flagSrc,
+            countryCode,
+            countryName,
+            createdAtText,
             tempResident: !!session.tempResident,
             inactive: !!session.tempResident,
             inactiveInterval,
@@ -1463,6 +1616,12 @@ class DashboardViewer {
             countEl
         };
         state.entries.set(lookupKey, entry);
+        if (entry.tempResident) {
+            state.tempResidentEntries.add(entry);
+        }
+        if (entry.inactive) {
+            state.inactiveEntries.add(entry);
+        }
 
         if (ipKey) {
             let set = state.tempResidentByIpKey.get(ipKey);
@@ -1493,9 +1652,9 @@ class DashboardViewer {
 
     updateActivityCount(nodeId, exporterKey, sessionId, activityCount) {
         if (!sessionId) return;
-        const $display = this.getDisplay$(exporterKey);
-        if (!$display) return;
-        const state = this.getSessionDisplayState($display);
+        const displayEl = this.getDisplay(exporterKey);
+        if (!displayEl) return;
+        const state = this.getSessionDisplayState(displayEl);
         if (!state || !state.sessionsEl) return;
 
         const entry = this.getSessionEntry(state, nodeId, sessionId);
@@ -1508,8 +1667,17 @@ class DashboardViewer {
             this.scheduleUiFlush();
         }
 
+        // Refresh insertion order for LRU eviction
         state.entries.delete(entry.key);
         state.entries.set(entry.key, entry);
+        if (entry.tempResident) {
+            state.tempResidentEntries.delete(entry);
+            state.tempResidentEntries.add(entry);
+        }
+        if (entry.inactive) {
+            state.inactiveEntries.delete(entry);
+            state.inactiveEntries.add(entry);
+        }
         if (entry.inactiveInterval > 0) {
             entry.expiresAt = Date.now() + entry.inactiveInterval * 1000;
             this.ensureSessionSweepTimer();
@@ -1519,9 +1687,9 @@ class DashboardViewer {
     updateStatelessActivity(nodeId, exporterKey, eventData) {
         const clientKey = eventData.clientKey;
         if (!clientKey) return;
-        const $display = this.getDisplay$(exporterKey);
-        if (!$display) return;
-        const state = this.getSessionDisplayState($display);
+        const displayEl = this.getDisplay(exporterKey);
+        if (!displayEl) return;
+        const state = this.getSessionDisplayState(displayEl);
         if (!state || !state.sessionsEl) return;
 
         const entry = this.getSessionEntry(state, nodeId, clientKey);
@@ -1530,6 +1698,14 @@ class DashboardViewer {
             state.dirtyCountEntries.add(entry);
             state.entries.delete(entry.key);
             state.entries.set(entry.key, entry);
+            if (entry.tempResident) {
+                state.tempResidentEntries.delete(entry);
+                state.tempResidentEntries.add(entry);
+            }
+            if (entry.inactive) {
+                state.inactiveEntries.delete(entry);
+                state.inactiveEntries.add(entry);
+            }
             entry.expiresAt = Date.now() + this.tempResidentInactiveSecs * 1000;
             this.ensureSessionSweepTimer();
             this.scheduleUiFlush();
@@ -1543,50 +1719,44 @@ class DashboardViewer {
                 inactiveInterval: this.tempResidentInactiveSecs,
                 tempResident: true
             };
-            this.addSession(state.$sessions, session, nodeId, null, state);
-            this.scheduleSessionMetaUpdate($display);
+            this.addSession(state.sessionsEl, session, nodeId, null, state);
+            this.scheduleSessionMetaUpdate(displayEl);
         }
     }
 
     setSessionFilter(appId, eventId, nodeId) {
         const key = appId + ":event:" + eventId;
         this.sessionFilterByDisplay[key] = nodeId || null;
-        const $display = this.getDisplay$(key);
-        if ($display) {
-            this.applySessionFilter($display, nodeId || null);
+        const displayEl = this.getDisplay(key);
+        if (displayEl) {
+            this.applySessionFilter(displayEl, nodeId || null);
         }
     }
 
-    applySessionFilter($display, targetNodeId) {
-        const state = this.getSessionDisplayState($display);
-        if (state && state.sessionsEl) {
-            const target = targetNodeId ? String(targetNodeId) : null;
-            const children = state.sessionsEl.children;
-            for (let i = 0; i < children.length; i++) {
-                const li = children[i];
-                if (!target) {
-                    li.classList.remove("filtered-out");
-                } else {
-                    const nid = li.getAttribute("data-node-id");
-                    li.classList.toggle("filtered-out", String(nid) !== target);
-                }
-            }
-        } else {
-            const $sessions = $display.find("ul.sessions");
-            if (!targetNodeId) {
-                $sessions.children("li").removeClass("filtered-out");
+    applySessionFilter(displayEl, targetNodeId) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        const state = this.getSessionDisplayState(el);
+        const sessionsEl = (state && state.sessionsEl) ? state.sessionsEl : el.querySelector("ul.sessions");
+        if (!sessionsEl) return;
+
+        const target = targetNodeId ? String(targetNodeId) : null;
+        const children = sessionsEl.children;
+        for (let i = 0; i < children.length; i++) {
+            const li = children[i];
+            if (!target) {
+                li.classList.remove("filtered-out");
             } else {
-                $sessions.children("li").each(function () {
-                    const nid = $(this).attr("data-node-id");
-                    $(this).toggleClass("filtered-out", String(nid) !== String(targetNodeId));
-                });
+                const nid = li.getAttribute("data-node-id");
+                li.classList.toggle("filtered-out", String(nid) !== target);
             }
         }
     }
 
-    updateSessionNodeFilterButtons($display) {
-        if (!this.isGroupView || !$display || !$display.length) return;
-        const state = this.getSessionDisplayState($display);
+    updateSessionNodeFilterButtons(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!this.isGroupView || !el) return;
+        const state = this.getSessionDisplayState(el);
         if (!state || !state.filterEl) return;
 
         const nodeCounts = {};
@@ -1627,11 +1797,7 @@ class DashboardViewer {
                 const nid = btn.getAttribute("data-node-id");
                 if (!nid) continue; // "All" button remains visible
                 const count = nodeCounts[nid] || 0;
-                if (count > 0) {
-                    $(btn).show();
-                } else {
-                    $(btn).hide();
-                }
+                btn.style.display = count > 0 ? "" : "none";
             }
         }
 
@@ -1648,9 +1814,10 @@ class DashboardViewer {
         }
     }
 
-    updateActiveUserCount($display) {
-        if (!$display || !$display.length) return;
-        const state = this.getSessionDisplayState($display);
+    updateActiveUserCount(displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        const state = this.getSessionDisplayState(el);
         if (!state) return;
 
         const userKeys = new Set();
@@ -1676,174 +1843,233 @@ class DashboardViewer {
             if (state.stats && state.stats.numberOfUsersEl) {
                 state.stats.numberOfUsersEl.textContent = String(userKeys.size);
             } else {
-                state.$display.find(".numberOfUsers").text(userKeys.size);
+                const numEl = state.displayEl.querySelector(".numberOfUsers");
+                if (numEl) numEl.textContent = String(userKeys.size);
             }
         }
     }
 
-    toggleSessionTableView($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        const $tableWrap = $sessionBox.find(".session-table-wrap");
-        if ($tableWrap.length && $tableWrap.is(":visible")) {
-            this.closeSessionTableView($sessionBox);
+    toggleSessionTableView(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        const tableWrap = boxEl.querySelector(".session-table-wrap");
+        if (tableWrap && tableWrap.getClientRects().length > 0) {
+            this.closeSessionTableView(boxEl);
         } else {
-            this.openSessionTableView($sessionBox);
+            this.openSessionTableView(boxEl);
         }
     }
 
-    openSessionTableView($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        $sessionBox.addClass("is-table-view");
-        $sessionBox.find(".stat-card.stat-users, .stat-card:has(.numberOfUsers)").addClass("active");
-        this.renderSessionTable($sessionBox);
+    openSessionTableView(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        boxEl.classList.add("is-table-view");
+        const statCards = boxEl.querySelectorAll(".stat-card.stat-users, .stat-card:has(.numberOfUsers)");
+        for (let i = 0; i < statCards.length; i++) {
+            statCards[i].classList.add("active");
+        }
+        this.renderSessionTable(boxEl);
     }
 
-    closeSessionTableView($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        $sessionBox.removeClass("is-table-view");
-        $sessionBox.find(".stat-card.stat-users, .stat-card:has(.numberOfUsers)").removeClass("active");
-        $sessionBox.find(".session-table-wrap").remove();
+    closeSessionTableView(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        const abortController = this.sessionTableAbortByBox.get(boxEl);
+        if (abortController) {
+            abortController.abort();
+            this.sessionTableAbortByBox.delete(boxEl);
+        }
+        boxEl.classList.remove("is-table-view");
+        const statCards = boxEl.querySelectorAll(".stat-card.stat-users, .stat-card:has(.numberOfUsers)");
+        for (let i = 0; i < statCards.length; i++) {
+            statCards[i].classList.remove("active");
+        }
+        const tableWrap = boxEl.querySelector(".session-table-wrap");
+        if (tableWrap) {
+            tableWrap.remove();
+        }
     }
 
-    renderSessionTable($sessionBox) {
-        if (!$sessionBox || !$sessionBox.length) return;
-        const $ground = $sessionBox.find(".ground-panel");
-        if (!$ground.length) return;
+    renderSessionTable(sessionBoxEl) {
+        const boxEl = this.unwrapElement(sessionBoxEl);
+        if (!boxEl) return;
+        const ground = boxEl.querySelector(".ground-panel");
+        if (!ground) return;
 
-        let $tableWrap = $ground.find(".session-table-wrap").show();
-        if (!$tableWrap.length) {
-            $tableWrap = $('<div class="session-table-wrap"></div>').appendTo($ground);
+        const prevAbort = this.sessionTableAbortByBox.get(boxEl);
+        if (prevAbort) {
+            prevAbort.abort();
+        }
+        const abortController = new AbortController();
+        this.sessionTableAbortByBox.set(boxEl, abortController);
+        const signal = abortController.signal;
+
+        let tableWrap = ground.querySelector(".session-table-wrap");
+        if (!tableWrap) {
+            tableWrap = document.createElement("div");
+            tableWrap.className = "session-table-wrap";
+            ground.appendChild(tableWrap);
+        } else {
+            tableWrap.style.display = "";
         }
 
-        const $sessions = $sessionBox.find("ul.sessions");
+        const state = this.getSessionDisplayState(boxEl);
         const sessionList = [];
         const isGroup = this.isGroupView;
 
-        $sessions.children("li").each(function () {
-            const $li = $(this);
-            if ($li.hasClass("filtered-out")) return;
+        if (state && state.entries.size > 0) {
+            for (const entry of state.entries.values()) {
+                if (entry.li.classList.contains("filtered-out")) continue;
+                sessionList.push({
+                    sid: entry.sessionId,
+                    userKey: entry.userKey,
+                    nodeId: entry.nodeId,
+                    inactive: entry.inactive,
+                    count: entry.activityCount || 0,
+                    flagSrc: entry.flagSrc,
+                    countryCode: entry.countryCode,
+                    countryName: entry.countryName,
+                    username: entry.username,
+                    createdAt: entry.createdAtText,
+                    ipAddress: entry.ipAddress
+                });
+            }
+        } else {
+            const sessionsEl = boxEl.querySelector("ul.sessions");
+            if (sessionsEl) {
+                const items = sessionsEl.children;
+                for (let i = 0; i < items.length; i++) {
+                    const li = items[i];
+                    if (li.tagName !== "LI" || li.classList.contains("filtered-out")) continue;
 
-            const sid = $li.attr("data-sid") || $li.data("sid") || "";
-            const userKey = $li.attr("data-user-key") || "";
-            const nodeId = $li.attr("data-node-id") || "";
-            const inactive = $li.hasClass("inactive");
-            const count = $li.children(".count").text().trim() || "0";
+                    const sid = li.getAttribute("data-sid") || "";
+                    const userKey = li.getAttribute("data-user-key") || "";
+                    const nodeId = li.getAttribute("data-node-id") || "";
+                    const inactive = li.classList.contains("inactive");
+                    const countEl = li.querySelector(":scope > .count");
+                    const count = countEl ? countEl.textContent.trim() : "0";
 
-            const $flag = $li.children("img.flag");
-            const flagSrc = $flag.attr("src") || "";
-            const countryCode = $flag.attr("alt") || "";
-            const countryName = $flag.attr("title") || "";
+                    const flagEl = li.querySelector(":scope > img.flag");
+                    const flagSrc = flagEl ? (flagEl.getAttribute("src") || "") : "";
+                    const countryCode = flagEl ? (flagEl.getAttribute("alt") || "") : "";
+                    const countryName = flagEl ? (flagEl.getAttribute("title") || "") : "";
 
-            const username = $li.children(".username").text().trim();
+                    const usernameEl = li.querySelector(":scope > .username");
+                    const username = usernameEl ? usernameEl.textContent.trim() : "";
 
-            const $details = $li.children(".detail").children("p");
-            const createdAt = $details.eq(1).text().trim();
-            const ipAddress = $details.eq(2).text().trim();
+                    const detailEl = li.querySelector(":scope > .detail");
+                    const detailPs = detailEl ? detailEl.querySelectorAll(":scope > p") : [];
+                    const createdAt = detailPs[1] ? detailPs[1].textContent.trim() : "";
+                    const ipAddress = detailPs[2] ? detailPs[2].textContent.trim() : "";
 
-            sessionList.push({
-                sid,
-                userKey,
-                nodeId,
-                inactive,
-                count: parseInt(count, 10) || 0,
-                flagSrc,
-                countryCode,
-                countryName,
-                username,
-                createdAt,
-                ipAddress
-            });
-        });
+                    sessionList.push({
+                        sid,
+                        userKey,
+                        nodeId,
+                        inactive,
+                        count: parseInt(count, 10) || 0,
+                        flagSrc,
+                        countryCode,
+                        countryName,
+                        username,
+                        createdAt,
+                        ipAddress
+                    });
+                }
+            }
+        }
 
         // Unique active users count
         const uniqueUserKeys = new Set();
-        sessionList.forEach(s => {
+        for (let i = 0; i < sessionList.length; i++) {
+            const s = sessionList[i];
             if (!s.inactive && s.userKey) {
                 uniqueUserKeys.add(s.userKey);
             }
-        });
+        }
         const activeUsersCount = uniqueUserKeys.size;
 
-        let html = '';
-        html += '<div class="session-table-header">';
-        html += '  <div class="table-title">';
-        html += '    <i class="bi bi-people-fill me-1"></i> Active Users';
-        html += `    <span class="badge rounded-pill session-table-count ms-1" title="Unique Active Users">${activeUsersCount}</span>`;
-        html += `    <span class="total-sessions ms-2" style="font-size: 0.75rem; font-weight: normal; opacity: 0.85;">(${sessionList.length} session${sessionList.length === 1 ? '' : 's'})</span>`;
-        html += '  </div>';
-        html += '  <div class="table-actions">';
-        html += '    <button type="button" class="btn btn-refresh-table bi bi-arrow-clockwise" title="Refresh"></button>';
-        html += '    <button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button>';
-        html += '  </div>';
-        html += '</div>';
+        const parts = [];
+        parts.push('<div class="session-table-header">');
+        parts.push('  <div class="table-title">');
+        parts.push('    <i class="bi bi-people-fill me-1"></i> Active Users');
+        parts.push(`    <span class="badge rounded-pill session-table-count ms-1" title="Unique Active Users">${activeUsersCount}</span>`);
+        parts.push(`    <span class="total-sessions ms-2" style="font-size: 0.75rem; font-weight: normal; opacity: 0.85;">(${sessionList.length} session${sessionList.length === 1 ? "" : "s"})</span>`);
+        parts.push('  </div>');
+        parts.push('  <div class="table-actions">');
+        parts.push('    <button type="button" class="btn btn-refresh-table bi bi-arrow-clockwise" title="Refresh"></button>');
+        parts.push('    <button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button>');
+        parts.push('  </div>');
+        parts.push('</div>');
 
-        html += '<div class="session-table-body">';
+        parts.push('<div class="session-table-body">');
         if (sessionList.length === 0) {
-            html += '<div class="text-muted p-4 text-center">No active users</div>';
+            parts.push('<div class="text-muted p-4 text-center">No active users</div>');
         } else {
-            html += '<table class="table table-sm table-striped table-hover">';
-            html += '  <thead><tr>';
+            parts.push('<table class="table table-sm table-striped table-hover">');
+            parts.push('  <thead><tr>');
             if (isGroup) {
-                html += '    <th class="col-node">Node</th>';
+                parts.push('    <th class="col-node">Node</th>');
             }
-            html += '    <th class="col-country">Country</th>';
-            html += '    <th class="col-user">User</th>';
-            html += '    <th class="col-ip">IP Address</th>';
-            html += '    <th class="col-sid">Session ID</th>';
-            html += '    <th class="text-end col-activities">Activities</th>';
-            html += '    <th class="col-created">Created Time</th>';
-            html += '  </tr></thead>';
-            html += '  <tbody>';
+            parts.push('    <th class="col-country">Country</th>');
+            parts.push('    <th class="col-user">User</th>');
+            parts.push('    <th class="col-ip">IP Address</th>');
+            parts.push('    <th class="col-sid">Session ID</th>');
+            parts.push('    <th class="text-end col-activities">Activities</th>');
+            parts.push('    <th class="col-created">Created Time</th>');
+            parts.push('  </tr></thead>');
+            parts.push('  <tbody>');
 
-            sessionList.forEach(s => {
-                const rowClass = s.inactive ? ' class="session-inactive text-muted"' : '';
-                html += `<tr${rowClass}>`;
+            for (let i = 0; i < sessionList.length; i++) {
+                const s = sessionList[i];
+                const rowClass = s.inactive ? ' class="session-inactive text-muted"' : "";
+                parts.push(`<tr${rowClass}>`);
                 if (isGroup) {
-                    html += `<td><span class="badge text-bg-secondary">${this.escapeHtml(s.nodeId || "-")}</span></td>`;
+                    parts.push(`<td><span class="badge text-bg-secondary">${this.escapeHtml(s.nodeId || "-")}</span></td>`);
                 }
-                // Country
-                html += '<td>';
+                parts.push("<td>");
                 if (s.flagSrc) {
-                    html += `<span class="flag-wrap" title="${this.escapeHtml(s.countryName)}"><img class="flag" src="${this.escapeHtml(s.flagSrc)}" alt="${this.escapeHtml(s.countryCode)}"> <span class="country-code">${this.escapeHtml(s.countryCode)}</span></span>`;
+                    parts.push(`<span class="flag-wrap" title="${this.escapeHtml(s.countryName)}"><img class="flag" src="${this.escapeHtml(s.flagSrc)}" alt="${this.escapeHtml(s.countryCode)}"> <span class="country-code">${this.escapeHtml(s.countryCode)}</span></span>`);
                 } else {
-                    html += '-';
+                    parts.push("-");
                 }
-                html += '</td>';
-                // User
-                html += '<td>';
+                parts.push("</td>");
+                parts.push("<td>");
                 if (s.username) {
-                    html += `<span class="fw-semibold">${this.escapeHtml(s.username)}</span>`;
+                    parts.push(`<span class="fw-semibold">${this.escapeHtml(s.username)}</span>`);
                 } else {
-                    html += '<span class="text-muted fst-italic">Anonymous</span>';
+                    parts.push('<span class="text-muted fst-italic">Anonymous</span>');
                 }
-                html += '</td>';
-                // IP Address
-                html += `<td>${s.ipAddress ? this.escapeHtml(s.ipAddress) : "-"}</td>`;
-                // Session ID
-                html += `<td><code class="session-id" title="${this.escapeHtml(s.sid)}">${this.escapeHtml(s.sid)}</code></td>`;
-                // Activities
-                html += `<td class="text-end"><span class="fw-bold">${s.count}</span></td>`;
-                // Created Time
-                html += `<td>${s.createdAt ? this.escapeHtml(s.createdAt) : "-"}</td>`;
-                html += '</tr>';
-            });
+                parts.push("</td>");
+                parts.push(`<td>${s.ipAddress ? this.escapeHtml(s.ipAddress) : "-"}</td>`);
+                parts.push(`<td><code class="session-id" title="${this.escapeHtml(s.sid)}">${this.escapeHtml(s.sid)}</code></td>`);
+                parts.push(`<td class="text-end"><span class="fw-bold">${s.count}</span></td>`);
+                parts.push(`<td>${s.createdAt ? this.escapeHtml(s.createdAt) : "-"}</td>`);
+                parts.push("</tr>");
+            }
 
-            html += '  </tbody>';
-            html += '</table>';
+            parts.push('  </tbody>');
+            parts.push('</table>');
         }
-        html += '</div>';
+        parts.push('</div>');
 
-        $tableWrap.html(html);
+        tableWrap.innerHTML = parts.join("");
 
-        $tableWrap.find(".btn-close-table").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.closeSessionTableView($sessionBox);
-        });
+        const closeBtn = tableWrap.querySelector(".btn-close-table");
+        if (closeBtn) {
+            closeBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.closeSessionTableView(boxEl);
+            }, { signal });
+        }
 
-        $tableWrap.find(".btn-refresh-table").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.renderSessionTable($sessionBox);
-        });
+        const refreshBtn = tableWrap.querySelector(".btn-refresh-table");
+        if (refreshBtn) {
+            refreshBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.renderSessionTable(boxEl);
+            }, { signal });
+        }
     }
 
     escapeHtml(str) {
@@ -1956,8 +2182,8 @@ class DashboardViewer {
     syncAndRenderCharts(appId) {
         const rawAct = this.rawActivityChartDataByApp[appId];
         const rawSes = this.rawSessionChartDataByApp[appId];
-        const actChart = this.getChart$(appId + ":data:activity");
-        const sesChart = this.getChart$(appId + ":data:session");
+        const actChart = this.getChart(appId + ":data:activity");
+        const sesChart = this.getChart(appId + ":data:session");
 
         if (rawAct && rawSes && actChart && sesChart) {
             const isSameOffset = (rawAct.dateOffset === rawSes.dateOffset);
@@ -1972,8 +2198,8 @@ class DashboardViewer {
             if (merged) {
                 actChart.ensureCanvas();
                 sesChart.ensureCanvas();
-                this.pruneDataPoints(merged.activity.labels, merged.activity.data1, merged.activity.data2, actChart.$container);
-                this.pruneDataPoints(merged.session.labels, merged.session.data1, merged.session.data2, sesChart.$container);
+                this.pruneDataPoints(merged.activity.labels, merged.activity.data1, merged.activity.data2, actChart.container);
+                this.pruneDataPoints(merged.session.labels, merged.session.data1, merged.session.data2, sesChart.container);
 
                 actChart.draw(rawAct.dateUnit, merged.activity.labels, merged.activity.data1, merged.activity.data2);
                 actChart.dateOffset = rawAct.dateOffset;
@@ -1991,7 +2217,7 @@ class DashboardViewer {
             const labels = [...rawAct.chartData.labels];
             const data1 = [...rawAct.chartData.data1];
             const data2 = [...rawAct.chartData.data2];
-            this.pruneDataPoints(labels, data1, data2, actChart.$container);
+            this.pruneDataPoints(labels, data1, data2, actChart.container);
             actChart.draw(rawAct.dateUnit, labels, data1, data2);
             actChart.dateOffset = rawAct.dateOffset;
             actChart.period = null;
@@ -2001,7 +2227,7 @@ class DashboardViewer {
             const labels = [...rawSes.chartData.labels];
             const data1 = [...rawSes.chartData.data1];
             const data2 = [...rawSes.chartData.data2];
-            this.pruneDataPoints(labels, data1, data2, sesChart.$container);
+            this.pruneDataPoints(labels, data1, data2, sesChart.container);
             sesChart.draw(rawSes.dateUnit, labels, data1, data2);
             sesChart.dateOffset = rawSes.dateOffset;
             sesChart.period = null;
@@ -2009,7 +2235,7 @@ class DashboardViewer {
     }
 
     processChartData(nodeId, appId, exporterType, eventId, exporterKey, chartData) {
-        const dashboardChart = this.getChart$(exporterKey);
+        const dashboardChart = this.getChart(exporterKey);
         if (!dashboardChart) return;
         this.setLoading(appId, false);
 
@@ -2025,7 +2251,8 @@ class DashboardViewer {
                     if (actMap && actMap[nodeId]) {
                         actMap[nodeId].interim = 0;
                         actMap[nodeId].errors = 0;
-                        this.printActivityStatus(key, this.aggregateActivities(key));
+                        this.dirtyActivityStatus.add(key);
+                        this.scheduleUiFlush();
                     }
                 } else {
                     this.resetInterimActivityStatus(key);
@@ -2079,7 +2306,7 @@ class DashboardViewer {
 
             dashboardChart.ensureCanvas();
             if (!chartData.period) {
-                this.pruneDataPoints(labels, data1, data2, dashboardChart.$container);
+                this.pruneDataPoints(labels, data1, data2, dashboardChart.container);
             }
             dashboardChart.draw(dateUnit, labels, data1, data2);
             dashboardChart.dateOffset = dateOffset;
@@ -2096,7 +2323,7 @@ class DashboardViewer {
                         dashboardChart.getLabels(),
                         dashboardChart.getDataset(0),
                         dashboardChart.getDataset(1),
-                        dashboardChart.$container
+                        dashboardChart.container
                     );
                     dashboardChart.requestUpdate();
                 }
@@ -2105,7 +2332,7 @@ class DashboardViewer {
                         const key = appId + ":event:" + eventId;
                         this.resetInterimTimer(key);
                     }
-                    const otherChart = this.getChart$(appId + ":data:session");
+                    const otherChart = this.getChart(appId + ":data:session");
                     if (otherChart && otherChart.isDrawn()) {
                         const otherLabels = otherChart.getLabels();
                         if (otherLabels && !otherLabels.includes(label)) {
@@ -2114,13 +2341,13 @@ class DashboardViewer {
                                 otherChart.getLabels(),
                                 otherChart.getDataset(0),
                                 otherChart.getDataset(1),
-                                otherChart.$container
+                                otherChart.container
                             );
                             otherChart.requestUpdate();
                         }
                     }
                 } else if (eventId === "session") {
-                    const otherChart = this.getChart$(appId + ":data:activity");
+                    const otherChart = this.getChart(appId + ":data:activity");
                     if (otherChart && otherChart.isDrawn()) {
                         const otherLabels = otherChart.getLabels();
                         if (otherLabels && !otherLabels.includes(label)) {
@@ -2129,7 +2356,7 @@ class DashboardViewer {
                                 otherChart.getLabels(),
                                 otherChart.getDataset(0),
                                 otherChart.getDataset(1),
-                                otherChart.$container
+                                otherChart.container
                             );
                             otherChart.requestUpdate();
                         }
@@ -2169,19 +2396,22 @@ class DashboardViewer {
         return { deltaDiff, auxDiff, isFirstForLabel };
     }
 
-    pruneDataPoints(labels, data1, data2, $container) {
+    pruneDataPoints(labels, data1, data2, container) {
         if (this.cachedCanvasWidth === 0) {
             let w = 0;
-            if ($container) {
-                w = $container.children("canvas").width();
-                if (w === 0) w = $container.width();
+            const target = this.unwrapElement(container);
+            if (target) {
+                const canvas = target.querySelector(":scope > canvas");
+                w = canvas ? canvas.clientWidth : 0;
+                if (w === 0) w = target.clientWidth;
             }
             if (w === 0) {
                 for (let key in this.charts) {
                     const dashboardChart = this.charts[key];
-                    if (dashboardChart) {
-                        w = dashboardChart.$container.children("canvas").width();
-                        if (w === 0) w = dashboardChart.$container.width();
+                    if (dashboardChart && dashboardChart.container) {
+                        const canvas = dashboardChart.container.querySelector(":scope > canvas");
+                        w = canvas ? canvas.clientWidth : 0;
+                        if (w === 0) w = dashboardChart.container.clientWidth;
                         if (w > 0) break;
                     }
                 }
@@ -2250,12 +2480,43 @@ class DashboardViewer {
             clearInterval(this.sessionSweepTimer);
             this.sessionSweepTimer = null;
         }
+        for (const key in this.consoles) {
+            const state = this.consoleStateByElement.get(this.consoles[key]);
+            if (state) {
+                if (state.timer) clearTimeout(state.timer);
+                if (state.prevTimer) clearTimeout(state.prevTimer);
+            }
+        }
+        for (const key in this.indicators) {
+            const el = this.indicators[key];
+            if (el) {
+                const timer = this.indicatorBlinkTimers.get(el);
+                if (timer) clearTimeout(timer);
+                const barEl = el.querySelector(":scope > .sampling-timer-bar");
+                if (barEl) {
+                    const barState = this.samplingTimerStateByElement.get(barEl);
+                    if (barState) {
+                        if (barState.timer) clearInterval(barState.timer);
+                        if (barState.anim) barState.anim.cancel();
+                    }
+                }
+            }
+        }
+        for (const state of this.activeSessionStates) {
+            const abortController = this.sessionTableAbortByBox.get(state.boxEl);
+            if (abortController) {
+                abortController.abort();
+            }
+        }
         this.pendingActivityStatus = {};
+        this.dirtyActivityStatus.clear();
         this.dirtyCurrentCounts.clear();
+        this.pendingBlinkIndicators.clear();
         this.pendingOverflowArrivals = {};
         this.pendingSessionMetaDisplays.clear();
         this.activityStatusDomCache = {};
         this.activeSessionStates.clear();
+        this.formattedDateCache.clear();
         Object.values(this.painters).forEach((painter) => {
             if (painter && typeof painter.destroy === "function") {
                 painter.destroy();

@@ -19,11 +19,11 @@
  * Responsible for rendering and updating individual charts using Chart.js.
  *
  * @version 4.5
- * @last-modified 2026-11-04
+ * @last-modified 2026-12-17
  */
 class DashboardChart {
-    constructor($container, eventId) {
-        this.$container = $container;
+    constructor(container, eventId) {
+        this.container = container && container.nodeType ? container : (container && container[0] ? container[0] : null);
         this.eventId = eventId;
         this.chart = null;
         this.dateUnit = null;
@@ -33,6 +33,9 @@ class DashboardChart {
         this.selectedXIndex = null;
         this.isTableView = false;
         this.isDropdownOpen = false;
+        this.controlsAbortController = null;
+        this.interactionAbortController = null;
+        this.tableAbortController = null;
     }
 
     isDarkMode() {
@@ -64,7 +67,7 @@ class DashboardChart {
     }
 
     getResponsiveFontSize(chartWidth, type = "tick") {
-        const width = chartWidth || (this.$container ? this.$container.width() : 0);
+        const width = chartWidth || (this.container ? this.container.clientWidth : 0);
         if (type === "title") {
             if (width > 0 && width < 450) return 10;
             if (width > 0 && width < 768) return 11;
@@ -134,89 +137,126 @@ class DashboardChart {
     }
 
     ensureCanvas() {
-        let $canvas = this.$container.find("canvas");
-        if (!$canvas.length) {
-            $canvas = $("<canvas/>").appendTo(this.$container);
+        if (!this.container) return null;
+        let canvas = this.container.querySelector("canvas");
+        if (!canvas) {
+            canvas = document.createElement("canvas");
+            this.container.appendChild(canvas);
         }
-        $canvas.css("touch-action", "manipulation");
-        return $canvas;
+        canvas.style.touchAction = "manipulation";
+        return canvas;
     }
 
     ensureControls() {
-        let $controls = this.$container.find(".chart-zoom-controls");
-        $controls.find(".btn-zoom-in").off("click").on("click", (e) => {
-            e.stopPropagation();
-            const center = this.getSelectedOrVisibleCenter();
-            this.zoomIn(center);
-        });
-        $controls.find(".btn-zoom-out").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.zoomOut();
-        });
-        $controls.find(".btn-zoom-reset").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.resetZoom();
-        });
+        if (!this.container) return null;
+        if (this.controlsAbortController) {
+            this.controlsAbortController.abort();
+        }
+        this.controlsAbortController = new AbortController();
+        const signal = this.controlsAbortController.signal;
 
-        const $dropdown = $controls.find(".chart-options-dropdown");
-        $dropdown.off(".chartOptions")
-            .on("show.bs.dropdown.chartOptions", () => {
+        const controls = this.container.querySelector(".chart-zoom-controls");
+        if (!controls) return null;
+
+        const btnZoomIn = controls.querySelector(".btn-zoom-in");
+        if (btnZoomIn) {
+            btnZoomIn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const center = this.getSelectedOrVisibleCenter();
+                this.zoomIn(center);
+            }, { signal });
+        }
+        const btnZoomOut = controls.querySelector(".btn-zoom-out");
+        if (btnZoomOut) {
+            btnZoomOut.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.zoomOut();
+            }, { signal });
+        }
+        const btnZoomReset = controls.querySelector(".btn-zoom-reset");
+        if (btnZoomReset) {
+            btnZoomReset.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.resetZoom();
+            }, { signal });
+        }
+
+        const dropdown = controls.querySelector(".chart-options-dropdown");
+        if (dropdown) {
+            dropdown.addEventListener("show.bs.dropdown", () => {
                 this.isDropdownOpen = true;
-                this.$container.addClass("show-controls");
-            })
-            .on("hidden.bs.dropdown.chartOptions", () => {
+                this.container.classList.add("show-controls");
+            }, { signal });
+            dropdown.addEventListener("hidden.bs.dropdown", () => {
                 this.isDropdownOpen = false;
                 if (!this.isZoomed() && !this.isTableView) {
-                    this.$container.removeClass("show-controls");
+                    this.container.classList.remove("show-controls");
                     this.updateControls();
                 }
-            });
+            }, { signal });
+        }
 
         // Fallback only if Bootstrap JS is not available
         if (typeof bootstrap === "undefined" || !bootstrap.Dropdown) {
-            $controls.find(".btn-chart-options").off("click").on("click", (e) => {
-                e.stopPropagation();
-                $controls.find(".dropdown-menu").toggleClass("show");
-            });
+            const btnOptions = controls.querySelector(".btn-chart-options");
+            const menu = controls.querySelector(".dropdown-menu");
+            if (btnOptions && menu) {
+                btnOptions.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    menu.classList.toggle("show");
+                }, { signal });
+            }
         }
 
-        $controls.find(".option-view-table").off("click").on("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeDropdown();
-            this.toggleTableView();
-        });
-        $controls.find(".option-download-csv").off("click").on("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeDropdown();
-            this.downloadCsv();
-        });
-        $controls.find(".option-download-png").off("click").on("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeDropdown();
-            this.downloadPng();
-        });
+        const optViewTable = controls.querySelector(".option-view-table");
+        if (optViewTable) {
+            optViewTable.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closeDropdown();
+                this.toggleTableView();
+            }, { signal });
+        }
+        const optDownloadCsv = controls.querySelector(".option-download-csv");
+        if (optDownloadCsv) {
+            optDownloadCsv.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closeDropdown();
+                this.downloadCsv();
+            }, { signal });
+        }
+        const optDownloadPng = controls.querySelector(".option-download-png");
+        if (optDownloadPng) {
+            optDownloadPng.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closeDropdown();
+                this.downloadPng();
+            }, { signal });
+        }
 
-        return $controls;
+        return controls;
     }
 
     closeDropdown() {
-        const $controls = this.$container.find(".chart-zoom-controls");
-        const $btn = $controls.find(".btn-chart-options");
-        if ($btn.length && typeof bootstrap !== "undefined" && bootstrap.Dropdown) {
-            const instance = bootstrap.Dropdown.getInstance($btn[0]);
+        if (!this.container) return;
+        const controls = this.container.querySelector(".chart-zoom-controls");
+        if (!controls) return;
+        const btn = controls.querySelector(".btn-chart-options");
+        if (btn && typeof bootstrap !== "undefined" && bootstrap.Dropdown) {
+            const instance = bootstrap.Dropdown.getInstance(btn);
             if (instance) instance.hide();
         }
-        $controls.find(".dropdown-menu").removeClass("show");
+        const menu = controls.querySelector(".dropdown-menu");
+        if (menu) menu.classList.remove("show");
     }
 
-    getIndexFromClientX(clientX, $canvas) {
-        if (!this.chart || !this.chart.scales || !this.chart.scales.x || !this.chart.chartArea) {
+    getIndexFromClientX(clientX, canvas) {
+        if (!canvas || !this.chart || !this.chart.scales || !this.chart.scales.x || !this.chart.chartArea) {
             return null;
         }
-        const rect = $canvas[0].getBoundingClientRect();
+        const rect = canvas.getBoundingClientRect();
         const xOffset = clientX - rect.left;
         const chartArea = this.chart.chartArea;
         // Clamp to chartArea so tapping near y-axis or outer padding resolves to edge index
@@ -241,12 +281,13 @@ class DashboardChart {
         return null;
     }
 
-    bindInteractionEvents($canvas) {
-        $canvas.off(".chartZoom");
-        if (this.docEventNamespace) {
-            $(document).off(this.docEventNamespace);
+    bindInteractionEvents(canvas) {
+        if (!canvas || !this.container) return;
+        if (this.interactionAbortController) {
+            this.interactionAbortController.abort();
         }
-        this.docEventNamespace = "pointerdown.chartZoom_" + (this.eventId || "chart") + "_" + Math.random().toString(36).substring(2, 7);
+        this.interactionAbortController = new AbortController();
+        const signal = this.interactionAbortController.signal;
 
         let lastTapTime = 0;
         let lastTapX = 0;
@@ -255,20 +296,20 @@ class DashboardChart {
         let touchStartY = 0;
         let lastTouchZoomTime = 0;
 
-        $canvas.on("touchstart.chartZoom", (e) => {
-            const touch = e.originalEvent && e.originalEvent.touches ? e.originalEvent.touches[0] : null;
+        canvas.addEventListener("touchstart", (e) => {
+            const touch = e.touches ? e.touches[0] : null;
             if (touch) {
                 touchStartX = touch.clientX;
                 touchStartY = touch.clientY;
             }
-        });
+        }, { passive: true, signal });
 
-        $canvas.on("touchcancel.chartZoom", () => {
+        canvas.addEventListener("touchcancel", () => {
             lastTapTime = 0;
-        });
+        }, { passive: true, signal });
 
-        $canvas.on("touchend.chartZoom", (e) => {
-            const touch = e.originalEvent && e.originalEvent.changedTouches ? e.originalEvent.changedTouches[0] : null;
+        canvas.addEventListener("touchend", (e) => {
+            const touch = e.changedTouches ? e.changedTouches[0] : null;
             if (!touch) return;
 
             // If the finger moved significantly during touch, treat as scroll, not tap
@@ -283,7 +324,7 @@ class DashboardChart {
             const dist = Math.hypot(touch.clientX - lastTapX, touch.clientY - lastTapY);
 
             // Record selected point on tap
-            const tappedIndex = this.getIndexFromClientX(touch.clientX, $canvas);
+            const tappedIndex = this.getIndexFromClientX(touch.clientX, canvas);
             if (tappedIndex !== null) {
                 this.selectedXIndex = tappedIndex;
             }
@@ -296,7 +337,7 @@ class DashboardChart {
                 if (e.cancelable) {
                     e.preventDefault();
                 }
-                const index = (tappedIndex !== null) ? tappedIndex : this.getIndexFromClientX(touch.clientX, $canvas);
+                const index = (tappedIndex !== null) ? tappedIndex : this.getIndexFromClientX(touch.clientX, canvas);
                 if (index !== null) {
                     this.selectedXIndex = index;
                     this.zoomIn(index);
@@ -309,67 +350,65 @@ class DashboardChart {
             lastTapTime = now;
             lastTapX = touch.clientX;
             lastTapY = touch.clientY;
-        });
+        }, { passive: false, signal });
 
-        $canvas.on("click.chartZoom", (e) => {
-            const index = this.getIndexFromClientX(e.clientX, $canvas);
+        canvas.addEventListener("click", (e) => {
+            const index = this.getIndexFromClientX(e.clientX, canvas);
             if (index !== null) {
                 this.selectedXIndex = index;
             }
             this.showControls();
-        });
+        }, { signal });
 
-        $canvas.on("dblclick.chartZoom", (e) => {
+        canvas.addEventListener("dblclick", (e) => {
             // Prevent synthetic dblclick fired shortly after touchend double-tap
             if (Date.now() - lastTouchZoomTime < 600) {
                 return;
             }
-            const index = this.getIndexFromClientX(e.clientX, $canvas);
+            const index = this.getIndexFromClientX(e.clientX, canvas);
             if (index !== null) {
                 this.selectedXIndex = index;
                 this.zoomIn(index);
             }
-        });
+        }, { signal });
 
         // Hide controls on click outside when not zoomed
-        $(document).on(this.docEventNamespace, (e) => {
-            if (!this.$container.is(e.target) && this.$container.has(e.target).length === 0) {
+        document.addEventListener("pointerdown", (e) => {
+            if (this.container && !this.container.contains(e.target)) {
                 this.closeDropdown();
                 if (!this.isZoomed() && !this.isTableView && !this.isDropdownOpen) {
-                    this.$container.removeClass("show-controls");
+                    this.container.classList.remove("show-controls");
                     this.updateControls();
                 }
             }
-        });
+        }, { signal });
     }
 
     showControls() {
-        this.$container.addClass("show-controls");
+        if (!this.container) return;
+        this.container.classList.add("show-controls");
         this.updateControls();
     }
 
     updateControls() {
-        const $controls = this.$container.find(".chart-zoom-controls");
-        if (!$controls.length) return;
+        if (!this.container) return;
+        const controls = this.container.querySelector(".chart-zoom-controls");
+        if (!controls) return;
 
         // Hide chart zoom/options controls completely when in table view
         if (this.isTableView) {
-            $controls.hide();
+            controls.style.display = "none";
             return;
         }
 
         const zoomed = this.isZoomed();
-        const shouldShow = zoomed || this.isDropdownOpen || this.$container.hasClass("show-controls");
-        if (zoomed) {
-            this.$container.addClass("is-zoomed");
-        } else {
-            this.$container.removeClass("is-zoomed");
-        }
+        const shouldShow = zoomed || this.isDropdownOpen || this.container.classList.contains("show-controls");
+        this.container.classList.toggle("is-zoomed", zoomed);
 
         if (shouldShow) {
-            $controls.show();
+            controls.style.display = "inline-flex";
         } else {
-            $controls.hide();
+            controls.style.display = "";
         }
 
         if (this.chart && this.chart.data && this.chart.data.labels) {
@@ -379,36 +418,56 @@ class DashboardChart {
             const range = max - min;
             const minRange = Math.min(8, total - 1);
 
-            $controls.find(".btn-zoom-in").prop("disabled", range <= minRange);
-            $controls.find(".btn-zoom-out").prop("disabled", !zoomed);
-            $controls.find(".btn-zoom-reset").prop("disabled", !zoomed);
+            const btnZoomIn = controls.querySelector(".btn-zoom-in");
+            const btnZoomOut = controls.querySelector(".btn-zoom-out");
+            const btnZoomReset = controls.querySelector(".btn-zoom-reset");
+            if (btnZoomIn) btnZoomIn.disabled = (range <= minRange);
+            if (btnZoomOut) btnZoomOut.disabled = !zoomed;
+            if (btnZoomReset) btnZoomReset.disabled = !zoomed;
         }
     }
 
     toggleTableView() {
+        if (!this.container) return;
         this.isTableView = !this.isTableView;
         if (this.isTableView) {
-            this.$container.addClass("is-table-view");
+            this.container.classList.add("is-table-view");
             this.renderTable();
         } else {
-            this.$container.removeClass("is-table-view");
+            this.container.classList.remove("is-table-view");
         }
         this.updateControls();
     }
 
     renderTable() {
-        let $tableWrap = this.$container.find(".chart-table-wrap");
-        if (!$tableWrap.length) {
-            $tableWrap = $('<div class="chart-table-wrap"></div>').appendTo(this.$container);
+        if (!this.container) return;
+        if (this.tableAbortController) {
+            this.tableAbortController.abort();
+        }
+        this.tableAbortController = new AbortController();
+        const signal = this.tableAbortController.signal;
+
+        let tableWrap = this.container.querySelector(".chart-table-wrap");
+        if (!tableWrap) {
+            tableWrap = document.createElement("div");
+            tableWrap.className = "chart-table-wrap";
+            this.container.appendChild(tableWrap);
         }
 
         if (!this.chart || !this.chart.data || !this.chart.data.labels) {
-            $tableWrap.html('<button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button><div class="chart-table-body pt-3"><div class="text-muted p-2 text-center">No data available</div></div>');
-            $tableWrap.find(".btn-close-table").off("click").on("click", (e) => {
-                e.stopPropagation();
-                this.toggleTableView();
-            });
-            setTimeout(() => this.toggleTableView(), 2200);
+            tableWrap.innerHTML = '<button type="button" class="btn btn-close-table bi bi-x-lg" title="Close table view"></button><div class="chart-table-body pt-3"><div class="text-muted p-2 text-center">No data available</div></div>';
+            const closeBtn = tableWrap.querySelector(".btn-close-table");
+            if (closeBtn) {
+                closeBtn.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    this.toggleTableView();
+                }, { signal });
+            }
+            setTimeout(() => {
+                if (this.isTableView) {
+                    this.toggleTableView();
+                }
+            }, 2200);
             return;
         }
 
@@ -438,12 +497,15 @@ class DashboardChart {
             html += '<td></td></tr>';
         }
         html += '</tbody></table></div>';
-        $tableWrap.html(html);
+        tableWrap.innerHTML = html;
 
-        $tableWrap.find(".btn-close-table").off("click").on("click", (e) => {
-            e.stopPropagation();
-            this.toggleTableView();
-        });
+        const closeBtn = tableWrap.querySelector(".btn-close-table");
+        if (closeBtn) {
+            closeBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.toggleTableView();
+            }, { signal });
+        }
     }
 
     formatDateTime(labelStr) {
@@ -513,8 +575,8 @@ class DashboardChart {
     }
 
     downloadPng() {
-        if (!this.chart) return;
-        const canvas = this.$container.find("canvas")[0];
+        if (!this.chart || !this.container) return;
+        const canvas = this.container.querySelector("canvas");
         if (!canvas) return;
 
         const isDark = this.isDarkMode();
@@ -624,16 +686,19 @@ class DashboardChart {
             delete this.chart.options.scales.x.max;
             this.selectedXIndex = null;
             this.chart.update("none");
-            this.$container.removeClass("is-zoomed show-controls");
+            if (this.container) {
+                this.container.classList.remove("is-zoomed", "show-controls");
+            }
             this.updateControls();
         }
     }
 
     draw(dateUnit, labels, data1, data2) {
         this.destroy();
-        const $canvas = this.ensureCanvas();
+        const canvas = this.ensureCanvas();
+        if (!canvas) return;
         this.ensureControls();
-        this.bindInteractionEvents($canvas);
+        this.bindInteractionEvents(canvas);
 
         let dataLabel1;
         let borderColor1;
@@ -675,7 +740,7 @@ class DashboardChart {
         const theme = this.getThemeColors();
         this.observeThemeChange();
 
-        this.chart = new Chart($canvas[0], {
+        this.chart = new Chart(canvas, {
             type: chartType,
             plugins: [
                 {
@@ -1019,20 +1084,32 @@ class DashboardChart {
             this.themeObserver.disconnect();
             this.themeObserver = null;
         }
-        if (this.docEventNamespace) {
-            $(document).off(this.docEventNamespace);
-            this.docEventNamespace = null;
+        if (this.controlsAbortController) {
+            this.controlsAbortController.abort();
+            this.controlsAbortController = null;
+        }
+        if (this.interactionAbortController) {
+            this.interactionAbortController.abort();
+            this.interactionAbortController = null;
+        }
+        if (this.tableAbortController) {
+            this.tableAbortController.abort();
+            this.tableAbortController = null;
         }
         if (this.chart) {
-            const $canvas = this.$container.find("canvas");
-            $canvas.off(".chartZoom");
             this.chart.destroy();
             this.chart = null;
         }
         this.selectedXIndex = null;
         this.isTableView = false;
-        this.$container.removeClass("is-zoomed show-controls is-table-view");
-        this.$container.find(".chart-table-wrap").remove();
+        this.isDropdownOpen = false;
+        if (this.container) {
+            this.container.classList.remove("is-zoomed", "show-controls", "is-table-view");
+            const tableWrap = this.container.querySelector(".chart-table-wrap");
+            if (tableWrap) {
+                tableWrap.remove();
+            }
+        }
         this.updateControls();
     }
 }
