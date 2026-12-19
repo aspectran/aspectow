@@ -9,7 +9,7 @@
  * - Dynamic APIs, Commands, WebSockets, and Auth endpoints: Network-Only (never cached)
  */
 
-const CACHE_NAME = 'aspectow-console-v41';
+const CACHE_NAME = 'aspectow-console-v42';
 const NOTIF_IDB_NAME = 'aspectow-notification-db';
 const NOTIF_IDB_STORE = 'push-state';
 
@@ -22,7 +22,6 @@ const PRECACHE_URLS = [
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/img/aspectran-symbol.svg',
     'https://cdn.jsdelivr.net/gh/aspectran/aspectran-assets@main/assets/bootstrap@5.3.9/css/aspectran.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css',
-    'https://code.jquery.com/jquery-3.7.1.min.js',
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js',
     'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js',
     'https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js',
@@ -125,7 +124,6 @@ self.addEventListener('fetch', (event) => {
     // Strategy 1: External CDN assets -> Stale-While-Revalidate
     const isCdnAsset = (
         url.hostname.includes('jsdelivr.net') ||
-        url.hostname.includes('jquery.com') ||
         url.hostname.includes('googleapis.com') ||
         url.hostname.includes('gstatic.com')
     );

@@ -5159,7 +5159,7 @@ class DashboardViewer {
  * sparkline history charts, and metric detail popovers.
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-19
  */
 class MetricsViewer {
     constructor() {
@@ -6179,7 +6179,7 @@ class MetricsViewer {
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-19
  */
 class DashboardBuilder {
     constructor(options = {}) {

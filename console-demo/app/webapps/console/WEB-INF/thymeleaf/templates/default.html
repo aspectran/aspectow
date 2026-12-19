@@ -250,40 +250,42 @@
 
     <th:block layout:fragment="script"></th:block>
     <script>
-        $(function() {
-            const $sidebar = $('#sidebar');
-            const $overlay = $('#sidebar-overlay');
+        document.addEventListener('DOMContentLoaded', () => {
+            const sidebar = document.getElementById('sidebar');
+            const overlay = document.getElementById('sidebar-overlay');
             const STORAGE_KEY = 'aspectow.console.sidebar.collapsed';
             const isDesktop = () => window.innerWidth > 992;
 
             const toggleSidebar = () => {
                 if (isDesktop()) {
-                    const isCollapsed = $('html').toggleClass('sidebar-collapsed').hasClass('sidebar-collapsed');
-                    $('body').toggleClass('sidebar-collapsed', isCollapsed);
+                    const isCollapsed = document.documentElement.classList.toggle('sidebar-collapsed');
+                    document.body.classList.toggle('sidebar-collapsed', isCollapsed);
                     localStorage.setItem(STORAGE_KEY, isCollapsed ? 'true' : 'false');
                 } else {
-                    $sidebar.toggleClass('show');
-                    $overlay.toggleClass('show');
+                    if (sidebar) sidebar.classList.toggle('show');
+                    if (overlay) overlay.classList.toggle('show');
                 }
             };
 
-            $('#sidebar-toggle').on('click', toggleSidebar);
-            $('#sidebar-close, #sidebar-overlay').on('click', function() {
-                $sidebar.removeClass('show');
-                $overlay.removeClass('show');
+            const sidebarToggle = document.getElementById('sidebar-toggle');
+            if (sidebarToggle) {
+                sidebarToggle.addEventListener('click', toggleSidebar);
+            }
+            const closeMobileSidebar = () => {
+                if (sidebar) sidebar.classList.remove('show');
+                if (overlay) overlay.classList.remove('show');
+            };
+            document.querySelectorAll('#sidebar-close, #sidebar-overlay').forEach(el => {
+                el.addEventListener('click', closeMobileSidebar);
             });
 
             // Sidebar Edge Handle (tap to open) & swipe left on sidebar to close
             const edgeHandle = document.getElementById('sidebar-edge-handle');
             const openMobileSidebar = () => {
                 if (!isDesktop()) {
-                    $sidebar.addClass('show');
-                    $overlay.addClass('show');
+                    if (sidebar) sidebar.classList.add('show');
+                    if (overlay) overlay.classList.add('show');
                 }
-            };
-            const closeMobileSidebar = () => {
-                $sidebar.removeClass('show');
-                $overlay.removeClass('show');
             };
             if (edgeHandle) {
                 edgeHandle.addEventListener('click', openMobileSidebar);
@@ -291,17 +293,16 @@
 
             window.addEventListener('pagehide', closeMobileSidebar);
 
-            const sidebarEl = $sidebar[0];
-            if (sidebarEl) {
+            if (sidebar) {
                 let sidebarStartX = 0;
                 let sidebarStartY = 0;
-                sidebarEl.addEventListener('touchstart', (e) => {
+                sidebar.addEventListener('touchstart', (e) => {
                     if (e.touches.length !== 1) return;
                     sidebarStartX = e.touches[0].clientX;
                     sidebarStartY = e.touches[0].clientY;
                 }, { passive: true });
-                sidebarEl.addEventListener('touchend', (e) => {
-                    if (!$sidebar.hasClass('show') || isDesktop() || e.changedTouches.length !== 1) return;
+                sidebar.addEventListener('touchend', (e) => {
+                    if (!sidebar.classList.contains('show') || isDesktop() || e.changedTouches.length !== 1) return;
                     const dx = e.changedTouches[0].clientX - sidebarStartX;
                     const dy = e.changedTouches[0].clientY - sidebarStartY;
                     if (dx < -50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
@@ -312,26 +313,35 @@
 
             // PWA Install prompt handling
             let deferredInstallPrompt = null;
-            const $pwaInstallBtn = $('#pwa-install-btn');
+            const pwaInstallBtn = document.getElementById('pwa-install-btn');
 
             window.addEventListener('beforeinstallprompt', function(e) {
                 e.preventDefault();
                 deferredInstallPrompt = e;
-                $pwaInstallBtn.removeClass('d-none').addClass('d-inline-flex');
+                if (pwaInstallBtn) {
+                    pwaInstallBtn.classList.remove('d-none');
+                    pwaInstallBtn.classList.add('d-inline-flex');
+                }
             });
 
-            $pwaInstallBtn.on('click', async function() {
-                if (!deferredInstallPrompt) return;
-                deferredInstallPrompt.prompt();
-                const { outcome } = await deferredInstallPrompt.userChoice;
-                if (outcome === 'accepted') {
-                    $pwaInstallBtn.addClass('d-none').removeClass('d-inline-flex');
-                }
-                deferredInstallPrompt = null;
-            });
+            if (pwaInstallBtn) {
+                pwaInstallBtn.addEventListener('click', async function() {
+                    if (!deferredInstallPrompt) return;
+                    deferredInstallPrompt.prompt();
+                    const { outcome } = await deferredInstallPrompt.userChoice;
+                    if (outcome === 'accepted') {
+                        pwaInstallBtn.classList.add('d-none');
+                        pwaInstallBtn.classList.remove('d-inline-flex');
+                    }
+                    deferredInstallPrompt = null;
+                });
+            }
 
             window.addEventListener('appinstalled', function() {
-                $pwaInstallBtn.addClass('d-none').removeClass('d-inline-flex');
+                if (pwaInstallBtn) {
+                    pwaInstallBtn.classList.add('d-none');
+                    pwaInstallBtn.classList.remove('d-inline-flex');
+                }
                 deferredInstallPrompt = null;
             });
         });

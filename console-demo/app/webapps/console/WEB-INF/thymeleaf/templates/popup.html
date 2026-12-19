@@ -36,16 +36,19 @@
     <th:block layout:fragment="script"></th:block>
     <th:block th:replace="~{templates/fragments/base-head :: smart-header-script('#popup-header', 'body.modal-open')}"></th:block>
     <script th:inline="javascript">
-        $(function() {
-            $('#popup-header .aspectran-symbol').on('click', function(e) {
-                e.preventDefault();
-                if ((!window.opener || window.opener.closed) && isPwaOrMobile()) {
-                    try {
-                        sessionStorage.removeItem('console_parent_stack');
-                    } catch (err) {}
-                    window.location.href = [[@{/}]];
-                }
-            });
+        document.addEventListener('DOMContentLoaded', () => {
+            const symbol = document.querySelector('#popup-header .aspectran-symbol');
+            if (symbol) {
+                symbol.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    if ((!window.opener || window.opener.closed) && isPwaOrMobile()) {
+                        try {
+                            sessionStorage.removeItem('console_parent_stack');
+                        } catch (err) {}
+                        window.location.href = [[@{/}]];
+                    }
+                });
+            }
         });
     </script>
     <script type="module">
