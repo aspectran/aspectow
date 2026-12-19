@@ -19,7 +19,7 @@
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-19
  */
 class DashboardBuilder {
     constructor(options = {}) {
@@ -645,6 +645,41 @@ class DashboardBuilder {
         return (nodesInGroup.length <= 4);
     }
 
+    getGroupMetricsBars(groupId = this.currentGroupId) {
+        const result = [];
+        const bars = document.querySelectorAll('.node.metrics-bar[data-has-metrics="true"]');
+        for (let i = 0; i < bars.length; i++) {
+            const bar = bars[i];
+            const nodeIdx = Number(bar.dataset.nodeIndex);
+            const node = this.nodes[nodeIdx];
+            if (node && node.group === groupId) {
+                result.push(bar);
+            }
+        }
+        return result;
+    }
+
+    areAllMetricsChartsExpanded(groupId = this.currentGroupId) {
+        if (!this.isMetricsExpanded(groupId)) {
+            return false;
+        }
+        const bars = this.getGroupMetricsBars(groupId);
+        if (bars.length === 0) {
+            return false;
+        }
+        return bars.every(bar => this.metricsViewer.isBarExpanded(bar));
+    }
+
+    updateMetricsChartsToggleState(groupId = this.currentGroupId) {
+        const allExpanded = this.areAllMetricsChartsExpanded(groupId);
+        const toggles = document.querySelectorAll(".metrics-options .metrics-charts-toggle");
+        for (let i = 0; i < toggles.length; i++) {
+            toggles[i].classList.toggle("on", allExpanded);
+            toggles[i].setAttribute("title", allExpanded ? "Collapse all metric charts" : "Expand all metric charts");
+            toggles[i].setAttribute("aria-expanded", allExpanded ? "true" : "false");
+        }
+    }
+
     updateMetricsVisibility(appId) {
         if (!appId) {
             const activeApp = this.apps.find(a => a.active);
@@ -665,17 +700,14 @@ class DashboardBuilder {
             }
             this.hideAll(".node.metrics-bar");
             if (isExpanded) {
-                const bars = document.querySelectorAll('.node.metrics-bar[data-has-metrics="true"]');
+                const bars = this.getGroupMetricsBars(groupId);
                 for (let i = 0; i < bars.length; i++) {
                     const bar = bars[i];
-                    const nodeIdx = Number(bar.dataset.nodeIndex);
-                    const node = this.nodes[nodeIdx];
-                    if (node && node.group === groupId) {
-                        this.showEl(bar);
-                        this.hideAll(".app-metrics", bar);
-                    }
+                    this.showEl(bar);
+                    this.hideAll(".app-metrics", bar);
                 }
             }
+            this.updateMetricsChartsToggleState(groupId);
         } else {
             this.hideAll(".metrics-options");
             this.hideAll(".node.metrics-bar");
@@ -1034,6 +1066,21 @@ class DashboardBuilder {
             this.metricsExpandedByGroup[groupId] = !currentExpanded;
             this.updateMetricsVisibility();
         });
+        onAll(".metrics-options .metrics-charts-toggle", "click", () => {
+            const groupId = this.currentGroupId;
+            const bars = this.getGroupMetricsBars(groupId);
+            if (!bars.length) return;
+            if (this.areAllMetricsChartsExpanded(groupId)) {
+                this.metricsViewer.collapseAllBarCharts(bars);
+            } else {
+                if (!this.isMetricsExpanded(groupId)) {
+                    this.metricsExpandedByGroup[groupId] = true;
+                    this.updateMetricsVisibility();
+                }
+                this.metricsViewer.expandAllBarCharts(bars);
+            }
+            this.updateMetricsChartsToggleState(groupId);
+        });
         onAll(".speed-options .btn", "click", (e) => {
             const btn = e.currentTarget;
             const faster = !btn.classList.contains("on");
@@ -1080,6 +1127,7 @@ class DashboardBuilder {
                 const barEl = toggleChartsBtn.closest(".node.metrics-bar");
                 if (barEl) {
                     this.metricsViewer.toggleBarCharts(barEl);
+                    this.updateMetricsChartsToggleState();
                 }
                 return;
             }

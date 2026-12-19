@@ -200,6 +200,7 @@ export function mount(container, routeContext) {
                         <div class="options d-flex align-items-center gap-1">
                             <div class="metrics-options btn-group" title="Toggle metrics in Group View">
                                 <a class="btn metrics-toggle" title="Toggle metrics"><i class="bi bi-speedometer2"></i></a>
+                                <a class="btn metrics-charts-toggle" title="Expand all metric charts" aria-expanded="false"><i class="bi bi-graph-up"></i></a>
                             </div>
                         </div>
                     </div>

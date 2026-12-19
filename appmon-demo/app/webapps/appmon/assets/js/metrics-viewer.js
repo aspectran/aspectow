@@ -20,7 +20,7 @@
  * sparkline history charts, and metric detail popovers.
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-19
  */
 class MetricsViewer {
     constructor() {
@@ -586,6 +586,31 @@ class MetricsViewer {
             this.collapseBarCharts(el);
         } else {
             this.expandBarCharts(el);
+        }
+    }
+
+    isBarExpanded(barEl) {
+        const el = this.unwrapElement(barEl);
+        return !!(el && this.expandedBars.has(el));
+    }
+
+    expandAllBarCharts(barEls) {
+        if (!barEls) return;
+        for (let i = 0; i < barEls.length; i++) {
+            const el = this.unwrapElement(barEls[i]);
+            if (el && !this.expandedBars.has(el)) {
+                this.expandBarCharts(el);
+            }
+        }
+    }
+
+    collapseAllBarCharts(barEls) {
+        if (!barEls) return;
+        for (let i = 0; i < barEls.length; i++) {
+            const el = this.unwrapElement(barEls[i]);
+            if (el && this.expandedBars.has(el)) {
+                this.collapseBarCharts(el);
+            }
         }
     }
 
