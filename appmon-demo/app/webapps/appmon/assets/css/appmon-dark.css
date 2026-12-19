@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-19
  */
 
 [data-bs-theme=dark] {
@@ -72,33 +72,22 @@
         border-top-color: #353b3e;
     }
 
-    .metric-popover,
-    .metric-detail-card {
-        background: #1e293b;
-        border-color: #334155;
-        color: #e2e8f0;
-    }
-    .metric-detail-card.is-app-metric {
-        background: #162334;
-        border-color: #294566;
-    }
-    .metric-detail-card.is-app-metric .popover-stats {
-        border-top-color: #243b55;
-    }
-    .metric-detail-card.is-app-metric .popover-details span {
-        background: #233750;
-    }
-    .metric-detail-card.is-app-metric .metric-scope-badge {
-        background: #1e3a5f;
-        color: #7dd3fc;
-    }
     .metric-popover {
+        border-color: #243a54;
+        color: #e2e8f0;
+        background: #162334;
         box-shadow: 0 10px 25px -5px rgba(0, 0, 0, .5), 0 8px 10px -6px rgba(0, 0, 0, .3);
     }
     .metric-popover .popover-arrow {
-        background: #1e293b;
-        border-left-color: #334155;
-        border-top-color: #334155;
+        background: #162334;
+        border-left-color: #243a54;
+        border-top-color: #243a54;
+    }
+    .metric-detail-card {
+        border-color: #294566;
+        color: #e2e8f0;
+        background: #181e23;
+        box-shadow: 0 0 3px rgb(35, 48, 59);
     }
     :is(.metric-popover, .metric-detail-card) .popover-title {
         color: #f8fafc;
@@ -107,7 +96,7 @@
         color: #38bdf8;
     }
     .metric-detail-card .metric-scope-badge {
-        background: #334155;
+        background: #2e435e;
         color: #cbd5e1;
     }
     .metric-popover .btn-close-popover {
@@ -117,7 +106,7 @@
         color: #cbd5e1;
     }
     :is(.metric-popover, .metric-detail-card) .popover-chart-wrap {
-        background: #0f172a;
+        background: #111317;
     }
     :is(.metric-popover, .metric-detail-card) .popover-stats {
         border-top-color: #334155;
@@ -132,14 +121,11 @@
         color: #94a3b8;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details span {
-        background: #334155;
+        background: #2e435e;
         color: #e2e8f0;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details strong {
-        color: #f8fafc;
-    }
-    .instance.metrics-bar {
-        background-color: #2a2f33;
+        color: #bbc1d2;
     }
 
     .control-bar {
