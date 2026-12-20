@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-19
+ * @last-modified 2026-12-20
  */
 
 [data-bs-theme=dark] {
@@ -118,11 +118,10 @@
         color: #f1f5f9;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details {
-        color: #94a3b8;
+        color: #e2e8f0;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details span {
         background: #2e435e;
-        color: #e2e8f0;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details strong {
         color: #bbc1d2;

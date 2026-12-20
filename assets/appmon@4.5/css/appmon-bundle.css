@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-19
+ * @last-modified 2026-12-20
  */
 
 /* For console-integrated & standalone page-content */
@@ -417,19 +417,19 @@
 :is(.metric-popover, .metric-detail-card) .popover-details {
     margin-top: 6px;
     font-size: 11px;
-    color: #64748b;
+    color: #334155;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     line-height: 1.4;
 }
 :is(.metric-popover, .metric-detail-card) .popover-details span {
-    background: #bbe4f9;
+    background: #b0ddfa;
     padding: 1px 6px;
     border-radius: 4px;
 }
 :is(.metric-popover, .metric-detail-card) .popover-details strong {
-    color: #334155;
+    color: #64748b;
     margin-right: 3px;
 }
 
@@ -1448,7 +1448,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-19
+ * @last-modified 2026-12-20
  */
 
 [data-bs-theme=dark] {
@@ -1550,11 +1550,10 @@
         color: #f1f5f9;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details {
-        color: #94a3b8;
+        color: #e2e8f0;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details span {
         background: #2e435e;
-        color: #e2e8f0;
     }
     :is(.metric-popover, .metric-detail-card) .popover-details strong {
         color: #bbc1d2;
