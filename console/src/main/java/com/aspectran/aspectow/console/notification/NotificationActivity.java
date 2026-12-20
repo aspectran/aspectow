@@ -50,7 +50,9 @@ import java.util.Map;
 public class NotificationActivity {
 
     private final NotificationService notificationService;
+
     private final WebPushManager webPushManager;
+
     private SystemSettingService systemSettingService;
 
     @Autowired(required = false)

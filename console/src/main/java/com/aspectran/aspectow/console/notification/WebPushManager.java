@@ -20,6 +20,8 @@ import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.VapidKey;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Initialize;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionDefinition;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -80,23 +82,35 @@ public class WebPushManager extends NotificationSupport {
     private static final int RECORD_SIZE = 4096;
 
     private final SecureRandom secureRandom = new SecureRandom();
+
     private final HttpClient httpClient;
+
+    @Nullable
     private final NotificationMapper notificationMapper;
+
+    @Nullable
+    private final SqlSessionTransactionTemplate txTemplate;
 
     private KeyPair vapidKeyPair;
     private String vapidPublicKeyBase64;
 
+    public WebPushManager() {
+        this(null, null);
+    }
+
+    public WebPushManager(@Nullable NotificationMapper notificationMapper) {
+        this(notificationMapper, null);
+    }
+
     @Autowired(required = false)
-    public WebPushManager(NotificationMapper notificationMapper) {
+    public WebPushManager(@Nullable NotificationMapper notificationMapper,
+                          @Nullable SqlSessionTransactionTemplate txTemplate) {
         this.notificationMapper = notificationMapper;
+        this.txTemplate = txTemplate;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_2)
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
-    }
-
-    public WebPushManager() {
-        this(null);
     }
 
     public String getVapidSubject() {
@@ -118,7 +132,9 @@ public class WebPushManager extends NotificationSupport {
             // 1. Try to load cluster-wide VAPID key from Database first
             if (notificationMapper != null) {
                 try {
-                    VapidKey dbKey = instantActivity(notificationMapper::getVapidKey);
+                    VapidKey dbKey = executeTransaction(
+                            txTemplate, TransactionDefinition.readOnly(), this::executeInActivity,
+                            notificationMapper::getVapidKey);
                     if (dbKey != null && dbKey.getPublicKey() != null && dbKey.getPrivateKey() != null) {
                         setVapidKeys(dbKey.getPublicKey(), dbKey.getPrivateKey());
                         logger.info("Loaded cluster-wide VAPID key pair from database. Public key: {}", vapidPublicKeyBase64);
@@ -191,27 +207,28 @@ public class WebPushManager extends NotificationSupport {
             return;
         }
         try {
-            instantActivity(() -> {
-                VapidKey existing = notificationMapper.getVapidKey();
-                if (existing == null) {
-                    VapidKey vk = new VapidKey();
-                    vk.setKeyId(1);
-                    vk.setPublicKey(pub);
-                    vk.setPrivateKey(priv);
-                    vk.setCreatedAt(Instant.now());
-                    try {
-                        notificationMapper.insertVapidKey(vk);
-                        logger.info("Stored cluster-wide VAPID key pair in database successfully.");
-                    } catch (Exception ex) {
-                        // In case another node inserted concurrently, load it
-                        VapidKey concurrentKey = notificationMapper.getVapidKey();
-                        if (concurrentKey != null) {
-                            setVapidKeys(concurrentKey.getPublicKey(), concurrentKey.getPrivateKey());
+            executeTransactionWithoutResult(
+                    txTemplate, TransactionDefinition.requiresNew(), this::executeInActivity,
+                    () -> {
+                        VapidKey existing = notificationMapper.getVapidKey();
+                        if (existing == null) {
+                            VapidKey vk = new VapidKey();
+                            vk.setKeyId(1);
+                            vk.setPublicKey(pub);
+                            vk.setPrivateKey(priv);
+                            vk.setCreatedAt(Instant.now());
+                            try {
+                                notificationMapper.insertVapidKey(vk);
+                                logger.info("Stored cluster-wide VAPID key pair in database successfully.");
+                            } catch (Exception ex) {
+                                // In case another node inserted concurrently, load it
+                                VapidKey concurrentKey = notificationMapper.getVapidKey();
+                                if (concurrentKey != null) {
+                                    setVapidKeys(concurrentKey.getPublicKey(), concurrentKey.getPrivateKey());
+                                }
+                            }
                         }
-                    }
-                }
-                return null;
-            });
+                    });
         } catch (Exception e) {
             logger.warn("Failed to sync VAPID key to database: {}", e.getMessage());
         }
@@ -282,20 +299,21 @@ public class WebPushManager extends NotificationSupport {
 
         // Update database
         if (notificationMapper != null) {
-            executeInActivity(() -> {
-                VapidKey vk = new VapidKey();
-                vk.setKeyId(1);
-                vk.setPublicKey(newPublicKeyBase64);
-                vk.setPrivateKey(newPrivateKeyBase64);
-                vk.setCreatedAt(Instant.now());
-                int updated = notificationMapper.updateVapidKey(vk);
-                if (updated == 0) {
-                    notificationMapper.insertVapidKey(vk);
-                }
-                // Clear all invalidated device subscriptions
-                notificationMapper.deleteAllPushSubscriptions();
-                return null;
-            });
+            executeTransactionWithoutResult(
+                    txTemplate, TransactionDefinition.requiresNew(), this::executeInActivity,
+                    () -> {
+                        VapidKey vk = new VapidKey();
+                        vk.setKeyId(1);
+                        vk.setPublicKey(newPublicKeyBase64);
+                        vk.setPrivateKey(newPrivateKeyBase64);
+                        vk.setCreatedAt(Instant.now());
+                        int updated = notificationMapper.updateVapidKey(vk);
+                        if (updated == 0) {
+                            notificationMapper.insertVapidKey(vk);
+                        }
+                        // Clear all invalidated device subscriptions
+                        notificationMapper.deleteAllPushSubscriptions();
+                    });
         }
 
         // Update local file backup
@@ -330,7 +348,9 @@ public class WebPushManager extends NotificationSupport {
     public VapidKey getVapidKeyEntity() {
         if (notificationMapper != null) {
             try {
-                VapidKey dbKey = executeInActivity(notificationMapper::getVapidKey);
+                VapidKey dbKey = executeTransaction(
+                        txTemplate, TransactionDefinition.readOnly(), this::executeInActivity,
+                        notificationMapper::getVapidKey);
                 if (dbKey != null) {
                     return dbKey;
                 }

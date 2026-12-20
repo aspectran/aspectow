@@ -18,12 +18,16 @@ package com.aspectran.aspectow.console.build.audit;
 import com.aspectran.aspectow.console.build.manager.BuildExecutionInfo;
 import com.aspectran.aspectow.console.build.manager.LocalScriptRunner;
 import com.aspectran.aspectow.console.notification.NotificationService;
-import com.aspectran.core.activity.InstantActivitySupport;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Bean;
 import com.aspectran.core.component.bean.annotation.Component;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionCallback;
+import com.aspectran.mybatis.tx.TransactionDefinition;
+import com.aspectran.utils.Assert;
 import com.aspectran.utils.StringUtils;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,28 +54,42 @@ import java.util.zip.GZIPOutputStream;
 /**
  * BuildAuditService handles compliance audit record persistence, GZIP log compression,
  * SHA-256 integrity verification, and audit report generation.
- * Extends InstantActivitySupport to ensure transactional context (consoleTxAspect)
- * is present even when invoked from background virtual threads or event callbacks.
+ * Uses {@link SqlSessionTransactionTemplate} to manage explicit transaction boundaries
+ * when invoked from background virtual threads, event callbacks, or web activities.
  *
  * <p>Created: 2026-08-18</p>
  */
 @Component
 @Bean(id = "buildAuditService")
-public class BuildAuditService extends InstantActivitySupport {
+public class BuildAuditService {
 
     private static final Logger logger = LoggerFactory.getLogger(BuildAuditService.class);
 
     private final BuildHistoryMapper buildHistoryMapper;
 
+    @Nullable
+    private final SqlSessionTransactionTemplate txTemplate;
+
     private NotificationService notificationService;
+
+    /**
+     * Constructs a new BuildAuditService without a transaction template (for unit tests).
+     * @param buildHistoryMapper the MyBatis mapper for build history and logs
+     */
+    public BuildAuditService(BuildHistoryMapper buildHistoryMapper) {
+        this(buildHistoryMapper, null);
+    }
 
     /**
      * Constructs a new BuildAuditService.
      * @param buildHistoryMapper the MyBatis mapper for build history and logs
+     * @param txTemplate the transaction template for managing MyBatis transaction boundaries
      */
     @Autowired
-    public BuildAuditService(BuildHistoryMapper buildHistoryMapper) {
+    public BuildAuditService(BuildHistoryMapper buildHistoryMapper,
+                             @Nullable SqlSessionTransactionTemplate txTemplate) {
         this.buildHistoryMapper = buildHistoryMapper;
+        this.txTemplate = txTemplate;
     }
 
     @Autowired(required = false)
@@ -86,7 +104,7 @@ public class BuildAuditService extends InstantActivitySupport {
      * @return the created BuildHistory entity
      */
     public BuildHistory startAudit(@NonNull BuildExecutionInfo info, String requester) {
-        return executeInActivity(() -> {
+        return requireTxTemplate().execute(TransactionDefinition.requiresNew(), status -> {
             BuildHistory history = null;
             if (StringUtils.hasText(info.getExecutionId()) && StringUtils.hasText(info.getTargetNodeId())) {
                 history = buildHistoryMapper.getBuildHistoryByExecutionIdAndNodeId(info.getExecutionId(), info.getTargetNodeId());
@@ -146,8 +164,29 @@ public class BuildAuditService extends InstantActivitySupport {
      * @param logLines the list of captured console output lines
      */
     public void completeAudit(@NonNull BuildExecutionInfo info, List<String> logLines) {
+        // Prepare and compress log payload before opening the DB transaction
+        String rawLogContent = (logLines != null && !logLines.isEmpty()) ? String.join("\n", logLines) : "";
+        int lineCount = (logLines != null ? logLines.size() : 0);
+        long byteSize = rawLogContent.getBytes(StandardCharsets.UTF_8).length;
+
+        String storedLogContent;
+        String compressedYn;
         try {
-            executeInActivity(() -> {
+            if (byteSize > 1024) {
+                storedLogContent = compressGzip(rawLogContent);
+                compressedYn = "Y";
+            } else {
+                storedLogContent = rawLogContent;
+                compressedYn = "N";
+            }
+        } catch (Exception e) {
+            logger.error("Failed to compress build audit log for execution [{}]", info.getExecutionId(), e);
+            return;
+        }
+
+        BuildHistory completedHistory = null;
+        try {
+            completedHistory = requireTxTemplate().execute(TransactionDefinition.requiresNew(), status -> {
                 BuildHistory history;
                 if (info.getTargetNodeId() != null) {
                     history = buildHistoryMapper.getBuildHistoryByExecutionIdAndNodeId(info.getExecutionId(), info.getTargetNodeId());
@@ -180,22 +219,6 @@ public class BuildAuditService extends InstantActivitySupport {
                 history.setGitCommitMsg(info.getGitCommitMsg());
                 history.setErrorSummary(info.getErrorSummary());
 
-                // Build log payload
-                String rawLogContent = (logLines != null && !logLines.isEmpty()) ? String.join("\n", logLines) : "";
-                int lineCount = logLines != null ? logLines.size() : 0;
-                long byteSize = rawLogContent.getBytes(StandardCharsets.UTF_8).length;
-
-                // Compress logs using GZIP + Base64
-                String storedLogContent;
-                String compressedYn;
-                if (byteSize > 1024) {
-                    storedLogContent = compressGzip(rawLogContent);
-                    compressedYn = "Y";
-                } else {
-                    storedLogContent = rawLogContent;
-                    compressedYn = "N";
-                }
-
                 // Calculate SHA-256 integrity hash
                 String integrityHash = calculateIntegrityHash(history, rawLogContent);
                 history.setIntegrityHash(integrityHash);
@@ -223,33 +246,35 @@ public class BuildAuditService extends InstantActivitySupport {
 
                 logger.info("Build audit record completed: historyId={}, executionId={}, status={}, lines={}, integrityHash={}",
                         history.getHistoryId(), history.getExecutionId(), history.getStatus(), lineCount, integrityHash);
-
-                if (notificationService != null && !LocalScriptRunner.isRestartScript(history.getScriptName())) {
-                    try {
-                        boolean isSuccess = "SUCCESS".equalsIgnoreCase(history.getStatus())
-                                || (info.getExitCode() != null && info.getExitCode() == 0);
-                        String severity = isSuccess ? "INFO" : "CRITICAL";
-                        String title = isSuccess ? "Build Succeeded" : "Build Failed";
-                        String scriptName = StringUtils.hasText(history.getScriptName()) ? history.getScriptName() : "build";
-                        String branch = history.getGitBranch();
-                        String branchPart = StringUtils.hasText(branch) ? " on branch '" + branch + "'" : "";
-                        String msg;
-                        if (isSuccess) {
-                            msg = "Build script '" + scriptName + "'" + branchPart + " completed successfully.";
-                        } else {
-                            String err = history.getErrorSummary();
-                            msg = "Build script '" + scriptName + "'" + branchPart + " failed" +
-                                    (StringUtils.hasText(err) ? ": " + err : ".");
-                        }
-                        notificationService.dispatchNotification("BUILD", severity, title, msg, "/cluster/build/");
-                    } catch (Exception ex) {
-                        logger.warn("Failed to dispatch build notification: {}", ex.getMessage());
-                    }
-                }
-                return null;
+                return history;
             });
         } catch (Exception e) {
             logger.error("Failed to complete build audit record for execution [{}]", info.getExecutionId(), e);
+        }
+
+        // Dispatch notification after the DB transaction has committed and released its connection
+        if (completedHistory != null && notificationService != null &&
+                !LocalScriptRunner.isRestartScript(completedHistory.getScriptName())) {
+            try {
+                boolean isSuccess = "SUCCESS".equalsIgnoreCase(completedHistory.getStatus())
+                        || (info.getExitCode() != null && info.getExitCode() == 0);
+                String severity = isSuccess ? "INFO" : "CRITICAL";
+                String title = isSuccess ? "Build Succeeded" : "Build Failed";
+                String scriptName = StringUtils.hasText(completedHistory.getScriptName()) ? completedHistory.getScriptName() : "build";
+                String branch = completedHistory.getGitBranch();
+                String branchPart = StringUtils.hasText(branch) ? " on branch '" + branch + "'" : "";
+                String msg;
+                if (isSuccess) {
+                    msg = "Build script '" + scriptName + "'" + branchPart + " completed successfully.";
+                } else {
+                    String err = completedHistory.getErrorSummary();
+                    msg = "Build script '" + scriptName + "'" + branchPart + " failed" +
+                            (StringUtils.hasText(err) ? ": " + err : ".");
+                }
+                notificationService.dispatchNotification("BUILD", severity, title, msg, "/cluster/build/");
+            } catch (Exception ex) {
+                logger.warn("Failed to dispatch build notification: {}", ex.getMessage());
+            }
         }
     }
 
@@ -259,7 +284,7 @@ public class BuildAuditService extends InstantActivitySupport {
      */
     public void updateStatus(@NonNull BuildExecutionInfo info) {
         try {
-            executeInActivity(() -> {
+            requireTxTemplate().executeWithoutResult(TransactionDefinition.requiresNew(), status -> {
                 BuildHistory history;
                 if (info.getTargetNodeId() != null) {
                     history = buildHistoryMapper.getBuildHistoryByExecutionIdAndNodeId(info.getExecutionId(), info.getTargetNodeId());
@@ -278,7 +303,6 @@ public class BuildAuditService extends InstantActivitySupport {
                     }
                     buildHistoryMapper.updateBuildHistory(history);
                 }
-                return null;
             });
         } catch (Exception e) {
             logger.trace("Failed to update build audit status for execution [{}]", info.getExecutionId(), e);
@@ -291,7 +315,7 @@ public class BuildAuditService extends InstantActivitySupport {
      * @return true if valid and unmodified; false otherwise
      */
     public boolean verifyIntegrity(Long historyId) {
-        return executeInActivity(() -> {
+        return Boolean.TRUE.equals(executeReadOnly(status -> {
             BuildHistory history = buildHistoryMapper.getBuildHistoryById(historyId);
             if (history == null || StringUtils.isEmpty(history.getIntegrityHash())) {
                 return false;
@@ -308,7 +332,7 @@ public class BuildAuditService extends InstantActivitySupport {
                         historyId, history.getIntegrityHash());
             }
             return verified;
-        });
+        }));
     }
 
     /**
@@ -320,7 +344,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (query == null) {
             return Collections.emptyList();
         }
-        return executeInActivity(() -> buildHistoryMapper.searchBuildHistory(query));
+        return executeReadOnly(status -> buildHistoryMapper.searchBuildHistory(query));
     }
 
     /**
@@ -330,9 +354,10 @@ public class BuildAuditService extends InstantActivitySupport {
      */
     public long countHistory(BuildAuditQuery query) {
         if (query == null) {
-            return 0;
+            return 0L;
         }
-        return executeInActivity(() -> buildHistoryMapper.countBuildHistory(query));
+        Long count = executeReadOnly(status -> buildHistoryMapper.countBuildHistory(query));
+        return (count != null ? count : 0L);
     }
 
     /**
@@ -341,7 +366,7 @@ public class BuildAuditService extends InstantActivitySupport {
      * @return the build history entity
      */
     public BuildHistory getHistoryDetail(Long historyId) {
-        return executeInActivity(() -> buildHistoryMapper.getBuildHistoryById(historyId));
+        return executeReadOnly(status -> buildHistoryMapper.getBuildHistoryById(historyId));
     }
 
     /**
@@ -353,7 +378,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (StringUtils.isEmpty(targetNodeId)) {
             return null;
         }
-        return executeInActivity(() -> buildHistoryMapper.getLatestBuildHistoryByNodeId(targetNodeId));
+        return executeReadOnly(status -> buildHistoryMapper.getLatestBuildHistoryByNodeId(targetNodeId));
     }
 
     /**
@@ -365,7 +390,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (targetNodeIds == null || targetNodeIds.isEmpty()) {
             return Collections.emptyList();
         }
-        return executeInActivity(() -> buildHistoryMapper.getLatestBuildHistories(targetNodeIds));
+        return executeReadOnly(status -> buildHistoryMapper.getLatestBuildHistories(targetNodeIds));
     }
 
     /**
@@ -378,7 +403,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (StringUtils.isEmpty(executionId)) {
             return null;
         }
-        return executeInActivity(() -> buildHistoryMapper.getBuildHistoryByExecutionIdAndNodeId(executionId, targetNodeId));
+        return executeReadOnly(status -> buildHistoryMapper.getBuildHistoryByExecutionIdAndNodeId(executionId, targetNodeId));
     }
 
     /**
@@ -390,7 +415,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (StringUtils.isEmpty(executionId)) {
             return null;
         }
-        return executeInActivity(() -> buildHistoryMapper.getBuildHistoryByExecutionId(executionId));
+        return executeReadOnly(status -> buildHistoryMapper.getBuildHistoryByExecutionId(executionId));
     }
 
     /**
@@ -402,7 +427,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (StringUtils.isEmpty(executionId)) {
             return Collections.emptyList();
         }
-        return executeInActivity(() -> buildHistoryMapper.getBuildHistoriesByExecutionId(executionId));
+        return executeReadOnly(status -> buildHistoryMapper.getBuildHistoriesByExecutionId(executionId));
     }
 
     /**
@@ -414,7 +439,7 @@ public class BuildAuditService extends InstantActivitySupport {
         if (StringUtils.isEmpty(executionId)) {
             return Collections.emptyMap();
         }
-        return executeInActivity(() -> {
+        return executeReadOnly(status -> {
             List<BuildHistory> histories = buildHistoryMapper.getBuildHistoriesByExecutionId(executionId);
             if (histories == null || histories.isEmpty()) {
                 return Collections.emptyMap();
@@ -439,20 +464,8 @@ public class BuildAuditService extends InstantActivitySupport {
      * @return raw log string
      */
     public String getDecompressedLogs(Long historyId) {
-        BuildLog buildLog = buildHistoryMapper.getBuildLogByHistoryId(historyId);
-        if (buildLog == null || buildLog.getLogContent() == null) {
-            return "";
-        }
-        if ("Y".equalsIgnoreCase(buildLog.getCompressedYn())) {
-            try {
-                return decompressGzip(buildLog.getLogContent());
-            } catch (Exception e) {
-                logger.error("Failed to decompress GZIP log for history ID {}", historyId, e);
-                return "[Error decompressing log: " + e.getMessage() + "]";
-            }
-        } else {
-            return buildLog.getLogContent();
-        }
+        return executeReadOnly(status -> extractLogContent(
+                buildHistoryMapper.getBuildLogByHistoryId(historyId), "history ID " + historyId));
     }
 
     /**
@@ -464,22 +477,23 @@ public class BuildAuditService extends InstantActivitySupport {
         if (StringUtils.isEmpty(executionId)) {
             return "";
         }
-        return executeInActivity(() -> {
-            BuildLog buildLog = buildHistoryMapper.getBuildLogByExecutionId(executionId);
-            if (buildLog == null || buildLog.getLogContent() == null) {
-                return "";
+        return executeReadOnly(status -> extractLogContent(
+                buildHistoryMapper.getBuildLogByExecutionId(executionId), "execution ID " + executionId));
+    }
+
+    private String extractLogContent(@Nullable BuildLog buildLog, String targetDescription) {
+        if (buildLog == null || buildLog.getLogContent() == null) {
+            return "";
+        }
+        if ("Y".equalsIgnoreCase(buildLog.getCompressedYn())) {
+            try {
+                return decompressGzip(buildLog.getLogContent());
+            } catch (Exception e) {
+                logger.error("Failed to decompress GZIP log for {}", targetDescription, e);
+                return "[Error decompressing log: " + e.getMessage() + "]";
             }
-            if ("Y".equalsIgnoreCase(buildLog.getCompressedYn())) {
-                try {
-                    return decompressGzip(buildLog.getLogContent());
-                } catch (Exception e) {
-                    logger.error("Failed to decompress GZIP log for execution ID {}", executionId, e);
-                    return "[Error decompressing log: " + e.getMessage() + "]";
-                }
-            } else {
-                return buildLog.getLogContent();
-            }
-        });
+        }
+        return buildLog.getLogContent();
     }
 
     /**
@@ -488,7 +502,7 @@ public class BuildAuditService extends InstantActivitySupport {
      * @return CSV formatted string
      */
     public String exportCsvReport(BuildAuditQuery query) {
-        return executeInActivity(() -> {
+        return executeReadOnly(status -> {
             List<BuildHistory> list = buildHistoryMapper.searchBuildHistory(query);
             ZoneId zoneId = ZoneOffset.UTC;
             if (query != null && query.getDateRange() != null) {
@@ -608,6 +622,17 @@ public class BuildAuditService extends InstantActivitySupport {
             return "\"" + str.replace("\"", "\"\"") + "\"";
         }
         return str;
+    }
+
+    @NonNull
+    private SqlSessionTransactionTemplate requireTxTemplate() {
+        Assert.state(txTemplate != null, "SqlSessionTransactionTemplate is not configured");
+        return txTemplate;
+    }
+
+    @Nullable
+    private <T> T executeReadOnly(@NonNull TransactionCallback<T> action) {
+        return requireTxTemplate().execute(TransactionDefinition.readOnly(), action);
     }
 
 }

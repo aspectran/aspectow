@@ -18,6 +18,8 @@ package com.aspectran.aspectow.console.notification;
 import com.aspectran.aspectow.console.common.db.mapper.NotificationMapper;
 import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.core.activity.ActivityExecutor;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionDefinition;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -47,15 +49,19 @@ class WebPushDispatcher {
 
     private final NotificationMapper notificationMapper;
     private final WebPushManager webPushManager;
-    private final ActivityExecutor activityExecutor;
+    @Nullable
+    private final SqlSessionTransactionTemplate txTemplate;
+    private final ActivityExecutor fallbackExecutor;
     private final ExecutorService executor;
 
     WebPushDispatcher(@NonNull NotificationMapper notificationMapper,
                       @Nullable WebPushManager webPushManager,
-                      @NonNull ActivityExecutor activityExecutor) {
+                      @Nullable SqlSessionTransactionTemplate txTemplate,
+                      @NonNull ActivityExecutor fallbackExecutor) {
         this.notificationMapper = notificationMapper;
         this.webPushManager = webPushManager;
-        this.activityExecutor = activityExecutor;
+        this.txTemplate = txTemplate;
+        this.fallbackExecutor = fallbackExecutor;
         this.executor = Executors.newFixedThreadPool(4, r -> {
             Thread t = new Thread(r, "WebPushDispatcher");
             t.setDaemon(true);
@@ -145,7 +151,8 @@ class WebPushDispatcher {
         Long unreadCount = null;
         if (subscription.getUserId() != null) {
             try {
-                unreadCount = activityExecutor.execute(
+                unreadCount = NotificationSupport.executeTransaction(
+                        txTemplate, NotificationSupport.REQUIRES_NEW_READ_ONLY, fallbackExecutor,
                         () -> notificationMapper.getUnreadNotificationCount(subscription.getUserId()));
             } catch (Exception ignored) {
             }
@@ -155,18 +162,16 @@ class WebPushDispatcher {
             int status = webPushManager.sendPushNotification(subscription, payload);
             if (status >= 200 && status < 300) {
                 Instant now = Instant.now();
-                activityExecutor.execute(() -> {
-                    notificationMapper.updatePushSubscriptionLastActive(subscription.getEndpoint(), now);
-                    return null;
-                });
+                NotificationSupport.executeTransactionWithoutResult(
+                        txTemplate, TransactionDefinition.requiresNew(), fallbackExecutor,
+                        () -> notificationMapper.updatePushSubscriptionLastActive(subscription.getEndpoint(), now));
                 return 1;
             } else if (status == 401 || status == 404 || status == 410) {
                 logger.info("Subscription {} is expired/invalid (status: {}), removing...",
                         subscription.getSubscriptionId(), status);
-                activityExecutor.execute(() -> {
-                    notificationMapper.deletePushSubscriptionByEndpoint(subscription.getEndpoint());
-                    return null;
-                });
+                NotificationSupport.executeTransactionWithoutResult(
+                        txTemplate, TransactionDefinition.requiresNew(), fallbackExecutor,
+                        () -> notificationMapper.deletePushSubscriptionByEndpoint(subscription.getEndpoint()));
                 return -1;
             }
         } catch (Exception e) {
@@ -187,13 +192,16 @@ class WebPushDispatcher {
             return Collections.emptyMap();
         }
         try {
-            return activityExecutor.execute(() -> {
-                Map<Long, Long> counts = new HashMap<>();
-                for (Long uid : userIds) {
-                    counts.put(uid, notificationMapper.getUnreadNotificationCount(uid));
-                }
-                return counts;
-            });
+            Map<Long, Long> counts = NotificationSupport.executeTransaction(
+                    txTemplate, NotificationSupport.REQUIRES_NEW_READ_ONLY, fallbackExecutor,
+                    () -> {
+                        Map<Long, Long> map = new HashMap<>();
+                        for (Long uid : userIds) {
+                            map.put(uid, notificationMapper.getUnreadNotificationCount(uid));
+                        }
+                        return map;
+                    });
+            return (counts != null ? counts : Collections.emptyMap());
         } catch (Exception e) {
             logger.warn("Failed to query unread notification counts for push payloads: {}", e.getMessage());
             return Collections.emptyMap();
@@ -205,23 +213,24 @@ class WebPushDispatcher {
         if (successEndpoints.isEmpty() && expiredEndpoints.isEmpty()) {
             return;
         }
-        activityExecutor.execute(() -> {
-            Instant now = Instant.now();
-            for (String ep : successEndpoints) {
-                try {
-                    notificationMapper.updatePushSubscriptionLastActive(ep, now);
-                } catch (Exception ignored) {
-                }
-            }
-            for (String ep : expiredEndpoints) {
-                try {
-                    logger.info("Removing invalid/expired push subscription endpoint: {}", ep);
-                    notificationMapper.deletePushSubscriptionByEndpoint(ep);
-                } catch (Exception ignored) {
-                }
-            }
-            return null;
-        });
+        NotificationSupport.executeTransactionWithoutResult(
+                txTemplate, TransactionDefinition.requiresNew(), fallbackExecutor,
+                () -> {
+                    Instant now = Instant.now();
+                    for (String ep : successEndpoints) {
+                        try {
+                            notificationMapper.updatePushSubscriptionLastActive(ep, now);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    for (String ep : expiredEndpoints) {
+                        try {
+                            logger.info("Removing invalid/expired push subscription endpoint: {}", ep);
+                            notificationMapper.deletePushSubscriptionByEndpoint(ep);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
     }
 
     static @NonNull String buildPayloadJson(String title, String body, String targetUrl, String tag,

@@ -21,9 +21,12 @@ import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Destroy;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionDefinition;
 import com.aspectran.web.sse.SseEmitter;
 import com.aspectran.web.sse.SseEmitterGroup;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,16 +56,32 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
     private static final int MAX_SSE_EMITTERS_PER_USER = 5;
 
     private final NotificationMapper notificationMapper;
+
+    @Nullable
     private final WebPushManager webPushManager;
+
+    @Nullable
+    private final SqlSessionTransactionTemplate txTemplate;
+
     private final WebPushDispatcher webPushDispatcher;
+
     private final SseEmitterGroup<Long> emitterGroup =
             new SseEmitterGroup<>(MAX_SSE_EMITTERS_PER_USER, SseEmitterGroup.OverflowPolicy.CLOSE_OLDEST);
 
+    public NotificationServiceImpl(@NonNull NotificationMapper notificationMapper,
+                                   @Nullable WebPushManager webPushManager) {
+        this(notificationMapper, webPushManager, null);
+    }
+
     @Autowired(required = false)
-    public NotificationServiceImpl(@NonNull NotificationMapper notificationMapper, WebPushManager webPushManager) {
+    public NotificationServiceImpl(@NonNull NotificationMapper notificationMapper,
+                                   @Nullable WebPushManager webPushManager,
+                                   @Nullable SqlSessionTransactionTemplate txTemplate) {
         this.notificationMapper = Objects.requireNonNull(notificationMapper, "notificationMapper must not be null");
         this.webPushManager = webPushManager;
-        this.webPushDispatcher = new WebPushDispatcher(this.notificationMapper, webPushManager, this::executeInActivity);
+        this.txTemplate = txTemplate;
+        this.webPushDispatcher = new WebPushDispatcher(
+                this.notificationMapper, webPushManager, txTemplate, this::executeInActivity);
     }
 
     @Override
@@ -209,24 +228,36 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             return 0;
         }
 
-        List<PushSubscription> subscriptions = notificationMapper.getPushSubscriptionsByUserId(userId);
-        if (subscriptions.isEmpty()) {
+        // Commit subscription query and history insertion before performing external Web Push I/O
+        boolean sseEligible = hasActiveSseSubscribers(userId);
+        TestPushData testPush = executeTransaction(
+                txTemplate, TransactionDefinition.requiresNew(), this::executeInActivity,
+                () -> {
+                    List<PushSubscription> subscriptions = notificationMapper.getPushSubscriptionsByUserId(userId);
+                    if (subscriptions.isEmpty()) {
+                        return null;
+                    }
+                    // Record to in-app notification history first so that realtime /notification/count
+                    // queries triggered by push receipt reflect the new unread item immediately
+                    Long notificationId = insertHistory(userId, "TEST", "INFO",
+                            "Test Notification",
+                            "Web Push test notification was successfully sent.",
+                            "/");
+                    Long unreadCount = (notificationId != null && sseEligible)
+                            ? getUnreadNotificationCount(userId)
+                            : null;
+                    return new TestPushData(subscriptions, notificationId, unreadCount);
+                });
+
+        if (testPush == null) {
             logger.info("No push subscriptions found for user ID: {}", userId);
             return 0;
         }
 
-        // Record to in-app notification history first so that realtime /notification/count
-        // queries triggered by push receipt reflect the new unread item immediately
-        Long notificationId = insertHistory(userId, "TEST", "INFO",
-                "Test Notification",
-                "Web Push test notification was successfully sent.",
-                "/");
-
-        if (notificationId != null && hasActiveSseSubscribers(userId)) {
-            long unreadCount = getUnreadNotificationCount(userId);
-            pushSseNotificationToUser(userId, notificationId, "TEST", "INFO",
+        if (testPush.notificationId() != null && testPush.unreadCount() != null) {
+            pushSseNotificationToUser(userId, testPush.notificationId(), "TEST", "INFO",
                     "Aspectow Console", "Test notification received successfully!",
-                    "./", "test-alert", unreadCount);
+                    "./", "test-alert", testPush.unreadCount());
         }
 
         if (!isWebPushEnabled() || webPushManager == null) {
@@ -234,11 +265,11 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             return 0;
         }
 
-        Map<Long, Long> notificationIdsByUser = (notificationId != null)
-                ? Map.of(userId, notificationId)
+        Map<Long, Long> notificationIdsByUser = (testPush.notificationId() != null)
+                ? Map.of(userId, testPush.notificationId())
                 : Collections.emptyMap();
         return webPushDispatcher.sendToSubscriptions(
-                subscriptions,
+                testPush.subscriptions(),
                 notificationIdsByUser,
                 "Aspectow Console",
                 "Test notification received successfully!",
@@ -296,7 +327,7 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
 
     private DispatchTargets recordNotificationAndFindPushTargets(
             String category, String severity, String title, String message, String targetUrl) {
-        return executeInActivity(() -> {
+        return executeTransaction(txTemplate, TransactionDefinition.defaults(), this::executeInActivity, () -> {
             String requiredPerm = getRequiredPermission(category);
             List<Long> candidateUserIds = (requiredPerm != null)
                     ? notificationMapper.getUserIdsByPermission(requiredPerm)
@@ -345,17 +376,31 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
                                    Map<Long, Long> unreadCountsByUser) {
     }
 
+    private record TestPushData(List<PushSubscription> subscriptions,
+                                Long notificationId,
+                                Long unreadCount) {
+    }
+
+    private record RecordedNotification(Long notificationId, Long unreadCount) {
+    }
+
     @Override
     public List<PushSubscription> getPushSubscriptionsByUserId(Long userId) {
         if (userId == null) {
             return Collections.emptyList();
         }
-        return executeInActivity(() -> notificationMapper.getPushSubscriptionsByUserId(userId));
+        List<PushSubscription> subscriptions = executeTransaction(
+                txTemplate, TransactionDefinition.readOnly(), this::executeInActivity,
+                () -> notificationMapper.getPushSubscriptionsByUserId(userId));
+        return (subscriptions != null ? subscriptions : Collections.emptyList());
     }
 
     @Override
     public List<PushSubscription> getAllPushSubscriptionsWithUser() {
-        return executeInActivity(notificationMapper::getAllPushSubscriptionsWithUser);
+        List<PushSubscription> subscriptions = executeTransaction(
+                txTemplate, TransactionDefinition.readOnly(), this::executeInActivity,
+                notificationMapper::getAllPushSubscriptionsWithUser);
+        return (subscriptions != null ? subscriptions : Collections.emptyList());
     }
 
     @Override
@@ -363,10 +408,9 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         if (subscriptionId == null) {
             return;
         }
-        executeInActivity(() -> {
-            notificationMapper.deletePushSubscriptionById(subscriptionId);
-            return null;
-        });
+        executeTransactionWithoutResult(
+                txTemplate, TransactionDefinition.defaults(), this::executeInActivity,
+                () -> notificationMapper.deletePushSubscriptionById(subscriptionId));
     }
 
     @Override
@@ -376,8 +420,10 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         }
 
         List<PushSubscription> subscriptions = (targetUserId != null)
-                ? executeInActivity(() -> notificationMapper.getPushSubscriptionsByUserId(targetUserId))
-                : executeInActivity(notificationMapper::getAllActivePushSubscriptions);
+                ? executeTransaction(txTemplate, REQUIRES_NEW_READ_ONLY, this::executeInActivity,
+                        () -> notificationMapper.getPushSubscriptionsByUserId(targetUserId))
+                : executeTransaction(txTemplate, REQUIRES_NEW_READ_ONLY, this::executeInActivity,
+                        notificationMapper::getAllActivePushSubscriptions);
 
         String finalTitle = (title != null && !title.isBlank()) ? title : "[Admin Test] Push Notification";
         String finalMessage = (message != null && !message.isBlank())
@@ -401,13 +447,21 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         boolean sseEnabled = isSseEnabled();
         for (Long uid : targetUserIds) {
             try {
-                Long notificationId = executeInActivity(() ->
-                        insertHistory(uid, "TEST", "INFO", finalTitle, finalMessage, "/admin/notification/"));
-                if (notificationId != null) {
-                    notificationIdsByUser.put(uid, notificationId);
-                    if (sseEnabled && emitterGroup.hasKey(uid)) {
-                        unreadCountsByUser.put(uid,
-                                executeInActivity(() -> notificationMapper.getUnreadNotificationCount(uid)));
+                boolean queryUnread = sseEnabled && emitterGroup.hasKey(uid);
+                RecordedNotification recorded = executeTransaction(
+                        txTemplate, TransactionDefinition.requiresNew(), this::executeInActivity,
+                        () -> {
+                            Long notificationId = insertHistory(
+                                    uid, "TEST", "INFO", finalTitle, finalMessage, "/admin/notification/");
+                            Long unreadCount = (notificationId != null && queryUnread)
+                                    ? notificationMapper.getUnreadNotificationCount(uid)
+                                    : null;
+                            return new RecordedNotification(notificationId, unreadCount);
+                        });
+                if (recorded != null && recorded.notificationId() != null) {
+                    notificationIdsByUser.put(uid, recorded.notificationId());
+                    if (recorded.unreadCount() != null) {
+                        unreadCountsByUser.put(uid, recorded.unreadCount());
                     }
                 }
             } catch (Exception e) {
@@ -440,7 +494,9 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         if (!isWebPushEnabled() || webPushManager == null || subscriptionId == null) {
             return 0;
         }
-        PushSubscription sub = executeInActivity(() -> notificationMapper.getPushSubscriptionById(subscriptionId));
+        PushSubscription sub = executeTransaction(
+                txTemplate, REQUIRES_NEW_READ_ONLY, this::executeInActivity,
+                () -> notificationMapper.getPushSubscriptionById(subscriptionId));
         if (sub == null) {
             return 0;
         }
@@ -449,22 +505,31 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         String targetName = (sub.getUsername() != null ? sub.getUsername() : ("User #" + sub.getUserId()));
         String message = "Ping test notification to " + targetName + "'s device succeeded!";
 
-        // Also record to in-app notification history for target user
-        Long notificationId = null;
+        // Also record to in-app notification history for target user before external push I/O
+        RecordedNotification recorded = null;
         if (sub.getUserId() != null) {
             try {
-                notificationId = executeInActivity(() ->
-                        insertHistory(sub.getUserId(), "TEST", "INFO", title, message, "/admin/notification/"));
+                boolean queryUnread = hasActiveSseSubscribers(sub.getUserId());
+                recorded = executeTransaction(
+                        txTemplate, TransactionDefinition.requiresNew(), this::executeInActivity,
+                        () -> {
+                            Long notificationId = insertHistory(
+                                    sub.getUserId(), "TEST", "INFO", title, message, "/admin/notification/");
+                            Long unreadCount = (notificationId != null && queryUnread)
+                                    ? notificationMapper.getUnreadNotificationCount(sub.getUserId())
+                                    : null;
+                            return new RecordedNotification(notificationId, unreadCount);
+                        });
             } catch (Exception e) {
                 logger.warn("Failed to record device ping notification history for user ID: {}", sub.getUserId(), e);
             }
         }
 
+        Long notificationId = (recorded != null ? recorded.notificationId() : null);
         String tag = "aspectow-device-ping-" + System.currentTimeMillis();
-        if (notificationId != null && hasActiveSseSubscribers(sub.getUserId())) {
-            Long unreadCount = executeInActivity(() -> notificationMapper.getUnreadNotificationCount(sub.getUserId()));
+        if (notificationId != null && recorded.unreadCount() != null) {
             pushSseNotificationToUser(sub.getUserId(), notificationId, "TEST", "INFO",
-                    title, message, "/admin/notification/", tag, unreadCount);
+                    title, message, "/admin/notification/", tag, recorded.unreadCount());
         }
 
         return webPushDispatcher.sendToSubscription(
@@ -483,7 +548,9 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
             olderThanDays = 30;
         }
         Instant cutoff = Instant.now().minus(olderThanDays, ChronoUnit.DAYS);
-        Integer deleted = executeInActivity(() -> notificationMapper.deletePushSubscriptionsOlderThan(cutoff));
+        Integer deleted = executeTransaction(
+                txTemplate, TransactionDefinition.defaults(), this::executeInActivity,
+                () -> notificationMapper.deletePushSubscriptionsOlderThan(cutoff));
         int count = (deleted != null ? deleted : 0);
         logger.info("Pruned {} stale push subscriptions older than {} days (cutoff: {})", count, olderThanDays, cutoff);
         return count;

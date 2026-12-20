@@ -15,9 +15,16 @@
  */
 package com.aspectran.aspectow.console.notification;
 
+import com.aspectran.core.activity.ActivityExecutor;
+import com.aspectran.core.activity.InstantAction;
 import com.aspectran.core.activity.InstantActivitySupport;
 import com.aspectran.core.context.env.Environment;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionDefinition;
+import com.aspectran.mybatis.tx.TransactionPropagation;
 import com.aspectran.utils.StringUtils;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Base support class for notification-related components.
@@ -27,6 +34,11 @@ import com.aspectran.utils.StringUtils;
  * <p>Created: 2026-11-18</p>
  */
 public abstract class NotificationSupport extends InstantActivitySupport {
+
+    static final TransactionDefinition REQUIRES_NEW_READ_ONLY = TransactionDefinition.builder()
+            .propagation(TransactionPropagation.REQUIRES_NEW)
+            .readOnly(true)
+            .build();
 
     public static final String NOTIFICATION_ENABLED_PROPERTY = "aspectow.console.notification.enabled";
 
@@ -133,6 +145,31 @@ public abstract class NotificationSupport extends InstantActivitySupport {
             // ActivityContext has not been injected yet (e.g. standalone unit testing)
             return defaultValue;
         }
+    }
+
+    @Nullable
+    static <T> T executeTransaction(@Nullable SqlSessionTransactionTemplate txTemplate,
+                                    @NonNull TransactionDefinition definition,
+                                    @NonNull ActivityExecutor fallbackExecutor,
+                                    @NonNull InstantAction<T> action) {
+        if (txTemplate != null) {
+            return txTemplate.execute(definition, status -> action.execute());
+        }
+        return fallbackExecutor.execute(action);
+    }
+
+    static void executeTransactionWithoutResult(@Nullable SqlSessionTransactionTemplate txTemplate,
+                                                @NonNull TransactionDefinition definition,
+                                                @NonNull ActivityExecutor fallbackExecutor,
+                                                @NonNull Runnable action) {
+        if (txTemplate != null) {
+            txTemplate.executeWithoutResult(definition, status -> action.run());
+            return;
+        }
+        fallbackExecutor.execute(() -> {
+            action.run();
+            return null;
+        });
     }
 
 }
