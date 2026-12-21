@@ -384,7 +384,9 @@ public class SessionEventReader extends AbstractEventReader {
 
     void attributeAdded(Session session, String name) {
         if ((rootAttributeName != null && rootAttributeName.equals(name)) || USER_NAME.equals(name)) {
-            sessionCreated(session);
+            if (resolveUsername(session) != null) {
+                sessionCreated(session);
+            }
         }
     }
 
