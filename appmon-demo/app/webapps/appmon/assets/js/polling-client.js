@@ -115,6 +115,9 @@ class PollingClient extends BaseClient {
             params.append("nodeId", nodeId);
         }
         params.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+        if (this.node && this.node.endpoint && this.node.endpoint.token) {
+            params.append("token", this.node.endpoint.token);
+        }
         if (this.nodeToSubscribe !== undefined && this.nodeToSubscribe !== null) {
             params.append("nodeToSubscribe", this.nodeToSubscribe);
         }
@@ -255,6 +258,14 @@ class PollingClient extends BaseClient {
                 const nodeId = msg.substring(0, idx);
                 const message = msg.substring(idx + 1);
 
+                if (message.startsWith(":app:")) {
+                    const parts = message.split(":");
+                    if (parts.length >= 5 && this.onAppStateChanged) {
+                        this.onAppStateChanged(parts[3], parts[2], parts[4] === "true");
+                    }
+                    return;
+                }
+
                 if (this.isGatewayMode) {
                     if (message.startsWith(":node:joined:")) {
                         try {
@@ -331,7 +342,9 @@ class PollingClient extends BaseClient {
             if (!this.pendingCommands.includes(cmd)) {
                 this.pendingCommands.push(cmd);
             }
-            if (cmd.startsWith("command:refresh;")) {
+            if (cmd.startsWith("command:refresh;") ||
+                    cmd.startsWith("command:setSqlEnabled;") ||
+                    cmd.startsWith("command:setLogEnabled;")) {
                 this.immediatePoll();
             }
         }

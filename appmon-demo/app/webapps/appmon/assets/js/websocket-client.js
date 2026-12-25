@@ -153,6 +153,14 @@ class WebsocketClient extends BaseClient {
                 return;
             }
 
+            if (message.startsWith(":app:")) {
+                const parts = message.split(":");
+                if (parts.length >= 5 && this.onAppStateChanged) {
+                    this.onAppStateChanged(parts[3], parts[2], parts[4] === "true");
+                }
+                return;
+            }
+
             if (this.isGatewayMode) {
                 if (message.startsWith(":node:joined:")) {
                     try {

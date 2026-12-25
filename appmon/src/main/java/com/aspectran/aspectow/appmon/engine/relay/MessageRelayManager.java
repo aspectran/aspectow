@@ -36,6 +36,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_LOG_ENABLED;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_ENABLED;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SUBSCRIBE;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_UNSUBSCRIBE;
 
@@ -59,6 +61,10 @@ public class MessageRelayManager {
     private final List<ExporterManager> exporterManagers = new CopyOnWriteArrayList<>();
 
     private final SubscriptionRegistry subscriptionRegistry = new SubscriptionRegistry();
+
+    private final Map<String, Boolean> sqlEnabledOverrides = new ConcurrentHashMap<>();
+
+    private final Map<String, Boolean> logEnabledOverrides = new ConcurrentHashMap<>();
 
     private final String nodeId;
 
@@ -147,9 +153,117 @@ public class MessageRelayManager {
 
     private void startExporters(String appId) {
         Assert.hasText(appId, "appId must not be null or empty");
+        Boolean sqlOverride = sqlEnabledOverrides.get(appId);
+        Boolean logOverride = logEnabledOverrides.get(appId);
         for (ExporterManager exporterManager : exporterManagers) {
             if (exporterManager.getAppId().equals(appId)) {
+                if (sqlOverride != null && exporterManager.getExporterType() == ExporterType.EVENT) {
+                    exporterManager.setSqlEnabled(sqlOverride);
+                }
+                if (logOverride != null && exporterManager.getExporterType() == ExporterType.LOG) {
+                    exporterManager.setLogEnabled(logOverride);
+                }
                 exporterManager.start();
+            }
+        }
+    }
+
+    @Nullable
+    public Boolean getSqlEnabledOverride(String appId) {
+        return (appId != null ? sqlEnabledOverrides.get(appId) : null);
+    }
+
+    @Nullable
+    public Boolean getLogEnabledOverride(String appId) {
+        return (appId != null ? logEnabledOverrides.get(appId) : null);
+    }
+
+    /**
+     * Updates the runtime SQL profiling enabled state for the specified application,
+     * propagating the change to cluster worker nodes in gateway mode and notifying
+     * connected dashboard clients.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public synchronized void setSqlEnabled(String appId, boolean enabled) {
+        if (!StringUtils.hasText(appId)) {
+            return;
+        }
+        setSqlEnabledLocally(appId, enabled);
+        if (isGatewayMode()) {
+            CommandOptions commandOptions = new CommandOptions();
+            commandOptions.setCommand(COMMAND_SET_SQL_ENABLED);
+            commandOptions.setNodeId(getNodeId());
+            commandOptions.setAppId(appId);
+            commandOptions.setEnabled(enabled);
+            for (NodeInfo nodeInfo : nodeRegistry.getNodes()) {
+                if (!isSameNode(nodeInfo.getId())) {
+                    publishControl(nodeInfo.getId(), commandOptions);
+                }
+            }
+        }
+        broadcast(getNodeId() + "::app:sql:" + appId + ":" + enabled);
+    }
+
+    /**
+     * Applies the SQL profiling enabled state locally without re-broadcasting.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public synchronized void setSqlEnabledLocally(String appId, boolean enabled) {
+        if (!StringUtils.hasText(appId)) {
+            return;
+        }
+        sqlEnabledOverrides.put(appId, enabled);
+        for (ExporterManager exporterManager : exporterManagers) {
+            if (exporterManager.getAppId().equals(appId) &&
+                    exporterManager.getExporterType() == ExporterType.EVENT) {
+                exporterManager.setSqlEnabled(enabled);
+            }
+        }
+    }
+
+    /**
+     * Updates the runtime log streaming enabled state for the specified application,
+     * propagating the change to cluster worker nodes in gateway mode and notifying
+     * connected dashboard clients.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public synchronized void setLogEnabled(String appId, boolean enabled) {
+        if (!StringUtils.hasText(appId)) {
+            return;
+        }
+        setLogEnabledLocally(appId, enabled);
+        if (isGatewayMode()) {
+            CommandOptions commandOptions = new CommandOptions();
+            commandOptions.setCommand(COMMAND_SET_LOG_ENABLED);
+            commandOptions.setNodeId(getNodeId());
+            commandOptions.setAppId(appId);
+            commandOptions.setEnabled(enabled);
+            for (NodeInfo nodeInfo : nodeRegistry.getNodes()) {
+                if (!isSameNode(nodeInfo.getId())) {
+                    publishControl(nodeInfo.getId(), commandOptions);
+                }
+            }
+        }
+        broadcast(getNodeId() + "::app:log:" + appId + ":" + enabled);
+    }
+
+    /**
+     * Applies the log streaming enabled state locally without re-broadcasting.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public synchronized void setLogEnabledLocally(String appId, boolean enabled) {
+        if (!StringUtils.hasText(appId)) {
+            return;
+        }
+        logEnabledOverrides.put(appId, enabled);
+        for (ExporterManager exporterManager : exporterManagers) {
+            if (exporterManager.getAppId().equals(appId) &&
+                    exporterManager.getExporterType() == ExporterType.LOG) {
+                exporterManager.setLogEnabled(enabled);
             }
         }
     }
@@ -203,6 +317,22 @@ public class MessageRelayManager {
                     }
                 }
             }
+        }
+        for (Map.Entry<String, Boolean> entry : sqlEnabledOverrides.entrySet()) {
+            CommandOptions cmd = new CommandOptions();
+            cmd.setCommand(COMMAND_SET_SQL_ENABLED);
+            cmd.setNodeId(getNodeId());
+            cmd.setAppId(entry.getKey());
+            cmd.setEnabled(entry.getValue());
+            publishControl(targetNodeId, cmd);
+        }
+        for (Map.Entry<String, Boolean> entry : logEnabledOverrides.entrySet()) {
+            CommandOptions cmd = new CommandOptions();
+            cmd.setCommand(COMMAND_SET_LOG_ENABLED);
+            cmd.setNodeId(getNodeId());
+            cmd.setAppId(entry.getKey());
+            cmd.setEnabled(entry.getValue());
+            publishControl(targetNodeId, cmd);
         }
     }
 

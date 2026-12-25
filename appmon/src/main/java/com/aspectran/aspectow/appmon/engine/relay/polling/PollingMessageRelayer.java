@@ -15,6 +15,7 @@
  */
 package com.aspectran.aspectow.appmon.engine.relay.polling;
 
+import com.aspectran.aspectow.appmon.common.auth.AppMonTokenIssuer;
 import com.aspectran.aspectow.appmon.engine.config.AppInfo;
 import com.aspectran.aspectow.appmon.engine.config.PollingConfig;
 import com.aspectran.aspectow.appmon.engine.manager.AppMonManager;
@@ -34,6 +35,7 @@ import com.aspectran.core.component.bean.annotation.Transform;
 import com.aspectran.core.context.rule.type.FormatType;
 import com.aspectran.utils.Assert;
 import com.aspectran.utils.StringUtils;
+import com.aspectran.utils.security.InvalidPBTokenException;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,6 +48,8 @@ import java.util.Map;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_FOCUS;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_LOAD_PREVIOUS;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_REFRESH;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_LOG_ENABLED;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_ENABLED;
 import static com.aspectran.aspectow.node.manager.NodeMessageProtocol.NODES_BASE_PATH;
 
 /**
@@ -119,6 +123,15 @@ public class PollingMessageRelayer implements MessageRelayer {
         appIds = appMonManager.getVerifiedAppIds(appIds, appInfoList, isExplicitNode);
 
         PollingRelaySession relaySession = pollingSessionManager.createSession(translet, appIds);
+        String token = translet.getParameter("token");
+        if (StringUtils.hasText(token)) {
+            try {
+                AppMonTokenIssuer.validateToken(token);
+                relaySession.setDemo(AppMonTokenIssuer.isDemoToken(token));
+            } catch (InvalidPBTokenException e) {
+                relaySession.setDemo(true);
+            }
+        }
         String timeZone = translet.getParameter("timeZone");
         if (StringUtils.hasText(timeZone)) {
             relaySession.setTimeZone(timeZone);
@@ -196,6 +209,12 @@ public class PollingMessageRelayer implements MessageRelayer {
             case COMMAND_FOCUS:
                 focus(relaySession, commandOptions);
                 break;
+            case COMMAND_SET_SQL_ENABLED:
+                setSqlEnabled(relaySession, commandOptions);
+                break;
+            case COMMAND_SET_LOG_ENABLED:
+                setLogEnabled(relaySession, commandOptions);
+                break;
         }
     }
 
@@ -213,6 +232,26 @@ public class PollingMessageRelayer implements MessageRelayer {
         if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
             String focusedAppId = commandOptions.getAppId();
             relaySession.setFocusedAppId(focusedAppId);
+        }
+    }
+
+    private void setSqlEnabled(@NonNull PollingRelaySession relaySession, @NonNull CommandOptions commandOptions) {
+        if (relaySession.isDemo() || !commandOptions.hasEnabled()) {
+            return;
+        }
+        String nodeId = commandOptions.getNodeId();
+        if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
+            messageRelayManager.setSqlEnabled(commandOptions.getAppId(), commandOptions.isEnabled());
+        }
+    }
+
+    private void setLogEnabled(@NonNull PollingRelaySession relaySession, @NonNull CommandOptions commandOptions) {
+        if (relaySession.isDemo() || !commandOptions.hasEnabled()) {
+            return;
+        }
+        String nodeId = commandOptions.getNodeId();
+        if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
+            messageRelayManager.setLogEnabled(commandOptions.getAppId(), commandOptions.isEnabled());
         }
     }
 

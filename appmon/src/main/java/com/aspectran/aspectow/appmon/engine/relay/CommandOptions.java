@@ -54,6 +54,12 @@ public class CommandOptions extends DefaultParameters {
     /** Command to focus on a specific app */
     public static final String COMMAND_FOCUS = "focus";
 
+    /** Command to enable or disable SQL profiling for an app */
+    public static final String COMMAND_SET_SQL_ENABLED = "setSqlEnabled";
+
+    /** Command to enable or disable log streaming for an app */
+    public static final String COMMAND_SET_LOG_ENABLED = "setLogEnabled";
+
     private static final ParameterKey command;
     private static final ParameterKey nodeId;
     private static final ParameterKey groupId;
@@ -71,6 +77,7 @@ public class CommandOptions extends DefaultParameters {
     private static final ParameterKey timeZone;
     private static final ParameterKey period;
     private static final ParameterKey baseDate;
+    private static final ParameterKey enabled;
 
     private static final ParameterKey[] parameterKeys;
 
@@ -92,6 +99,7 @@ public class CommandOptions extends DefaultParameters {
         timeZone = new ParameterKey("timeZone", ValueType.STRING);
         period = new ParameterKey("period", ValueType.STRING);
         baseDate = new ParameterKey("baseDate", ValueType.STRING);
+        enabled = new ParameterKey("enabled", ValueType.BOOLEAN);
 
         parameterKeys = new ParameterKey[] {
                 command,
@@ -110,7 +118,8 @@ public class CommandOptions extends DefaultParameters {
                 dateOffset,
                 timeZone,
                 period,
-                baseDate
+                baseDate,
+                enabled
         };
     }
 
@@ -517,6 +526,30 @@ public class CommandOptions extends DefaultParameters {
      */
     public void setBaseDate(String baseDate) {
         putValue(CommandOptions.baseDate, baseDate);
+    }
+
+    /**
+     * Returns whether an {@code enabled} flag was specified.
+     * @return {@code true} if specified, {@code false} otherwise
+     */
+    public boolean hasEnabled() {
+        return hasValue(enabled);
+    }
+
+    /**
+     * Returns the {@code enabled} flag value.
+     * @return {@code true} if enabled, {@code false} otherwise
+     */
+    public boolean isEnabled() {
+        return getBoolean(enabled, false);
+    }
+
+    /**
+     * Sets the {@code enabled} flag value.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public void setEnabled(boolean enabled) {
+        putValue(CommandOptions.enabled, enabled);
     }
 
 }

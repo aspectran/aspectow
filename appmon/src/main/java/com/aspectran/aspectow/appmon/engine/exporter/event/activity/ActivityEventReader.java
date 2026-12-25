@@ -59,6 +59,8 @@ public class ActivityEventReader extends AbstractEventReader {
 
     private SqlTraceBuffer sqlTraceBuffer;
 
+    private volatile boolean sqlProfilingEnabled;
+
     private final AtomicLong traceSequence = new AtomicLong();
 
     /**
@@ -81,7 +83,39 @@ public class ActivityEventReader extends AbstractEventReader {
 
     @Nullable
     public SqlProfilingConfig getSqlProfilingConfig() {
-        return sqlProfilingConfig;
+        return (sqlProfilingEnabled ? sqlProfilingConfig : null);
+    }
+
+    /**
+     * Returns whether SQL profiling is configured on this event reader.
+     * @return {@code true} if {@code profiling.sql} is configured
+     */
+    public boolean hasSqlProfilingConfig() {
+        return (sqlProfilingConfig != null);
+    }
+
+    /**
+     * Returns whether SQL profiling is currently enabled at runtime.
+     * @return {@code true} if configured and enabled
+     */
+    public boolean isSqlProfilingEnabled() {
+        return (sqlProfilingConfig != null && sqlProfilingEnabled);
+    }
+
+    /**
+     * Enables or disables SQL profiling at runtime when configured.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return {@code true} if SQL profiling is configured and updated
+     */
+    public boolean setSqlProfilingEnabled(boolean enabled) {
+        if (sqlProfilingConfig == null) {
+            return false;
+        }
+        this.sqlProfilingEnabled = enabled;
+        if (!enabled && sqlTraceBuffer != null) {
+            sqlTraceBuffer.clear();
+        }
+        return true;
     }
 
     @Override
@@ -93,12 +127,13 @@ public class ActivityEventReader extends AbstractEventReader {
         ProfilingConfig profilingConfig = getEventInfo().getProfilingConfig();
         if (profilingConfig != null && profilingConfig.hasSqlProfilingConfig()) {
             SqlProfilingConfig sqlConfig = profilingConfig.getSqlProfilingConfig();
-            if (sqlConfig != null && sqlConfig.isEnabled()) {
+            if (sqlConfig != null) {
                 sqlConfig.validateAndNormalize();
                 this.sqlProfilingConfig = sqlConfig;
                 this.sqlTraceBuffer = new SqlTraceBuffer(
                         sqlConfig.getTraceBufferSize(),
                         sqlConfig.getMaxTracesPerSecond());
+                this.sqlProfilingEnabled = sqlConfig.isEnabled();
             }
         }
     }
@@ -208,7 +243,7 @@ public class ActivityEventReader extends AbstractEventReader {
 
     @Override
     public void readExtra(List<String> messages, CommandOptions commandOptions) {
-        if (sqlTraceBuffer != null && sqlProfilingConfig != null && messages != null) {
+        if (sqlProfilingEnabled && sqlTraceBuffer != null && sqlProfilingConfig != null && messages != null) {
             int limit = sqlProfilingConfig.getReplayTraces();
             if (limit > 0) {
                 String prefix = getEventExporter().getPrefix("trace");

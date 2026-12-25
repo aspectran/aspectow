@@ -37,6 +37,8 @@ public class WebsocketRelaySession extends WrappedSession implements RelaySessio
 
     private static final String FOCUSED_APP_ID_PROPERTY = "appmon:focusedAppId";
 
+    private static final String DEMO_PROPERTY = "appmon:demo";
+
     /**
      * Instantiates a new WebsocketServiceSession.
      * @param session the underlying WebSocket session
@@ -138,6 +140,16 @@ public class WebsocketRelaySession extends WrappedSession implements RelaySessio
      * Checks if the underlying WebSocket session is open.
      * @return {@code true} if the session is open, {@code false} otherwise
      */
+    @Override
+    public boolean isDemo() {
+        Object val = getSession().getUserProperties().get(DEMO_PROPERTY);
+        return (val instanceof Boolean b && b);
+    }
+
+    public void setDemo(boolean demo) {
+        getSession().getUserProperties().put(DEMO_PROPERTY, demo);
+    }
+
     @Override
     public boolean isValid() {
         return getSession().isOpen();

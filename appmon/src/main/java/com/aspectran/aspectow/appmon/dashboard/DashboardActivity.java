@@ -146,10 +146,12 @@ public class DashboardActivity {
 
         Map<String, Object> data = Map.of(
                 "token", AppMonTokenIssuer.issueToken(30),
+                "demo", false,
                 "myNodeId", appMonManager.getNodeId(),
                 "myGroupId", appMonManager.getGroupId(),
                 "appsToSubscribe", StringUtils.join(verifiedAppIds, ","),
                 "settings", settings,
+                "appStates", appMonManager.getAppToggleStates(appInfoList),
                 "nodes", nodeInfoList,
                 "groups", groupInfoList,
                 "apps", appInfoList

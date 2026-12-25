@@ -187,10 +187,12 @@ public class AppMonActivity {
 
         Map<String, Object> data = Map.of(
                 "token", AppMonTokenIssuer.issueToken(30, isDemo),
+                "demo", isDemo,
                 "myNodeId", appMonManager.getNodeId(),
                 "myGroupId", appMonManager.getGroupId(),
                 "appsToSubscribe", StringUtils.join(verifiedAppIds, ","),
                 "settings", settings,
+                "appStates", appMonManager.getAppToggleStates(appInfoList),
                 "nodes", nodeInfoList,
                 "groups", groupInfoList,
                 "apps", appInfoList

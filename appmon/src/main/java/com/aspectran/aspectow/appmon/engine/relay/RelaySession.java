@@ -77,6 +77,14 @@ public interface RelaySession {
     void setFocusedAppId(String appId);
 
     /**
+     * Checks whether this session belongs to a read-only demo user.
+     * @return {@code true} if this is a demo session, {@code false} otherwise
+     */
+    default boolean isDemo() {
+        return false;
+    }
+
+    /**
      * Checks if the session is still valid (e.g., open and not expired).
      * @return {@code true} if the session is valid, {@code false} otherwise
      */

@@ -24,6 +24,8 @@ import org.slf4j.LoggerFactory;
 
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_LOAD_PREVIOUS;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_REFRESH;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_LOG_ENABLED;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_ENABLED;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SUBSCRIBE;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_UNSUBSCRIBE;
 
@@ -88,6 +90,16 @@ public class NodeMessageRelayHandler implements NodeMessageListener {
             case COMMAND_REFRESH:
             case COMMAND_LOAD_PREVIOUS:
                 messageRelayManager.refreshDataRemotely(commandOptions);
+                break;
+            case COMMAND_SET_SQL_ENABLED:
+                if (commandOptions.hasEnabled()) {
+                    messageRelayManager.setSqlEnabledLocally(commandOptions.getAppId(), commandOptions.isEnabled());
+                }
+                break;
+            case COMMAND_SET_LOG_ENABLED:
+                if (commandOptions.hasEnabled()) {
+                    messageRelayManager.setLogEnabledLocally(commandOptions.getAppId(), commandOptions.isEnabled());
+                }
                 break;
         }
     }

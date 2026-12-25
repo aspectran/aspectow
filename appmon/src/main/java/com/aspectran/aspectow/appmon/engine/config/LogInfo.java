@@ -36,6 +36,7 @@ public class LogInfo extends DefaultParameters {
     private static final ParameterKey maxBatchSize;
     private static final ParameterKey flushDelayMillis;
     private static final ParameterKey lastLines;
+    private static final ParameterKey enabled;
 
     private static final ParameterKey[] parameterKeys;
 
@@ -49,6 +50,7 @@ public class LogInfo extends DefaultParameters {
         maxBatchSize = new ParameterKey("maxBatchSize", ValueType.INT);
         flushDelayMillis = new ParameterKey("flushDelayMillis", ValueType.LONG);
         lastLines = new ParameterKey("lastLines", ValueType.INT);
+        enabled = new ParameterKey("enabled", ValueType.BOOLEAN);
 
         parameterKeys = new ParameterKey[] {
                 id,
@@ -59,7 +61,8 @@ public class LogInfo extends DefaultParameters {
                 sampleInterval,
                 maxBatchSize,
                 flushDelayMillis,
-                lastLines
+                lastLines,
+                enabled
         };
     }
 
@@ -248,6 +251,30 @@ public class LogInfo extends DefaultParameters {
      */
     public void setLastLines(int lastLines) {
         putValue(LogInfo.lastLines, lastLines);
+    }
+
+    /**
+     * Returns whether log tailing and streaming is enabled (defaults to {@code true}).
+     * @return {@code true} if enabled, {@code false} otherwise
+     */
+    public boolean isEnabled() {
+        return getBoolean(enabled, true);
+    }
+
+    /**
+     * Sets whether log tailing and streaming is enabled.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public void setEnabled(boolean enabled) {
+        putValue(LogInfo.enabled, enabled);
+    }
+
+    /**
+     * Returns whether the {@code enabled} parameter was explicitly configured.
+     * @return {@code true} if explicitly configured, {@code false} otherwise
+     */
+    public boolean hasEnabled() {
+        return hasValue(enabled);
     }
 
     /**

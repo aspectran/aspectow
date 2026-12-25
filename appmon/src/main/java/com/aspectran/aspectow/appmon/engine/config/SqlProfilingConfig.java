@@ -40,7 +40,6 @@ public class SqlProfilingConfig extends DefaultParameters {
     public static final int DEFAULT_MAX_TRACES_PER_SECOND = 5;
     public static final int DEFAULT_REPLAY_TRACES = 20;
 
-    private static final ParameterKey enabled;
     private static final ParameterKey slowActivityMillis;
     private static final ParameterKey slowSqlMillis;
     private static final ParameterKey poolWaitWarnMillis;
@@ -53,11 +52,11 @@ public class SqlProfilingConfig extends DefaultParameters {
     private static final ParameterKey maxTracesPerSecond;
     private static final ParameterKey replayTraces;
     private static final ParameterKey stripComments;
+    private static final ParameterKey enabled;
 
     private static final ParameterKey[] parameterKeys;
 
     static {
-        enabled = new ParameterKey("enabled", ValueType.BOOLEAN);
         slowActivityMillis = new ParameterKey("slowActivityMillis", ValueType.LONG);
         slowSqlMillis = new ParameterKey("slowSqlMillis", ValueType.LONG);
         poolWaitWarnMillis = new ParameterKey("poolWaitWarnMillis", ValueType.LONG);
@@ -70,9 +69,9 @@ public class SqlProfilingConfig extends DefaultParameters {
         maxTracesPerSecond = new ParameterKey("maxTracesPerSecond", ValueType.INT);
         replayTraces = new ParameterKey("replayTraces", ValueType.INT);
         stripComments = new ParameterKey("stripComments", ValueType.BOOLEAN);
+        enabled = new ParameterKey("enabled", ValueType.BOOLEAN);
 
         parameterKeys = new ParameterKey[] {
-                enabled,
                 slowActivityMillis,
                 slowSqlMillis,
                 poolWaitWarnMillis,
@@ -84,7 +83,8 @@ public class SqlProfilingConfig extends DefaultParameters {
                 traceBufferSize,
                 maxTracesPerSecond,
                 replayTraces,
-                stripComments
+                stripComments,
+                enabled
         };
     }
 
@@ -93,14 +93,6 @@ public class SqlProfilingConfig extends DefaultParameters {
      */
     public SqlProfilingConfig() {
         super(parameterKeys);
-    }
-
-    public boolean isEnabled() {
-        return getBoolean(enabled, false);
-    }
-
-    public void setEnabled(boolean enabled) {
-        putValue(SqlProfilingConfig.enabled, enabled);
     }
 
     public long getSlowActivityMillis() {
@@ -197,6 +189,14 @@ public class SqlProfilingConfig extends DefaultParameters {
 
     public void setStripComments(boolean stripComments) {
         putValue(SqlProfilingConfig.stripComments, stripComments);
+    }
+
+    public boolean isEnabled() {
+        return getBoolean(enabled, false);
+    }
+
+    public void setEnabled(boolean enabled) {
+        putValue(SqlProfilingConfig.enabled, enabled);
     }
 
     /**

@@ -193,6 +193,14 @@ export function mount(container, routeContext) {
                         <a class="nav-link"><i class="bi bi-box"></i> <span class="title">App 1</span> <i class="indicator bi bi-lightning-charge-fill"></i></a>
                     </li>
                 </ul>
+                <div class="app-controls" style="display: none;">
+                    <button type="button" class="btn btn-sm sql-toggle" title="Toggle SQL profiling" style="display: none;">
+                        <i class="bi bi-database"></i><span>SQL</span>
+                    </button>
+                    <button type="button" class="btn btn-sm log-toggle" title="Toggle log output" style="display: none;">
+                        <i class="bi bi-terminal"></i><span>Log</span>
+                    </button>
+                </div>
             </div>
             <div class="dashboard-grid row g-0" style="display: none;">
                 <div class="col-12 col-lg-6 event-box">
@@ -345,6 +353,7 @@ export function mount(container, routeContext) {
                         </div>
                         <div class="sql-traces-actions">
                             <button type="button" class="btn btn-clear-sql-traces bi bi-trash" title="Clear SQL traces"></button>
+                            <button type="button" class="btn btn-expand-sql-traces bi bi-arrows-fullscreen" title="Expand" data-title-expand="Expand" data-title-compress="Compress"></button>
                             <button type="button" class="btn btn-toggle-sql-traces bi bi-chevron-up" title="Collapse/Expand SQL traces"></button>
                         </div>
                     </div>

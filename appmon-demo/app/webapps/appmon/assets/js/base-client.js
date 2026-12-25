@@ -33,6 +33,7 @@ class BaseClient {
         this.onNodeJoined = null;
         this.onNodeStatusChanged = null;
         this.onNodeLeft = null;
+        this.onAppStateChanged = null;
         this.onRequireRebuild = null;
         this.isGatewayMode = isGatewayMode;
         this.viewerResolver = null;
@@ -264,6 +265,22 @@ class BaseClient {
             "appId:" + appId,
             "logId:" + logId,
             "loadedLines:" + loadedLines
+        ], nodeId);
+    }
+
+    setSqlEnabled(appId, enabled, nodeId) {
+        this.sendCommand([
+            "command:setSqlEnabled",
+            "appId:" + appId,
+            "enabled:" + (!!enabled)
+        ], nodeId);
+    }
+
+    setLogEnabled(appId, enabled, nodeId) {
+        this.sendCommand([
+            "command:setLogEnabled",
+            "appId:" + appId,
+            "enabled:" + (!!enabled)
         ], nodeId);
     }
 

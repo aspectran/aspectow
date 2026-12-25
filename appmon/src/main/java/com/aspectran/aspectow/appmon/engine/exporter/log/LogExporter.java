@@ -80,6 +80,8 @@ public class LogExporter extends AbstractExporter {
     /** the log file to tail */
     private final File logFile;
 
+    private volatile boolean enabled;
+
     private LogTailerListener tailerListener;
 
     private Tailer tailer;
@@ -105,6 +107,36 @@ public class LogExporter extends AbstractExporter {
         this.maxBatchSize = logInfo.getMaxBatchSize();
         this.flushDelayMillis = logInfo.getFlushDelayMillis();
         this.logFile = logFile;
+        this.enabled = logInfo.isEnabled();
+    }
+
+    /**
+     * Returns whether this log exporter is enabled.
+     * @return {@code true} if enabled, {@code false} otherwise
+     */
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    /**
+     * Enables or disables this log exporter at runtime, starting or stopping
+     * the underlying tailer when the owning {@link ExporterManager} is active.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @param managerActive whether the owning exporter manager is currently started
+     */
+    public synchronized void applyEnabled(boolean enabled, boolean managerActive) {
+        this.enabled = enabled;
+        try {
+            if (!enabled) {
+                if (isStarted()) {
+                    stop();
+                }
+            } else if (managerActive && !isStarted()) {
+                start();
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to toggle LogExporter {}: {}", getName(), e.getMessage(), e);
+        }
     }
 
     @Override
@@ -114,6 +146,9 @@ public class LogExporter extends AbstractExporter {
 
     @Override
     public void read(@NonNull List<String> messages, CommandOptions commandOptions) {
+        if (!enabled) {
+            return;
+        }
         if (lastLines > 0) {
             try {
                 List<String> lines = new ArrayList<>();
@@ -147,6 +182,9 @@ public class LogExporter extends AbstractExporter {
 
     @Override
     public void readIfChanged(@NonNull List<String> messages, @NonNull CommandOptions commandOptions) {
+        if (!enabled) {
+            return;
+        }
         if (commandOptions.hasCommand(CommandOptions.COMMAND_LOAD_PREVIOUS)) {
             if (commandOptions.hasLogId() && !getName().equals(commandOptions.getLogId())) {
                 return;
@@ -307,13 +345,19 @@ public class LogExporter extends AbstractExporter {
 
     @Override
     public void broadcast(String message) {
+        if (!enabled) {
+            return;
+        }
         exporterManager.broadcast(prefix + message);
     }
 
     public void broadcast(List<String> lines) {
+        if (!enabled) {
+            return;
+        }
         if (lines != null && !lines.isEmpty()) {
             if (lines.size() == 1) {
-                broadcast(lines.get(0));
+                broadcast(lines.getFirst());
             } else {
                 exporterManager.broadcast(prefix + String.join("\n", lines));
             }
@@ -322,6 +366,9 @@ public class LogExporter extends AbstractExporter {
 
     @Override
     protected void doStart() throws Exception {
+        if (!enabled) {
+            return;
+        }
         tailerListener = new LogTailerListener(this, exporterManager.getScheduler(), maxBatchSize, flushDelayMillis);
         tailer = Tailer.builder()
                 .setFile(logFile)

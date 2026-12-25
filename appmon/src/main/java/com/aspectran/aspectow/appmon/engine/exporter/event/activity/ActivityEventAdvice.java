@@ -186,7 +186,7 @@ public class ActivityEventAdvice {
         }
     }
 
-    private ActivitySqlCollector.TraceContext buildTraceContext(
+    private ActivitySqlCollector.@NonNull TraceContext buildTraceContext(
             @NonNull Activity activity,
             long elapsedTime,
             boolean hasUnhandledError,

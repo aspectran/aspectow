@@ -43,6 +43,8 @@ import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_LOAD_PREVIOUS;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_PING;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_REFRESH;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_LOG_ENABLED;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_ENABLED;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SUBSCRIBE;
 import static com.aspectran.aspectow.node.manager.NodeMessageProtocol.NODES_BASE_PATH;
 
@@ -126,6 +128,12 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
             case COMMAND_FOCUS:
                 focus(session, commandOptions);
                 break;
+            case COMMAND_SET_SQL_ENABLED:
+                setSqlEnabled(session, commandOptions);
+                break;
+            case COMMAND_SET_LOG_ENABLED:
+                setLogEnabled(session, commandOptions);
+                break;
         }
     }
 
@@ -153,6 +161,7 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
 
             messageRelayManager.registerSession(session.getId(), this);
             WebsocketRelaySession relaySession = new WebsocketRelaySession(session);
+            relaySession.setDemo(AppMonTokenIssuer.isDemoToken(session.getPathParameters().get("token")));
             if (isExplicitNode) {
                 relaySession.setSubscribedNodeId(nodeToSubscribe);
             }
@@ -218,6 +227,35 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
             RelaySession relaySession = new WebsocketRelaySession(session);
             relaySession.setFocusedAppId(focusedAppId);
         }
+    }
+
+    private void setSqlEnabled(@NonNull Session session, @NonNull CommandOptions commandOptions) {
+        if (isDemoSession(session) || !commandOptions.hasEnabled()) {
+            return;
+        }
+        String nodeId = commandOptions.getNodeId();
+        if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
+            messageRelayManager.setSqlEnabled(commandOptions.getAppId(), commandOptions.isEnabled());
+        }
+    }
+
+    private void setLogEnabled(@NonNull Session session, @NonNull CommandOptions commandOptions) {
+        if (isDemoSession(session) || !commandOptions.hasEnabled()) {
+            return;
+        }
+        String nodeId = commandOptions.getNodeId();
+        if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
+            messageRelayManager.setLogEnabled(commandOptions.getAppId(), commandOptions.isEnabled());
+        }
+    }
+
+    private boolean isDemoSession(@NonNull Session session) {
+        WebsocketRelaySession relaySession = new WebsocketRelaySession(session);
+        if (relaySession.isDemo()) {
+            return true;
+        }
+        String token = session.getPathParameters().get("token");
+        return AppMonTokenIssuer.isDemoToken(token);
     }
 
     private void refreshData(@NonNull Session session, @NonNull CommandOptions commandOptions) {

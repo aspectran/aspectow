@@ -17,7 +17,11 @@ package com.aspectran.aspectow.appmon.engine.manager;
 
 import com.aspectran.aspectow.appmon.engine.config.AppInfo;
 import com.aspectran.aspectow.appmon.engine.config.AppInfoHolder;
+import com.aspectran.aspectow.appmon.engine.config.EventInfo;
+import com.aspectran.aspectow.appmon.engine.config.LogInfo;
 import com.aspectran.aspectow.appmon.engine.config.PollingConfig;
+import com.aspectran.aspectow.appmon.engine.config.ProfilingConfig;
+import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.persist.PersistManager;
 import com.aspectran.aspectow.appmon.engine.relay.MessageRelayManager;
 import com.aspectran.aspectow.appmon.engine.relay.remote.NodeMessageRelayHandler;
@@ -37,11 +41,13 @@ import com.aspectran.core.context.ActivityContext;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -360,6 +366,81 @@ public class AppMonManager extends InstantActivitySupport {
         } else {
             return new String[0];
         }
+    }
+
+    /**
+     * Resolves the effective SQL profiling and log streaming enabled states per application,
+     * applying any runtime toggle overrides on top of the configured defaults.
+     * @param appInfoList the list of application definitions
+     * @return a map of {@code appId -> { sqlEnabled?, logEnabled? }}
+     */
+    @NonNull
+    public Map<String, Map<String, Boolean>> getAppToggleStates(@Nullable List<AppInfo> appInfoList) {
+        if (appInfoList == null || appInfoList.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Map<String, Boolean>> states = new LinkedHashMap<>();
+        for (AppInfo appInfo : appInfoList) {
+            String appId = appInfo.getAppId();
+            if (appId == null || states.containsKey(appId)) {
+                continue;
+            }
+            Boolean sqlEnabled = resolveSqlEnabled(appInfo);
+            Boolean logOverride = messageRelayManager.getLogEnabledOverride(appId);
+            Boolean logEnabled = resolveLogEnabled(appInfo, logOverride);
+            if (sqlEnabled != null || logEnabled != null) {
+                Map<String, Boolean> appState = new LinkedHashMap<>(3);
+                if (sqlEnabled != null) {
+                    appState.put("sqlEnabled", sqlEnabled);
+                }
+                if (logEnabled != null) {
+                    appState.put("logEnabled", logEnabled);
+                    if (logOverride != null) {
+                        appState.put("logOverridden", Boolean.TRUE);
+                    }
+                }
+                states.put(appId, appState);
+            }
+        }
+        return states;
+    }
+
+    @Nullable
+    private Boolean resolveSqlEnabled(@NonNull AppInfo appInfo) {
+        List<EventInfo> events = appInfo.getEventInfoList();
+        if (events == null || events.isEmpty()) {
+            return null;
+        }
+        SqlProfilingConfig configured = null;
+        for (EventInfo eventInfo : events) {
+            ProfilingConfig profiling = eventInfo.getProfilingConfig();
+            if (profiling != null && profiling.hasSqlProfilingConfig()) {
+                configured = profiling.getSqlProfilingConfig();
+                break;
+            }
+        }
+        if (configured == null) {
+            return null;
+        }
+        Boolean override = messageRelayManager.getSqlEnabledOverride(appInfo.getAppId());
+        return (override != null ? override : configured.isEnabled());
+    }
+
+    @Nullable
+    private Boolean resolveLogEnabled(@NonNull AppInfo appInfo, @Nullable Boolean logOverride) {
+        List<LogInfo> logs = appInfo.getLogInfoList();
+        if (logs == null || logs.isEmpty()) {
+            return null;
+        }
+        if (logOverride != null) {
+            return logOverride;
+        }
+        for (LogInfo logInfo : logs) {
+            if (logInfo.isEnabled()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

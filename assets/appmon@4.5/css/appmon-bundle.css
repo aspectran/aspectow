@@ -70,7 +70,53 @@
     border-bottom: 1px solid #ddd;
 }
 .app-bar {
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 1px;
     border-bottom: 1px solid #ddd;
+}
+.app-bar > .app.tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-bottom: none;
+}
+.app-bar .app-controls {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    flex-shrink: 0;
+}
+.app-bar .app-controls .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.2;
+    border: 0;
+    border-left: 1px solid #dddddd;
+    border-radius: 0;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    transition: background-color .15s ease, color .15s ease;
+}
+.app-bar .app-controls .btn:last-child {
+    border-right: 1px solid #dddddd;
+}
+.app-bar .app-controls .btn:hover {
+    background-color: rgba(0, 0, 0, .06);
+    color: #0f172a;
+}
+.app-bar .app-controls .btn.on {
+    background-color: #e0f2fe;
+    color: #0284c7;
+}
+.app-bar .app-controls .btn.on:hover {
+    background-color: #bae6fd;
+    color: #0369a1;
 }
 
 .tabs {
@@ -431,6 +477,10 @@
 :is(.metric-popover, .metric-detail-card) .popover-details strong {
     color: #64748b;
     margin-right: 3px;
+}
+
+.dashboard-grid {
+    box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
 }
 
 .control-bar {
@@ -1123,7 +1173,6 @@
 
 .charts-box {
     display: none;
-    box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
 }
 .charts-box .chart-box {
     position: relative;
@@ -1496,16 +1545,56 @@
 }
 .sql-traces-box .sql-traces-actions .btn {
     padding: 3px 6px;
-    font-size: 0.75rem;
     line-height: 1;
     border: none;
     background: transparent;
     color: #4a5568;
-    border-radius: 3px;
+    border-radius: 4px;
 }
 .sql-traces-box .sql-traces-actions .btn:hover {
     color: #000;
     background-color: rgba(0, 0, 0, 0.08);
+}
+.sql-traces-box .sql-traces-actions .btn.on {
+    color: #0284c7;
+    background-color: #e0f2fe;
+}
+.sql-traces-box.maximized {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 9999;
+    display: flex !important;
+    flex-direction: column;
+    border-radius: 0;
+}
+.sql-traces-box.maximized .sql-traces-header {
+    cursor: default;
+    flex-shrink: 0;
+}
+.sql-traces-box.maximized .sql-traces-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.sql-traces-box.maximized .sql-traces-split {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+}
+.sql-traces-box.maximized .sql-traces-list-pane,
+.sql-traces-box.maximized .sql-traces-detail-pane {
+    max-height: none;
+    height: 50%;
+}
+@media (min-width: 992px) {
+    .sql-traces-box.maximized .sql-traces-list-pane,
+    .sql-traces-box.maximized .sql-traces-detail-pane {
+        height: 100%;
+    }
 }
 .sql-traces-box .sql-traces-body {
     background-color: transparent;
@@ -1765,6 +1854,23 @@
         background-color: #111;
         border-color: #353b3e;
     }
+    .app-bar .app-controls .btn {
+        background: transparent;
+        border-color: #3b3f42;
+        color: #94a3b8;
+    }
+    .app-bar .app-controls .btn:hover {
+        background-color: rgba(255, 255, 255, .08);
+        color: #f8fafc;
+    }
+    .app-bar .app-controls .btn.on {
+        background-color: rgba(56, 189, 248, .15);
+        color: #38bdf8;
+    }
+    .app-bar .app-controls .btn.on:hover {
+        background-color: rgba(56, 189, 248, .25);
+        color: #7dd3fc;
+    }
 
     .metrics-bar .metric:hover {
         background-color: rgba(255, 255, 255, .06);
@@ -1862,6 +1968,10 @@
     }
     :is(.metric-popover, .metric-detail-card) .popover-details strong {
         color: #bbc1d2;
+    }
+
+    .dashboard-grid {
+        box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
     }
 
     .control-bar {
@@ -2052,12 +2162,10 @@
 
     .charts-box {
         background-color: #000;
-        box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
     }
     .charts-box .chart-box {
         background-color: #000;
         border-top: 1px solid #212426;
-        box-shadow: 0 6px 10px -10px rgba(50, 50, 50, 0.45);
     }
     .charts-box .chart-box .chart .chart-zoom-controls {
         background-color: rgba(30, 36, 40, 0.85);
@@ -2215,6 +2323,10 @@
     .sql-traces-box .sql-traces-actions .btn:hover {
         color: #fff;
         background-color: rgba(255, 255, 255, 0.1);
+    }
+    .sql-traces-box .sql-traces-actions .btn.on {
+        color: #38bdf8;
+        background-color: rgba(56, 189, 248, 0.15);
     }
     .sql-traces-box .sql-traces-detail-pane {
         background-color: #141718;

@@ -62,6 +62,8 @@ public class PollingRelaySession implements RelaySession {
 
     private String focusedAppId;
 
+    private boolean demo;
+
     /**
      * Instantiates a new PollingRelaySession.
      * @param id the unique identifier of this session
@@ -229,6 +231,15 @@ public class PollingRelaySession implements RelaySession {
                 expiryTimer.schedule(sessionTimeout);
             }
         }
+    }
+
+    @Override
+    public boolean isDemo() {
+        return demo;
+    }
+
+    public void setDemo(boolean demo) {
+        this.demo = demo;
     }
 
     /**

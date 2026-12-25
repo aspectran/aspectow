@@ -15,6 +15,9 @@
  */
 package com.aspectran.aspectow.appmon.engine.exporter;
 
+import com.aspectran.aspectow.appmon.engine.exporter.event.EventExporter;
+import com.aspectran.aspectow.appmon.engine.exporter.event.activity.ActivityEventReader;
+import com.aspectran.aspectow.appmon.engine.exporter.log.LogExporter;
 import com.aspectran.aspectow.appmon.engine.manager.AppMonManager;
 import com.aspectran.aspectow.appmon.engine.relay.CommandOptions;
 import com.aspectran.core.activity.InstantAction;
@@ -164,12 +167,64 @@ public class ExporterManager {
         scheduler = new ScheduledExecutorScheduler(exporterType + "ExportScheduler", true);
         scheduler.start();
         for (Exporter exporter : exporters.values()) {
+            if (exporter instanceof LogExporter logExporter && !logExporter.isEnabled()) {
+                continue;
+            }
             try {
                 exporter.start();
             } catch (Exception e) {
                 logger.warn(e.getMessage(), e);
             }
         }
+    }
+
+    /**
+     * Returns whether this manager has been started.
+     * @return {@code true} if started, {@code false} otherwise
+     */
+    public synchronized boolean isStarted() {
+        return (scheduler != null);
+    }
+
+    /**
+     * Enables or disables all {@link LogExporter} instances managed by this manager.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return {@code true} if one or more log exporters were updated
+     */
+    public synchronized boolean setLogEnabled(boolean enabled) {
+        if (exporterType != ExporterType.LOG) {
+            return false;
+        }
+        boolean managerActive = isStarted();
+        boolean updated = false;
+        for (Exporter exporter : exporters.values()) {
+            if (exporter instanceof LogExporter logExporter) {
+                logExporter.applyEnabled(enabled, managerActive);
+                updated = true;
+            }
+        }
+        return updated;
+    }
+
+    /**
+     * Enables or disables SQL profiling on any managed {@link ActivityEventReader}.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return {@code true} if an {@link ActivityEventReader} with SQL profiling config was updated
+     */
+    public boolean setSqlEnabled(boolean enabled) {
+        if (exporterType != ExporterType.EVENT) {
+            return false;
+        }
+        boolean updated = false;
+        for (Exporter exporter : exporters.values()) {
+            if (exporter instanceof EventExporter eventExporter &&
+                    eventExporter.getEventReader() instanceof ActivityEventReader reader) {
+                if (reader.setSqlProfilingEnabled(enabled)) {
+                    updated = true;
+                }
+            }
+        }
+        return updated;
     }
 
     /**
