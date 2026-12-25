@@ -1274,11 +1274,8 @@ class DashboardBuilder {
                     const eventId = sqlTracesBox.dataset.eventId || "activity";
                     const viewer = (groupId && this.groupViewers[groupId]) ||
                         (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                    if (viewer && traceId && typeof viewer.toggleSqlTraceExpanded === "function") {
-                        const expanded = viewer.toggleSqlTraceExpanded(appId, eventId, traceId);
-                        itemEl.classList.toggle("expanded", expanded);
-                    } else {
-                        itemEl.classList.toggle("expanded");
+                    if (viewer && traceId && typeof viewer.selectSqlTrace === "function") {
+                        viewer.selectSqlTrace(appId, eventId, traceId);
                     }
                 }
                 return;

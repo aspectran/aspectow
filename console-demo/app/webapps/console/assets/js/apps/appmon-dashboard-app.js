@@ -349,8 +349,16 @@ export function mount(container, routeContext) {
                         </div>
                     </div>
                     <div class="sql-traces-body">
-                        <div class="sql-traces-empty">No slow or N+1 SQL traces captured yet.</div>
-                        <div class="sql-traces-list"></div>
+                        <div class="row g-0 sql-traces-split">
+                            <div class="col-12 col-lg-6 sql-traces-list-pane">
+                                <div class="sql-traces-empty">No slow or N+1 SQL traces captured yet.</div>
+                                <div class="sql-traces-list"></div>
+                            </div>
+                            <div class="col-12 col-lg-6 sql-traces-detail-pane">
+                                <div class="sql-traces-detail-empty">Select a trace to inspect SQL statements.</div>
+                                <div class="sql-traces-detail-content" style="display: none;"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="col-12 console-box">

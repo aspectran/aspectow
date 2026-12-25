@@ -479,11 +479,20 @@
         color: #fff;
         background-color: rgba(255, 255, 255, 0.1);
     }
-    .sql-traces-box .sql-traces-empty {
+    .sql-traces-box .sql-traces-detail-pane {
+        background-color: #141718;
+        border-color: #33383b;
+    }
+    .sql-traces-box .sql-traces-empty,
+    .sql-traces-box .sql-traces-detail-empty {
         color: #94a3b8;
     }
     .sql-traces-box .sql-trace-item {
         border-bottom-color: #2b3033;
+    }
+    .sql-traces-box .sql-trace-item.selected {
+        background-color: rgba(0, 164, 110, 0.14);
+        border-left-color: #00a46e;
     }
     .sql-traces-box .sql-trace-summary:hover {
         background-color: rgba(255, 255, 255, 0.04);
@@ -491,7 +500,8 @@
     .sql-traces-box .sql-trace-time {
         color: #94a3b8;
     }
-    .sql-traces-box .sql-trace-left .node-badge {
+    .sql-traces-box .sql-trace-left .node-badge,
+    .sql-traces-box .sql-trace-detail-meta .node-badge {
         background-color: #2e5469;
         color: #f1f5f9;
     }
@@ -532,9 +542,12 @@
     .sql-traces-box .sql-trace-total {
         color: #e2e8f0;
     }
+    .sql-traces-box .sql-trace-detail-header {
+        background-color: #1f2326;
+        border-bottom-color: #2b3033;
+    }
     .sql-traces-box .sql-trace-detail {
         background-color: #141718;
-        border-top-color: #2f3639;
     }
     .sql-traces-box .sql-statements-table th {
         color: #94a3b8;

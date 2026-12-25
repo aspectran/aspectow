@@ -781,8 +781,9 @@ class DashboardViewer {
             state = {
                 items: [],
                 ids: new Set(),
-                expandedIds: new Set(),
-                dropped: 0
+                selectedId: null,
+                dropped: 0,
+                anonSeq: 0
             };
             this.sqlTracesByKey[exporterKey] = state;
         }
@@ -792,26 +793,33 @@ class DashboardViewer {
     processSqlTrace(nodeId, appId, exporterKey, traceData) {
         if (!traceData) return;
         const state = this.getSqlTraceState(exporterKey);
-        const traceId = traceData.id ? String(traceData.id) : null;
-        if (traceId && state.ids.has(traceId)) {
+        const rawId = traceData.id ? String(traceData.id) : null;
+        if (rawId && state.ids.has(rawId)) {
             return;
         }
-        if (traceId) {
-            state.ids.add(traceId);
+        const traceId = rawId || ("anon-" + (++state.anonSeq));
+        if (rawId) {
+            state.ids.add(rawId);
         }
         state.items.unshift({
+            id: traceId,
+            rawId: rawId,
             nodeId: nodeId ? String(nodeId) : "",
             trace: traceData
         });
         if (state.items.length > this.maxSqlTraces) {
             const removed = state.items.splice(this.maxSqlTraces);
             for (let i = 0; i < removed.length; i++) {
-                const rid = removed[i].trace && removed[i].trace.id ? String(removed[i].trace.id) : null;
-                if (rid) {
-                    state.ids.delete(rid);
-                    state.expandedIds.delete(rid);
+                if (removed[i].rawId) {
+                    state.ids.delete(removed[i].rawId);
+                }
+                if (state.selectedId === removed[i].id) {
+                    state.selectedId = null;
                 }
             }
+        }
+        if (!state.selectedId && state.items.length > 0) {
+            state.selectedId = state.items[0].id;
         }
         if (typeof traceData.dropped === "number" && traceData.dropped > state.dropped) {
             state.dropped = traceData.dropped;
@@ -826,21 +834,30 @@ class DashboardViewer {
         if (state) {
             state.items.length = 0;
             state.ids.clear();
-            state.expandedIds.clear();
+            state.selectedId = null;
             state.dropped = 0;
         }
         this.renderSqlTraces(exporterKey);
     }
 
-    toggleSqlTraceExpanded(appId, eventId, traceId) {
+    selectSqlTrace(appId, eventId, traceId) {
         if (!traceId) return false;
         const exporterKey = appId + ":event:" + (eventId || "activity");
         const state = this.getSqlTraceState(exporterKey);
-        if (state.expandedIds.has(traceId)) {
-            state.expandedIds.delete(traceId);
+        const targetId = String(traceId);
+        if (!state.items.some(item => item.id === targetId)) {
             return false;
         }
-        state.expandedIds.add(traceId);
+        state.selectedId = targetId;
+        const boxEl = this.sqlTraceDisplays[exporterKey];
+        if (boxEl) {
+            const items = boxEl.querySelectorAll(".sql-trace-item");
+            for (let i = 0; i < items.length; i++) {
+                const el = items[i];
+                el.classList.toggle("selected", el.getAttribute("data-trace-id") === targetId);
+            }
+            this.renderSqlTraceDetail(boxEl, state);
+        }
         return true;
     }
 
@@ -863,6 +880,48 @@ class DashboardViewer {
             case "sql-error": return "ERROR";
             default: return String(reason || "").toUpperCase();
         }
+    }
+
+    formatSqlRequestLabel(trace) {
+        const req = (trace && trace.request) || {};
+        return [req.method, req.name || req.translet].filter(Boolean).join(" ") || "(activity)";
+    }
+
+    appendSqlReasonBadges(container, reasons) {
+        if (!Array.isArray(reasons)) return;
+        for (let r = 0; r < reasons.length; r++) {
+            const reason = reasons[r];
+            const badge = document.createElement("span");
+            badge.className = "sql-reason-badge reason-" + String(reason).replace(/[^a-z0-9-]/gi, "");
+            badge.textContent = this.formatSqlReasonLabel(reason);
+            container.appendChild(badge);
+        }
+    }
+
+    appendSqlStats(container, sql, elapsedTime) {
+        const s = sql || {};
+        const sqlCountEl = document.createElement("span");
+        sqlCountEl.className = "sql-trace-stat";
+        sqlCountEl.textContent = (s.count || 0) + " SQL";
+        container.appendChild(sqlCountEl);
+
+        if (s.timeMs !== undefined && s.timeMs !== null) {
+            const dbTimeEl = document.createElement("span");
+            dbTimeEl.className = "sql-trace-stat";
+            dbTimeEl.textContent = "DB " + s.timeMs + "ms";
+            container.appendChild(dbTimeEl);
+        }
+        if (s.poolWaitMs > 0) {
+            const waitEl = document.createElement("span");
+            waitEl.className = "sql-trace-stat is-warn";
+            waitEl.textContent = "wait " + s.poolWaitMs + "ms";
+            container.appendChild(waitEl);
+        }
+
+        const totalTimeEl = document.createElement("span");
+        totalTimeEl.className = "sql-trace-total";
+        totalTimeEl.textContent = (elapsedTime !== undefined && elapsedTime !== null ? elapsedTime : 0) + "ms";
+        container.appendChild(totalTimeEl);
     }
 
     renderSqlTraces(exporterKey) {
@@ -890,27 +949,28 @@ class DashboardViewer {
         if (!listEl) return;
 
         if (state.items.length === 0) {
+            state.selectedId = null;
             listEl.textContent = "";
             if (emptyEl) emptyEl.style.display = "";
+            this.renderSqlTraceDetail(boxEl, state);
             return;
         }
         if (emptyEl) emptyEl.style.display = "none";
+
+        if (!state.selectedId || !state.items.some(item => item.id === state.selectedId)) {
+            state.selectedId = state.items[0].id;
+        }
 
         const frag = document.createDocumentFragment();
         for (let i = 0; i < state.items.length; i++) {
             const entry = state.items[i];
             const t = entry.trace || {};
-            const sql = t.sql || {};
-            const req = t.request || {};
-            const traceId = t.id ? String(t.id) : "";
 
             const itemEl = document.createElement("div");
             itemEl.className = "sql-trace-item";
-            if (traceId) {
-                itemEl.setAttribute("data-trace-id", traceId);
-                if (state.expandedIds.has(traceId)) {
-                    itemEl.classList.add("expanded");
-                }
+            itemEl.setAttribute("data-trace-id", entry.id);
+            if (entry.id === state.selectedId) {
+                itemEl.classList.add("selected");
             }
 
             const summaryEl = document.createElement("div");
@@ -933,170 +993,206 @@ class DashboardViewer {
 
             const reqEl = document.createElement("span");
             reqEl.className = "sql-trace-request";
-            const reqLabel = [req.method, req.name || req.translet].filter(Boolean).join(" ") || "(activity)";
+            const reqLabel = this.formatSqlRequestLabel(t);
             reqEl.textContent = reqLabel;
             reqEl.title = reqLabel;
             leftEl.appendChild(reqEl);
 
-            if (Array.isArray(t.reasons)) {
-                for (let r = 0; r < t.reasons.length; r++) {
-                    const reason = t.reasons[r];
-                    const badge = document.createElement("span");
-                    badge.className = "sql-reason-badge reason-" + String(reason).replace(/[^a-z0-9-]/gi, "");
-                    badge.textContent = this.formatSqlReasonLabel(reason);
-                    leftEl.appendChild(badge);
-                }
-            }
+            this.appendSqlReasonBadges(leftEl, t.reasons);
 
             const rightEl = document.createElement("div");
             rightEl.className = "sql-trace-right";
-
-            const sqlCountEl = document.createElement("span");
-            sqlCountEl.className = "sql-trace-stat";
-            sqlCountEl.textContent = (sql.count || 0) + " SQL";
-            rightEl.appendChild(sqlCountEl);
-
-            if (sql.timeMs !== undefined && sql.timeMs !== null) {
-                const dbTimeEl = document.createElement("span");
-                dbTimeEl.className = "sql-trace-stat";
-                dbTimeEl.textContent = "DB " + sql.timeMs + "ms";
-                rightEl.appendChild(dbTimeEl);
-            }
-            if (sql.poolWaitMs > 0) {
-                const waitEl = document.createElement("span");
-                waitEl.className = "sql-trace-stat is-warn";
-                waitEl.textContent = "wait " + sql.poolWaitMs + "ms";
-                rightEl.appendChild(waitEl);
-            }
-
-            const totalTimeEl = document.createElement("span");
-            totalTimeEl.className = "sql-trace-total";
-            totalTimeEl.textContent = (t.elapsedTime !== undefined && t.elapsedTime !== null ? t.elapsedTime : 0) + "ms";
-            rightEl.appendChild(totalTimeEl);
+            this.appendSqlStats(rightEl, t.sql, t.elapsedTime);
 
             summaryEl.appendChild(leftEl);
             summaryEl.appendChild(rightEl);
             itemEl.appendChild(summaryEl);
-
-            const detailEl = document.createElement("div");
-            detailEl.className = "sql-trace-detail";
-
-            const statements = Array.isArray(t.statements) ? t.statements : [];
-            const totalSqlMs = (sql.timeMs && sql.timeMs > 0) ? sql.timeMs : 0;
-
-            if (statements.length > 0 || (t.others && t.others.count > 0)) {
-                const table = document.createElement("table");
-                table.className = "sql-statements-table";
-                const thead = document.createElement("thead");
-                const headRow = document.createElement("tr");
-                ["Type", "Count", "Time / Max", "SQL Statement"].forEach((title, idx) => {
-                    const th = document.createElement("th");
-                    if (idx === 1 || idx === 2) th.className = "text-end";
-                    th.textContent = title;
-                    headRow.appendChild(th);
-                });
-                thead.appendChild(headRow);
-                table.appendChild(thead);
-
-                const tbody = document.createElement("tbody");
-                for (let s = 0; s < statements.length; s++) {
-                    const st = statements[s];
-                    const tr = document.createElement("tr");
-                    if (st.failed > 0) tr.className = "has-error";
-
-                    const tdType = document.createElement("td");
-                    const typeSpan = document.createElement("span");
-                    typeSpan.className = "sql-type-badge type-" + String(st.type || "other");
-                    typeSpan.textContent = String(st.type || "other").toUpperCase();
-                    tdType.appendChild(typeSpan);
-                    tr.appendChild(tdType);
-
-                    const tdCount = document.createElement("td");
-                    tdCount.className = "text-end";
-                    tdCount.textContent = st.batchSize ? (st.count + " (batch " + st.batchSize + ")") : String(st.count || 0);
-                    tr.appendChild(tdCount);
-
-                    const tdTime = document.createElement("td");
-                    tdTime.className = "text-end";
-                    if (st.totalMs !== undefined && st.totalMs !== null) {
-                        const timeText = document.createElement("div");
-                        timeText.textContent = st.totalMs + "ms / " + (st.maxMs || 0) + "ms";
-                        tdTime.appendChild(timeText);
-                        if (totalSqlMs > 0) {
-                            const pct = Math.min(100, Math.round((st.totalMs / totalSqlMs) * 100));
-                            const bar = document.createElement("div");
-                            bar.className = "sql-ratio-bar";
-                            const fill = document.createElement("div");
-                            fill.className = "sql-ratio-fill";
-                            fill.style.width = pct + "%";
-                            bar.appendChild(fill);
-                            tdTime.appendChild(bar);
-                        }
-                    } else {
-                        tdTime.textContent = "-";
-                    }
-                    tr.appendChild(tdTime);
-
-                    const tdSql = document.createElement("td");
-                    tdSql.className = "sql-cell";
-                    const sqlWrap = document.createElement("div");
-                    sqlWrap.className = "sql-text-wrap";
-
-                    const codeEl = document.createElement("code");
-                    codeEl.className = "sql-text";
-                    codeEl.textContent = st.sql || "(no sql text)";
-                    codeEl.title = "Click to expand/collapse SQL";
-                    sqlWrap.appendChild(codeEl);
-
-                    if (st.sql) {
-                        const copyBtn = document.createElement("button");
-                        copyBtn.type = "button";
-                        copyBtn.className = "btn btn-copy-sql bi bi-clipboard";
-                        copyBtn.title = "Copy SQL";
-                        sqlWrap.appendChild(copyBtn);
-                    }
-                    tdSql.appendChild(sqlWrap);
-
-                    if (st.statementId) {
-                        const idEl = document.createElement("div");
-                        idEl.className = "sql-statement-id";
-                        idEl.textContent = st.statementId;
-                        tdSql.appendChild(idEl);
-                    }
-                    tr.appendChild(tdSql);
-                    tbody.appendChild(tr);
-                }
-
-                if (t.others && t.others.count > 0) {
-                    const tr = document.createElement("tr");
-                    tr.className = "sql-others-row";
-                    const tdType = document.createElement("td");
-                    tdType.textContent = "OTHER";
-                    const tdCount = document.createElement("td");
-                    tdCount.className = "text-end";
-                    tdCount.textContent = String(t.others.count);
-                    const tdTime = document.createElement("td");
-                    tdTime.className = "text-end";
-                    tdTime.textContent = (t.others.totalMs || 0) + "ms";
-                    const tdDesc = document.createElement("td");
-                    tdDesc.className = "text-muted fst-italic";
-                    tdDesc.textContent = "Truncated or grouped overflow statements";
-                    tr.appendChild(tdType);
-                    tr.appendChild(tdCount);
-                    tr.appendChild(tdTime);
-                    tr.appendChild(tdDesc);
-                    tbody.appendChild(tr);
-                }
-
-                table.appendChild(tbody);
-                detailEl.appendChild(table);
-            }
-            itemEl.appendChild(detailEl);
             frag.appendChild(itemEl);
         }
 
         listEl.textContent = "";
         listEl.appendChild(frag);
+        this.renderSqlTraceDetail(boxEl, state);
+    }
+
+    renderSqlTraceDetail(boxEl, state) {
+        const detailEmptyEl = boxEl.querySelector(".sql-traces-detail-empty");
+        const detailContentEl = boxEl.querySelector(".sql-traces-detail-content");
+        if (!detailContentEl) return;
+
+        const entry = state.selectedId
+            ? state.items.find(item => item.id === state.selectedId)
+            : null;
+        if (!entry) {
+            detailContentEl.textContent = "";
+            detailContentEl.style.display = "none";
+            if (detailEmptyEl) detailEmptyEl.style.display = "";
+            return;
+        }
+        if (detailEmptyEl) detailEmptyEl.style.display = "none";
+        detailContentEl.style.display = "";
+
+        const t = entry.trace || {};
+        const sql = t.sql || {};
+        const statements = Array.isArray(t.statements) ? t.statements : [];
+        const totalSqlMs = (sql.timeMs && sql.timeMs > 0) ? sql.timeMs : 0;
+
+        const frag = document.createDocumentFragment();
+
+        const headerEl = document.createElement("div");
+        headerEl.className = "sql-trace-detail-header";
+
+        const metaLeft = document.createElement("div");
+        metaLeft.className = "sql-trace-detail-meta";
+
+        const timeEl = document.createElement("span");
+        timeEl.className = "sql-trace-time";
+        timeEl.textContent = this.formatSqlTraceTime(t.timestamp);
+        metaLeft.appendChild(timeEl);
+
+        if (this.isGroupView && entry.nodeId) {
+            const nodeBadge = document.createElement("span");
+            nodeBadge.className = "node-badge";
+            nodeBadge.textContent = entry.nodeId;
+            metaLeft.appendChild(nodeBadge);
+        }
+
+        const reqEl = document.createElement("span");
+        reqEl.className = "sql-trace-request";
+        const reqLabel = this.formatSqlRequestLabel(t);
+        reqEl.textContent = reqLabel;
+        reqEl.title = reqLabel;
+        metaLeft.appendChild(reqEl);
+
+        this.appendSqlReasonBadges(metaLeft, t.reasons);
+
+        const metaRight = document.createElement("div");
+        metaRight.className = "sql-trace-right";
+        this.appendSqlStats(metaRight, sql, t.elapsedTime);
+
+        headerEl.appendChild(metaLeft);
+        headerEl.appendChild(metaRight);
+        frag.appendChild(headerEl);
+
+        const bodyEl = document.createElement("div");
+        bodyEl.className = "sql-trace-detail";
+
+        if (statements.length > 0 || (t.others && t.others.count > 0)) {
+            const table = document.createElement("table");
+            table.className = "sql-statements-table";
+            const thead = document.createElement("thead");
+            const headRow = document.createElement("tr");
+            ["Type", "Count", "Time / Max", "SQL Statement"].forEach((title, idx) => {
+                const th = document.createElement("th");
+                if (idx === 1 || idx === 2) th.className = "text-end";
+                th.textContent = title;
+                headRow.appendChild(th);
+            });
+            thead.appendChild(headRow);
+            table.appendChild(thead);
+
+            const tbody = document.createElement("tbody");
+            for (let s = 0; s < statements.length; s++) {
+                const st = statements[s];
+                const tr = document.createElement("tr");
+                if (st.failed > 0) tr.className = "has-error";
+
+                const tdType = document.createElement("td");
+                const typeSpan = document.createElement("span");
+                typeSpan.className = "sql-type-badge type-" + String(st.type || "other");
+                typeSpan.textContent = String(st.type || "other").toUpperCase();
+                tdType.appendChild(typeSpan);
+                tr.appendChild(tdType);
+
+                const tdCount = document.createElement("td");
+                tdCount.className = "text-end";
+                tdCount.textContent = st.batchSize ? (st.count + " (batch " + st.batchSize + ")") : String(st.count || 0);
+                tr.appendChild(tdCount);
+
+                const tdTime = document.createElement("td");
+                tdTime.className = "text-end";
+                if (st.totalMs !== undefined && st.totalMs !== null) {
+                    const timeText = document.createElement("div");
+                    timeText.textContent = st.totalMs + "ms / " + (st.maxMs || 0) + "ms";
+                    tdTime.appendChild(timeText);
+                    if (totalSqlMs > 0) {
+                        const pct = Math.min(100, Math.round((st.totalMs / totalSqlMs) * 100));
+                        const bar = document.createElement("div");
+                        bar.className = "sql-ratio-bar";
+                        const fill = document.createElement("div");
+                        fill.className = "sql-ratio-fill";
+                        fill.style.width = pct + "%";
+                        bar.appendChild(fill);
+                        tdTime.appendChild(bar);
+                    }
+                } else {
+                    tdTime.textContent = "-";
+                }
+                tr.appendChild(tdTime);
+
+                const tdSql = document.createElement("td");
+                tdSql.className = "sql-cell";
+                const sqlWrap = document.createElement("div");
+                sqlWrap.className = "sql-text-wrap";
+
+                const codeEl = document.createElement("code");
+                codeEl.className = "sql-text";
+                codeEl.textContent = st.sql || "(no sql text)";
+                codeEl.title = "Click to expand/collapse SQL";
+                sqlWrap.appendChild(codeEl);
+
+                if (st.sql) {
+                    const copyBtn = document.createElement("button");
+                    copyBtn.type = "button";
+                    copyBtn.className = "btn btn-copy-sql bi bi-clipboard";
+                    copyBtn.title = "Copy SQL";
+                    sqlWrap.appendChild(copyBtn);
+                }
+                tdSql.appendChild(sqlWrap);
+
+                if (st.statementId) {
+                    const idEl = document.createElement("div");
+                    idEl.className = "sql-statement-id";
+                    idEl.textContent = st.statementId;
+                    tdSql.appendChild(idEl);
+                }
+                tr.appendChild(tdSql);
+                tbody.appendChild(tr);
+            }
+
+            if (t.others && t.others.count > 0) {
+                const tr = document.createElement("tr");
+                tr.className = "sql-others-row";
+                const tdType = document.createElement("td");
+                tdType.textContent = "OTHER";
+                const tdCount = document.createElement("td");
+                tdCount.className = "text-end";
+                tdCount.textContent = String(t.others.count);
+                const tdTime = document.createElement("td");
+                tdTime.className = "text-end";
+                tdTime.textContent = (t.others.totalMs || 0) + "ms";
+                const tdDesc = document.createElement("td");
+                tdDesc.className = "text-muted fst-italic";
+                tdDesc.textContent = "Truncated or grouped overflow statements";
+                tr.appendChild(tdType);
+                tr.appendChild(tdCount);
+                tr.appendChild(tdTime);
+                tr.appendChild(tdDesc);
+                tbody.appendChild(tr);
+            }
+
+            table.appendChild(tbody);
+            bodyEl.appendChild(table);
+        } else {
+            const emptyStmtEl = document.createElement("div");
+            emptyStmtEl.className = "sql-traces-detail-empty";
+            emptyStmtEl.textContent = "No SQL statements recorded.";
+            bodyEl.appendChild(emptyStmtEl);
+        }
+
+        frag.appendChild(bodyEl);
+        detailContentEl.textContent = "";
+        detailContentEl.appendChild(frag);
     }
 
     enqueueOverflowArrival(key, delay, onArriving) {

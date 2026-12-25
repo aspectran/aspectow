@@ -1508,18 +1508,38 @@
     background-color: rgba(0, 0, 0, 0.08);
 }
 .sql-traces-box .sql-traces-body {
-    max-height: 280px;
+    background-color: transparent;
+}
+.sql-traces-box .sql-traces-list-pane,
+.sql-traces-box .sql-traces-detail-pane {
+    max-height: 300px;
     overflow-y: auto;
     scrollbar-width: thin;
 }
-.sql-traces-box .sql-traces-empty {
-    padding: 14px 10px;
+.sql-traces-box .sql-traces-detail-pane {
+    background-color: #f8fbfd;
+    border-top: 1px solid #c9d8e2;
+}
+@media (min-width: 992px) {
+    .sql-traces-box .sql-traces-detail-pane {
+        border-top: none;
+        border-left: 1px solid #c9d8e2;
+    }
+}
+.sql-traces-box .sql-traces-empty,
+.sql-traces-box .sql-traces-detail-empty {
+    padding: 16px 10px;
     text-align: center;
     font-size: 0.78rem;
     color: #64748b;
 }
 .sql-traces-box .sql-trace-item {
     border-bottom: 1px solid #dce6ee;
+    border-left: 3px solid transparent;
+}
+.sql-traces-box .sql-trace-item.selected {
+    background-color: #dfeaf3;
+    border-left-color: #2b7a78;
 }
 .sql-traces-box .sql-trace-item:last-child {
     border-bottom: none;
@@ -1550,7 +1570,8 @@
     font-size: 0.72rem;
     flex-shrink: 0;
 }
-.sql-traces-box .sql-trace-left .node-badge {
+.sql-traces-box .sql-trace-left .node-badge,
+.sql-traces-box .sql-trace-detail-meta .node-badge {
     padding: 0 5px;
     font-size: 0.68rem;
     border-radius: 3px;
@@ -1616,14 +1637,27 @@
     min-width: 44px;
     text-align: right;
 }
-.sql-traces-box .sql-trace-detail {
-    display: none;
-    background-color: #f8fbfd;
-    border-top: 1px dashed #cbd5e1;
-    padding: 4px 8px 6px 8px;
+.sql-traces-box .sql-trace-detail-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    background-color: #f1f6fa;
+    border-bottom: 1px solid #dce6ee;
+    font-size: 0.76rem;
 }
-.sql-traces-box .sql-trace-item.expanded .sql-trace-detail {
-    display: block;
+.sql-traces-box .sql-trace-detail-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+    flex: 1;
+}
+.sql-traces-box .sql-trace-detail {
+    background-color: #f8fbfd;
+    padding: 4px 8px 6px 8px;
 }
 .sql-traces-box .sql-statements-table {
     width: 100%;
