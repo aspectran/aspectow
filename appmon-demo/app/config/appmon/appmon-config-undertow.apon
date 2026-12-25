@@ -12,7 +12,7 @@ app: {
     event: {
         id: activity
         target: root
-        parameters: {
+        pointcut: {
             +: /**
         }
     }
@@ -64,7 +64,7 @@ app: {
     event: {
         id: activity
         target: appmon
-        parameters: {
+        pointcut: {
             +: /**
             -: /nodes/**/ping        # Ignore ping requests
             -: /nodes/**/polling/**  # Ignore polling requests

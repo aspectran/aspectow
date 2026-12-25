@@ -1071,6 +1071,9 @@ class TrafficPainter {
         const elapsedTime = data.elapsedTime || 0;
         const activityCount = data.activityCount || 0;
         const hasError = !!(data.error);
+        const sqlFlags = (data.sql && Array.isArray(data.sql.flags)) ? data.sql.flags : null;
+        const hasSqlAnomaly = !!(sqlFlags && sqlFlags.length > 0);
+        const sqlAnomalyColor = (sqlFlags && sqlFlags.includes("sql-error")) ? '#ff4d4f' : '#ff9f1c';
         const timeIntensity = Math.min(elapsedTime / 5000, 1);
         const activityIntensity = activityCount > 0
             ? Math.min(Math.log10(activityCount + 1) / TrafficPainter.LOG10_1001, 1)
@@ -1116,6 +1119,8 @@ class TrafficPainter {
             orbitAngle: 0,
             orbitRadius: 0,
             orbitSpeed: 0,
+            hasSqlAnomaly: hasSqlAnomaly,
+            sqlAnomalyColor: sqlAnomalyColor,
             onArriving: onArriving
         };
         this.bullets.push(bullet);
@@ -1390,6 +1395,14 @@ class TrafficPainter {
             this.ctx.beginPath();
             this.ctx.arc(b.x, b.y, drawSize, 0, Math.PI * 2);
             this.ctx.fill();
+
+            if (b.hasSqlAnomaly && (!hasBlackHole || b.bhStage >= 2)) {
+                this.ctx.strokeStyle = b.sqlAnomalyColor;
+                this.ctx.lineWidth = 1.4;
+                this.ctx.beginPath();
+                this.ctx.arc(b.x, b.y, drawSize + 1.2, 0, Math.PI * 2);
+                this.ctx.stroke();
+            }
 
             // 3. Activity Glow (Hot Core) - apply only after exiting the black hole
             const canShowActivity = !hasBlackHole || b.bhStage >= 2;
@@ -2674,6 +2687,7 @@ class DashboardViewer {
         this.rawSessionChartDataByApp = {};
 
         this.maxSessionCards = options.maxSessionCards || 500;
+        this.maxSqlTraces = options.maxSqlTraces || 100;
         this.maxConsoleBuffer = options.maxConsoleBuffer || 5000;
         this.maxConsoleDomLines = options.maxConsoleDomLines || 10000;
         this.maxConsoleDomTrimThreshold = this.maxConsoleDomLines + 500;
@@ -2698,6 +2712,9 @@ class DashboardViewer {
         this.samplingTimerStateByElement = new WeakMap();
         this.sessionTableAbortByBox = new WeakMap();
         this.formattedDateCache = new Map();
+        this.sqlTraceDisplays = {};
+        this.sqlTracesByKey = {};
+        this.dirtySqlTraces = new Set();
     }
 
     unwrapElement(target) {
@@ -2789,6 +2806,15 @@ class DashboardViewer {
                 this.painters[key] = new TrafficPainter(canvas);
             }
         }
+    }
+
+    putSqlTraceDisplay(appId, eventId, displayEl) {
+        const el = this.unwrapElement(displayEl);
+        if (!el) return;
+        const key = appId + ":event:" + eventId;
+        this.sqlTraceDisplays[key] = el;
+        this.dirtySqlTraces.add(key);
+        this.scheduleUiFlush();
     }
 
     putChart(appId, eventId, chartEl) {
@@ -3177,7 +3203,11 @@ class DashboardViewer {
                 }
                 if (messageContent.length) {
                     const eventData = JSON.parse(messageContent);
-                    this.processEventData(nodeId, appId, exporterType, exporterName, exporterKey, eventData);
+                    if (subType === "trace") {
+                        this.processSqlTrace(nodeId, appId, exporterKey, eventData);
+                    } else {
+                        this.processEventData(nodeId, appId, exporterType, exporterName, exporterKey, eventData);
+                    }
                 }
                 break;
             case "log":
@@ -3368,6 +3398,336 @@ class DashboardViewer {
                 state.dirtyCountEntries.clear();
             }
         }
+        if (this.dirtySqlTraces.size > 0) {
+            for (const key of this.dirtySqlTraces) {
+                this.renderSqlTraces(key);
+            }
+            this.dirtySqlTraces.clear();
+        }
+    }
+
+    getSqlTraceState(exporterKey) {
+        let state = this.sqlTracesByKey[exporterKey];
+        if (!state) {
+            state = {
+                items: [],
+                ids: new Set(),
+                expandedIds: new Set(),
+                dropped: 0
+            };
+            this.sqlTracesByKey[exporterKey] = state;
+        }
+        return state;
+    }
+
+    processSqlTrace(nodeId, appId, exporterKey, traceData) {
+        if (!traceData) return;
+        const state = this.getSqlTraceState(exporterKey);
+        const traceId = traceData.id ? String(traceData.id) : null;
+        if (traceId && state.ids.has(traceId)) {
+            return;
+        }
+        if (traceId) {
+            state.ids.add(traceId);
+        }
+        state.items.unshift({
+            nodeId: nodeId ? String(nodeId) : "",
+            trace: traceData
+        });
+        if (state.items.length > this.maxSqlTraces) {
+            const removed = state.items.splice(this.maxSqlTraces);
+            for (let i = 0; i < removed.length; i++) {
+                const rid = removed[i].trace && removed[i].trace.id ? String(removed[i].trace.id) : null;
+                if (rid) {
+                    state.ids.delete(rid);
+                    state.expandedIds.delete(rid);
+                }
+            }
+        }
+        if (typeof traceData.dropped === "number" && traceData.dropped > state.dropped) {
+            state.dropped = traceData.dropped;
+        }
+        this.dirtySqlTraces.add(exporterKey);
+        this.scheduleUiFlush();
+    }
+
+    clearSqlTraces(appId, eventId) {
+        const exporterKey = appId + ":event:" + (eventId || "activity");
+        const state = this.sqlTracesByKey[exporterKey];
+        if (state) {
+            state.items.length = 0;
+            state.ids.clear();
+            state.expandedIds.clear();
+            state.dropped = 0;
+        }
+        this.renderSqlTraces(exporterKey);
+    }
+
+    toggleSqlTraceExpanded(appId, eventId, traceId) {
+        if (!traceId) return false;
+        const exporterKey = appId + ":event:" + (eventId || "activity");
+        const state = this.getSqlTraceState(exporterKey);
+        if (state.expandedIds.has(traceId)) {
+            state.expandedIds.delete(traceId);
+            return false;
+        }
+        state.expandedIds.add(traceId);
+        return true;
+    }
+
+    formatSqlTraceTime(timestamp) {
+        if (!timestamp) return "-";
+        if (typeof dayjs === "function") {
+            return dayjs(timestamp).format("HH:mm:ss.SSS");
+        }
+        const d = new Date(timestamp);
+        return d.toTimeString().slice(0, 8);
+    }
+
+    formatSqlReasonLabel(reason) {
+        switch (reason) {
+            case "slow-activity": return "SLOW";
+            case "slow-sql": return "SLOW SQL";
+            case "pool-wait": return "POOL WAIT";
+            case "n-plus-one": return "N+1";
+            case "excessive-sql": return "MANY";
+            case "sql-error": return "ERROR";
+            default: return String(reason || "").toUpperCase();
+        }
+    }
+
+    renderSqlTraces(exporterKey) {
+        const boxEl = this.sqlTraceDisplays[exporterKey];
+        if (!boxEl) return;
+        const state = this.getSqlTraceState(exporterKey);
+
+        const countEl = boxEl.querySelector(".sql-trace-count");
+        if (countEl) {
+            countEl.textContent = String(state.items.length);
+        }
+        const droppedEl = boxEl.querySelector(".sql-trace-dropped");
+        if (droppedEl) {
+            if (state.dropped > 0) {
+                droppedEl.textContent = state.dropped + " dropped";
+                droppedEl.style.display = "";
+            } else {
+                droppedEl.textContent = "";
+                droppedEl.style.display = "none";
+            }
+        }
+
+        const emptyEl = boxEl.querySelector(".sql-traces-empty");
+        const listEl = boxEl.querySelector(".sql-traces-list");
+        if (!listEl) return;
+
+        if (state.items.length === 0) {
+            listEl.textContent = "";
+            if (emptyEl) emptyEl.style.display = "";
+            return;
+        }
+        if (emptyEl) emptyEl.style.display = "none";
+
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < state.items.length; i++) {
+            const entry = state.items[i];
+            const t = entry.trace || {};
+            const sql = t.sql || {};
+            const req = t.request || {};
+            const traceId = t.id ? String(t.id) : "";
+
+            const itemEl = document.createElement("div");
+            itemEl.className = "sql-trace-item";
+            if (traceId) {
+                itemEl.setAttribute("data-trace-id", traceId);
+                if (state.expandedIds.has(traceId)) {
+                    itemEl.classList.add("expanded");
+                }
+            }
+
+            const summaryEl = document.createElement("div");
+            summaryEl.className = "sql-trace-summary";
+
+            const leftEl = document.createElement("div");
+            leftEl.className = "sql-trace-left";
+
+            const timeEl = document.createElement("span");
+            timeEl.className = "sql-trace-time";
+            timeEl.textContent = this.formatSqlTraceTime(t.timestamp);
+            leftEl.appendChild(timeEl);
+
+            if (this.isGroupView && entry.nodeId) {
+                const nodeBadge = document.createElement("span");
+                nodeBadge.className = "node-badge";
+                nodeBadge.textContent = entry.nodeId;
+                leftEl.appendChild(nodeBadge);
+            }
+
+            const reqEl = document.createElement("span");
+            reqEl.className = "sql-trace-request";
+            const reqLabel = [req.method, req.name || req.translet].filter(Boolean).join(" ") || "(activity)";
+            reqEl.textContent = reqLabel;
+            reqEl.title = reqLabel;
+            leftEl.appendChild(reqEl);
+
+            if (Array.isArray(t.reasons)) {
+                for (let r = 0; r < t.reasons.length; r++) {
+                    const reason = t.reasons[r];
+                    const badge = document.createElement("span");
+                    badge.className = "sql-reason-badge reason-" + String(reason).replace(/[^a-z0-9-]/gi, "");
+                    badge.textContent = this.formatSqlReasonLabel(reason);
+                    leftEl.appendChild(badge);
+                }
+            }
+
+            const rightEl = document.createElement("div");
+            rightEl.className = "sql-trace-right";
+
+            const sqlCountEl = document.createElement("span");
+            sqlCountEl.className = "sql-trace-stat";
+            sqlCountEl.textContent = (sql.count || 0) + " SQL";
+            rightEl.appendChild(sqlCountEl);
+
+            if (sql.timeMs !== undefined && sql.timeMs !== null) {
+                const dbTimeEl = document.createElement("span");
+                dbTimeEl.className = "sql-trace-stat";
+                dbTimeEl.textContent = "DB " + sql.timeMs + "ms";
+                rightEl.appendChild(dbTimeEl);
+            }
+            if (sql.poolWaitMs > 0) {
+                const waitEl = document.createElement("span");
+                waitEl.className = "sql-trace-stat is-warn";
+                waitEl.textContent = "wait " + sql.poolWaitMs + "ms";
+                rightEl.appendChild(waitEl);
+            }
+
+            const totalTimeEl = document.createElement("span");
+            totalTimeEl.className = "sql-trace-total";
+            totalTimeEl.textContent = (t.elapsedTime !== undefined && t.elapsedTime !== null ? t.elapsedTime : 0) + "ms";
+            rightEl.appendChild(totalTimeEl);
+
+            summaryEl.appendChild(leftEl);
+            summaryEl.appendChild(rightEl);
+            itemEl.appendChild(summaryEl);
+
+            const detailEl = document.createElement("div");
+            detailEl.className = "sql-trace-detail";
+
+            const statements = Array.isArray(t.statements) ? t.statements : [];
+            const totalSqlMs = (sql.timeMs && sql.timeMs > 0) ? sql.timeMs : 0;
+
+            if (statements.length > 0 || (t.others && t.others.count > 0)) {
+                const table = document.createElement("table");
+                table.className = "sql-statements-table";
+                const thead = document.createElement("thead");
+                const headRow = document.createElement("tr");
+                ["Type", "Count", "Time / Max", "SQL Statement"].forEach((title, idx) => {
+                    const th = document.createElement("th");
+                    if (idx === 1 || idx === 2) th.className = "text-end";
+                    th.textContent = title;
+                    headRow.appendChild(th);
+                });
+                thead.appendChild(headRow);
+                table.appendChild(thead);
+
+                const tbody = document.createElement("tbody");
+                for (let s = 0; s < statements.length; s++) {
+                    const st = statements[s];
+                    const tr = document.createElement("tr");
+                    if (st.failed > 0) tr.className = "has-error";
+
+                    const tdType = document.createElement("td");
+                    const typeSpan = document.createElement("span");
+                    typeSpan.className = "sql-type-badge type-" + String(st.type || "other");
+                    typeSpan.textContent = String(st.type || "other").toUpperCase();
+                    tdType.appendChild(typeSpan);
+                    tr.appendChild(tdType);
+
+                    const tdCount = document.createElement("td");
+                    tdCount.className = "text-end";
+                    tdCount.textContent = st.batchSize ? (st.count + " (batch " + st.batchSize + ")") : String(st.count || 0);
+                    tr.appendChild(tdCount);
+
+                    const tdTime = document.createElement("td");
+                    tdTime.className = "text-end";
+                    if (st.totalMs !== undefined && st.totalMs !== null) {
+                        const timeText = document.createElement("div");
+                        timeText.textContent = st.totalMs + "ms / " + (st.maxMs || 0) + "ms";
+                        tdTime.appendChild(timeText);
+                        if (totalSqlMs > 0) {
+                            const pct = Math.min(100, Math.round((st.totalMs / totalSqlMs) * 100));
+                            const bar = document.createElement("div");
+                            bar.className = "sql-ratio-bar";
+                            const fill = document.createElement("div");
+                            fill.className = "sql-ratio-fill";
+                            fill.style.width = pct + "%";
+                            bar.appendChild(fill);
+                            tdTime.appendChild(bar);
+                        }
+                    } else {
+                        tdTime.textContent = "-";
+                    }
+                    tr.appendChild(tdTime);
+
+                    const tdSql = document.createElement("td");
+                    tdSql.className = "sql-cell";
+                    const sqlWrap = document.createElement("div");
+                    sqlWrap.className = "sql-text-wrap";
+
+                    const codeEl = document.createElement("code");
+                    codeEl.className = "sql-text";
+                    codeEl.textContent = st.sql || "(no sql text)";
+                    codeEl.title = "Click to expand/collapse SQL";
+                    sqlWrap.appendChild(codeEl);
+
+                    if (st.sql) {
+                        const copyBtn = document.createElement("button");
+                        copyBtn.type = "button";
+                        copyBtn.className = "btn btn-copy-sql bi bi-clipboard";
+                        copyBtn.title = "Copy SQL";
+                        sqlWrap.appendChild(copyBtn);
+                    }
+                    tdSql.appendChild(sqlWrap);
+
+                    if (st.statementId) {
+                        const idEl = document.createElement("div");
+                        idEl.className = "sql-statement-id";
+                        idEl.textContent = st.statementId;
+                        tdSql.appendChild(idEl);
+                    }
+                    tr.appendChild(tdSql);
+                    tbody.appendChild(tr);
+                }
+
+                if (t.others && t.others.count > 0) {
+                    const tr = document.createElement("tr");
+                    tr.className = "sql-others-row";
+                    const tdType = document.createElement("td");
+                    tdType.textContent = "OTHER";
+                    const tdCount = document.createElement("td");
+                    tdCount.className = "text-end";
+                    tdCount.textContent = String(t.others.count);
+                    const tdTime = document.createElement("td");
+                    tdTime.className = "text-end";
+                    tdTime.textContent = (t.others.totalMs || 0) + "ms";
+                    const tdDesc = document.createElement("td");
+                    tdDesc.className = "text-muted fst-italic";
+                    tdDesc.textContent = "Truncated or grouped overflow statements";
+                    tr.appendChild(tdType);
+                    tr.appendChild(tdCount);
+                    tr.appendChild(tdTime);
+                    tr.appendChild(tdDesc);
+                    tbody.appendChild(tr);
+                }
+
+                table.appendChild(tbody);
+                detailEl.appendChild(table);
+            }
+            itemEl.appendChild(detailEl);
+            frag.appendChild(itemEl);
+        }
+
+        listEl.textContent = "";
+        listEl.appendChild(frag);
     }
 
     enqueueOverflowArrival(key, delay, onArriving) {
@@ -5131,12 +5491,15 @@ class DashboardViewer {
         this.pendingActivityStatus = {};
         this.dirtyActivityStatus.clear();
         this.dirtyCurrentCounts.clear();
+        this.dirtySqlTraces.clear();
         this.pendingBlinkIndicators.clear();
         this.pendingOverflowArrivals = {};
         this.pendingSessionMetaDisplays.clear();
         this.activityStatusDomCache = {};
         this.activeSessionStates.clear();
         this.formattedDateCache.clear();
+        this.sqlTraceDisplays = {};
+        this.sqlTracesByKey = {};
         Object.values(this.painters).forEach((painter) => {
             if (painter && typeof painter.destroy === "function") {
                 painter.destroy();
@@ -5337,6 +5700,10 @@ class MetricsViewer {
                 entry.lastText = formatted;
                 entry.valEl.textContent = formatted;
             }
+            if (entry.el && metricData.data) {
+                const hasWarn = (Number(metricData.data.slow) > 0 || Number(metricData.data.errors) > 0);
+                entry.el.classList.toggle("metric-warn", hasWarn);
+            }
             entry.lastData = metricData.data;
             entry.titleDirty = true;
 
@@ -5394,6 +5761,11 @@ class MetricsViewer {
             val2 = (typeof data.total === "number" ? data.total : (typeof data.max === "number" ? data.max : null));
             label1 = "Used Connections";
             label2 = "Total Connections";
+        } else if (metricId.endsWith("-sql") || metricId === "sql") {
+            val1 = (typeof data.qps === "number" ? data.qps : 0);
+            val2 = (typeof data.avgMs === "number" ? data.avgMs : (typeof data.maxMs === "number" ? data.maxMs : null));
+            label1 = "QPS";
+            label2 = (typeof data.avgMs === "number" ? "Avg Latency (ms)" : "Max Latency (ms)");
         } else {
             // Determine primary and secondary values from format string if available
             const formatKeys = [];
@@ -6747,8 +7119,8 @@ class DashboardBuilder {
 
         // Control Group-view DOM
         if (isGroupView) {
-            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
-            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
+            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .sql-traces-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
+            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .sql-traces-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
 
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(true);
@@ -6762,7 +7134,7 @@ class DashboardBuilder {
                 this.groupViewers[groupId].updateCanvasWidth();
             }
         } else {
-            this.hideAll(".event-box.group-view, .charts-box.group-view, .console-box.group-view");
+            this.hideAll(".event-box.group-view, .charts-box.group-view, .sql-traces-box.group-view, .console-box.group-view");
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(false);
             }
@@ -6774,11 +7146,11 @@ class DashboardBuilder {
             const nodeSelector = `[data-node-index="${node.index}"][data-app-id="${escApp}"]`;
             const otherAppSelector = `[data-node-index="${node.index}"]:not([data-app-id="${escApp}"])`;
 
-            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
+            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .sql-traces-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
             if (isNodeVisible) {
-                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .sql-traces-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
             } else {
-                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .sql-traces-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
             }
 
             this.viewers[node.index].setVisible(isNodeVisible);
@@ -7367,6 +7739,85 @@ class DashboardBuilder {
                 return;
             }
 
+            const sqlTracesToggleBtn = target.closest(".sql-traces-box .btn-toggle-sql-traces, .sql-traces-box .sql-traces-header");
+            if (sqlTracesToggleBtn && !target.closest(".btn-clear-sql-traces")) {
+                const sqlTracesBox = sqlTracesToggleBtn.closest(".sql-traces-box");
+                if (sqlTracesBox) {
+                    const collapsed = sqlTracesBox.classList.toggle("collapsed");
+                    const iconBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
+                    if (iconBtn) {
+                        iconBtn.classList.toggle("bi-chevron-down", collapsed);
+                        iconBtn.classList.toggle("bi-chevron-up", !collapsed);
+                    }
+                }
+                return;
+            }
+
+            const clearSqlTracesBtn = target.closest(".sql-traces-box .btn-clear-sql-traces");
+            if (clearSqlTracesBtn) {
+                e.stopPropagation();
+                const sqlTracesBox = clearSqlTracesBtn.closest(".sql-traces-box");
+                if (sqlTracesBox) {
+                    const groupId = sqlTracesBox.dataset.groupId;
+                    const nodeIndex = sqlTracesBox.dataset.nodeIndex;
+                    const appId = sqlTracesBox.dataset.appId;
+                    const eventId = sqlTracesBox.dataset.eventId || "activity";
+                    const viewer = (groupId && this.groupViewers[groupId]) ||
+                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                    if (viewer && typeof viewer.clearSqlTraces === "function") {
+                        viewer.clearSqlTraces(appId, eventId);
+                    }
+                }
+                return;
+            }
+
+            const copySqlBtn = target.closest(".sql-traces-box .btn-copy-sql");
+            if (copySqlBtn) {
+                e.stopPropagation();
+                const wrap = copySqlBtn.closest(".sql-text-wrap");
+                const codeEl = wrap ? wrap.querySelector(".sql-text") : null;
+                if (codeEl && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                    navigator.clipboard.writeText(codeEl.textContent || "").then(() => {
+                        copySqlBtn.classList.remove("bi-clipboard");
+                        copySqlBtn.classList.add("bi-check2");
+                        setTimeout(() => {
+                            copySqlBtn.classList.remove("bi-check2");
+                            copySqlBtn.classList.add("bi-clipboard");
+                        }, 1200);
+                    }).catch(() => {});
+                }
+                return;
+            }
+
+            const sqlTextEl = target.closest(".sql-traces-box .sql-text");
+            if (sqlTextEl) {
+                e.stopPropagation();
+                sqlTextEl.classList.toggle("wrapped");
+                return;
+            }
+
+            const sqlTraceSummary = target.closest(".sql-traces-box .sql-trace-summary");
+            if (sqlTraceSummary) {
+                const itemEl = sqlTraceSummary.closest(".sql-trace-item");
+                const sqlTracesBox = sqlTraceSummary.closest(".sql-traces-box");
+                if (itemEl && sqlTracesBox) {
+                    const traceId = itemEl.getAttribute("data-trace-id");
+                    const groupId = sqlTracesBox.dataset.groupId;
+                    const nodeIndex = sqlTracesBox.dataset.nodeIndex;
+                    const appId = sqlTracesBox.dataset.appId;
+                    const eventId = sqlTracesBox.dataset.eventId || "activity";
+                    const viewer = (groupId && this.groupViewers[groupId]) ||
+                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                    if (viewer && traceId && typeof viewer.toggleSqlTraceExpanded === "function") {
+                        const expanded = viewer.toggleSqlTraceExpanded(appId, eventId, traceId);
+                        itemEl.classList.toggle("expanded", expanded);
+                    } else {
+                        itemEl.classList.toggle("expanded");
+                    }
+                }
+                return;
+            }
+
             const statusPanel = target.closest(".session-box .status-panel");
             if (statusPanel) {
                 if (target.closest(".uptime, .stat-card")) return;
@@ -7935,11 +8386,11 @@ class DashboardBuilder {
         this.removeAll(
             ".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
             ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
-            ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available"
+            ".event-box.available, .charts-box.available, .chart-box.available, .sql-traces-box.available, .console-box.available"
         );
         this.hideAll(
             ".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
-            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .console-box:not(.available)"
+            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .sql-traces-box:not(.available), .console-box:not(.available)"
         );
     }
 
@@ -8060,6 +8511,11 @@ class DashboardBuilder {
                                     groupViewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                                 }
                             });
+                            app.events.forEach(event => {
+                                if (event.id === "activity" && event.profiling && event.profiling.sql && event.profiling.sql.enabled) {
+                                    groupViewer.putSqlTraceDisplay(app.id, event.id, this.addGroupSqlTracesBox(group, app, event));
+                                }
+                            });
                         }
                         if (app.logs) {
                             app.logs.forEach(logInfo => {
@@ -8110,6 +8566,11 @@ class DashboardBuilder {
                             if (event.id === "activity" || event.id === "session") {
                                 const chartBox = this.addChartBox(chartsBox, node, app, event);
                                 viewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
+                            }
+                        });
+                        app.events.forEach(event => {
+                            if (event.id === "activity" && event.profiling && event.profiling.sql && event.profiling.sql.enabled) {
+                                viewer.putSqlTraceDisplay(app.id, event.id, this.addSqlTracesBox(node, app, event));
                             }
                         });
                     }
@@ -8357,6 +8818,18 @@ class DashboardBuilder {
         return newSession;
     }
 
+    addGroupSqlTracesBox(groupInfo, appInfo, eventInfo) {
+        const box = this.cloneTemplate(".sql-traces-box");
+        if (!box) return null;
+        box.classList.add("available", "group-view");
+        this.setAttrs(box, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        return this.insertBefore(box, document.querySelector(".console-box"));
+    }
+
     addGroupChartsBox(groupInfo, appInfo) {
         const box = this.cloneTemplate(".charts-box");
         if (!box) return null;
@@ -8443,6 +8916,18 @@ class DashboardBuilder {
         this.insertAfter(newSession, sessions[sessions.length - 1]);
         this.showEl(newSession);
         return newSession;
+    }
+
+    addSqlTracesBox(nodeInfo, appInfo, eventInfo) {
+        const box = this.cloneTemplate(".sql-traces-box");
+        if (!box) return null;
+        box.classList.add("available");
+        this.setAttrs(box, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
     addChartsBox(nodeInfo, appInfo) {
@@ -8538,7 +9023,7 @@ class DashboardBuilder {
         el.style.display = display;
         if (!display) {
             const computed = el.isConnected ? getComputedStyle(el).display : "";
-            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box")))) {
+            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box") || el.classList.contains("sql-traces-box")))) {
                 el.style.display = "block";
             }
         }

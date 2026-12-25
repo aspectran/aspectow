@@ -108,6 +108,9 @@ class TrafficPainter {
         const elapsedTime = data.elapsedTime || 0;
         const activityCount = data.activityCount || 0;
         const hasError = !!(data.error);
+        const sqlFlags = (data.sql && Array.isArray(data.sql.flags)) ? data.sql.flags : null;
+        const hasSqlAnomaly = !!(sqlFlags && sqlFlags.length > 0);
+        const sqlAnomalyColor = (sqlFlags && sqlFlags.includes("sql-error")) ? '#ff4d4f' : '#ff9f1c';
         const timeIntensity = Math.min(elapsedTime / 5000, 1);
         const activityIntensity = activityCount > 0
             ? Math.min(Math.log10(activityCount + 1) / TrafficPainter.LOG10_1001, 1)
@@ -153,6 +156,8 @@ class TrafficPainter {
             orbitAngle: 0,
             orbitRadius: 0,
             orbitSpeed: 0,
+            hasSqlAnomaly: hasSqlAnomaly,
+            sqlAnomalyColor: sqlAnomalyColor,
             onArriving: onArriving
         };
         this.bullets.push(bullet);
@@ -427,6 +432,14 @@ class TrafficPainter {
             this.ctx.beginPath();
             this.ctx.arc(b.x, b.y, drawSize, 0, Math.PI * 2);
             this.ctx.fill();
+
+            if (b.hasSqlAnomaly && (!hasBlackHole || b.bhStage >= 2)) {
+                this.ctx.strokeStyle = b.sqlAnomalyColor;
+                this.ctx.lineWidth = 1.4;
+                this.ctx.beginPath();
+                this.ctx.arc(b.x, b.y, drawSize + 1.2, 0, Math.PI * 2);
+                this.ctx.stroke();
+            }
 
             // 3. Activity Glow (Hot Core) - apply only after exiting the black hole
             const canShowActivity = !hasBlackHole || b.bhStage >= 2;

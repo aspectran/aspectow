@@ -15,11 +15,16 @@
  */
 package com.aspectran.aspectow.appmon.engine.config;
 
+import com.aspectran.core.context.rule.params.PointcutParameters;
 import com.aspectran.utils.Assert;
 import com.aspectran.utils.apon.DefaultParameters;
 import com.aspectran.utils.apon.ParameterKey;
 import com.aspectran.utils.apon.Parameters;
 import com.aspectran.utils.apon.ValueType;
+import com.aspectran.utils.apon.VariableParameters;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Contains configuration for a specific event to be monitored.
@@ -31,6 +36,8 @@ import com.aspectran.utils.apon.ValueType;
  */
 public class EventInfo extends DefaultParameters {
 
+    private static final Logger logger = LoggerFactory.getLogger(EventInfo.class);
+
     private static final ParameterKey id;
     private static final ParameterKey title;
     private static final ParameterKey description;
@@ -38,6 +45,8 @@ public class EventInfo extends DefaultParameters {
     private static final ParameterKey counter;
     private static final ParameterKey target;
     private static final ParameterKey parameters;
+    private static final ParameterKey pointcut;
+    private static final ParameterKey profiling;
     private static final ParameterKey sampleInterval;
 
     private static final ParameterKey[] parameterKeys;
@@ -50,6 +59,8 @@ public class EventInfo extends DefaultParameters {
         counter = new ParameterKey("counter", ValueType.STRING);
         target = new ParameterKey("target", ValueType.STRING);
         parameters = new ParameterKey("parameters", ValueType.PARAMETERS);
+        pointcut = new ParameterKey("pointcut", PointcutParameters.class);
+        profiling = new ParameterKey("profiling", ProfilingConfig.class);
         sampleInterval = new ParameterKey("sampleInterval", ValueType.INT);
 
         parameterKeys = new ParameterKey[] {
@@ -60,6 +71,8 @@ public class EventInfo extends DefaultParameters {
                 counter,
                 target,
                 parameters,
+                pointcut,
+                profiling,
                 sampleInterval
         };
     }
@@ -241,6 +254,95 @@ public class EventInfo extends DefaultParameters {
      */
     public void setParameters(Parameters parameters) {
         putValue(EventInfo.parameters, parameters);
+    }
+
+    /**
+     * Returns whether pointcut parameters are configured for this event.
+     * @return {@code true} if pointcut parameters exist, {@code false} otherwise
+     */
+    public boolean hasPointcutParameters() {
+        return hasValue(pointcut);
+    }
+
+    /**
+     * Returns the pointcut parameters for this event.
+     * @return the {@link PointcutParameters}, or {@code null}
+     */
+    public PointcutParameters getPointcutParameters() {
+        return getParameters(pointcut);
+    }
+
+    /**
+     * Sets the pointcut parameters for this event.
+     * @param pointcutParameters the {@link PointcutParameters}
+     */
+    public void setPointcutParameters(PointcutParameters pointcutParameters) {
+        putValue(EventInfo.pointcut, pointcutParameters);
+    }
+
+    /**
+     * Resolves {@link PointcutParameters} from the dedicated {@code pointcut} key,
+     * falling back to pointcut keys inside {@code parameters} for backward compatibility.
+     * @return the resolved {@link PointcutParameters}, or {@code null} if none configured
+     */
+    @Nullable
+    public PointcutParameters resolvePointcutParameters() {
+        if (hasPointcutParameters()) {
+            return getPointcutParameters();
+        }
+        if (hasParameters()) {
+            Parameters params = getParameters();
+            Parameters extracted = new VariableParameters();
+            boolean found = false;
+            for (ParameterKey key : new ParameterKey[] {
+                    PointcutParameters.type,
+                    PointcutParameters.plus,
+                    PointcutParameters.minus,
+                    PointcutParameters.include,
+                    PointcutParameters.exclude
+            }) {
+                String keyName = key.getName();
+                if (params.hasValue(keyName)) {
+                    extracted.putValue(keyName, params.getValue(keyName));
+                    found = true;
+                }
+            }
+            if (found) {
+                logger.warn("Event '{}' defines pointcut rules under 'parameters'; " +
+                        "please migrate them to the dedicated 'pointcut' key", getEventId());
+                try {
+                    return new PointcutParameters(extracted.toString());
+                } catch (Exception e) {
+                    throw new IllegalArgumentException("Invalid legacy pointcut parameters for event '" +
+                            getEventId() + "'", e);
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns whether profiling options are configured for this event.
+     * @return {@code true} if profiling configuration exists, {@code false} otherwise
+     */
+    public boolean hasProfilingConfig() {
+        return hasValue(profiling);
+    }
+
+    /**
+     * Returns the profiling configuration for this event.
+     * @return the {@link ProfilingConfig}, or {@code null}
+     */
+    public ProfilingConfig getProfilingConfig() {
+        return getParameters(profiling);
+    }
+
+    /**
+     * Sets the profiling configuration for this event.
+     * @param profilingConfig the {@link ProfilingConfig}
+     */
+    public void setProfilingConfig(ProfilingConfig profilingConfig) {
+        putValue(EventInfo.profiling, profilingConfig);
     }
 
     /**

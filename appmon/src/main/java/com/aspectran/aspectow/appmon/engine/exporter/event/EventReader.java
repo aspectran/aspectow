@@ -16,6 +16,9 @@
 package com.aspectran.aspectow.appmon.engine.exporter.event;
 
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterType;
+import com.aspectran.aspectow.appmon.engine.relay.CommandOptions;
+
+import java.util.List;
 
 /**
  * An interface for reading event data from a source.
@@ -77,6 +80,14 @@ public interface EventReader {
      */
     default boolean hasChanges() {
         return false;
+    }
+
+    /**
+     * Appends optional supplemental messages (such as replayed traces) during a read cycle.
+     * @param messages the message list to append to
+     * @param commandOptions options for the command, may be {@code null}
+     */
+    default void readExtra(List<String> messages, CommandOptions commandOptions) {
     }
 
 }

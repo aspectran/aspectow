@@ -15,9 +15,16 @@
  */
 package com.aspectran.aspectow.appmon.engine.exporter.event.activity;
 
+import com.aspectran.aspectow.appmon.engine.config.AppInfo;
+import com.aspectran.aspectow.appmon.engine.config.AppInfoHolder;
 import com.aspectran.aspectow.appmon.engine.config.EventInfo;
+import com.aspectran.aspectow.appmon.engine.config.ProfilingConfig;
+import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterManager;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterType;
+import com.aspectran.aspectow.appmon.engine.exporter.event.EventExporter;
+import com.aspectran.aspectow.appmon.engine.exporter.event.sql.SqlCommandType;
+import com.aspectran.aspectow.appmon.engine.exporter.event.sql.SqlTrace;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCount;
 import com.aspectran.core.activity.Activity;
 import com.aspectran.core.adapter.DefaultSessionAdapter;
@@ -29,6 +36,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -184,6 +194,74 @@ class ActivityEventAdviceTest {
         assertNotNull(json);
         assertFalse(json.contains("\"error\":true"));
         assertEquals(0, activityEventReader.getEventCount().getTallying().getAux());
+    }
+
+    @Test
+    void testSqlProfilingSummaryTraceBroadcastAndReplay() throws Exception {
+        List<String> broadcasted = new ArrayList<>();
+        ExporterManager exporterManager = new ExporterManager(ExporterType.EVENT, null, "jpetstore") {
+            @Override
+            public String getNodeId() {
+                return "node1";
+            }
+
+            @Override
+            public void broadcast(String message) {
+                broadcasted.add(message);
+            }
+
+            @Override
+            public boolean containsBean(Class<?> type) {
+                return false;
+            }
+        };
+
+        EventInfo eventInfo = new EventInfo();
+        eventInfo.setEventId("activity");
+        eventInfo.setTarget("jpetstore");
+
+        SqlProfilingConfig sqlConfig = new SqlProfilingConfig();
+        sqlConfig.setEnabled(true);
+        sqlConfig.setSlowSqlMillis(50L);
+        sqlConfig.setRepeatThreshold(3);
+        ProfilingConfig profilingConfig = new ProfilingConfig();
+        profilingConfig.setSqlProfilingConfig(sqlConfig);
+        eventInfo.setProfilingConfig(profilingConfig);
+
+        AppInfo appInfo = new AppInfo();
+        appInfo.setAppId("jpetstore");
+        appInfo.setEventInfoList(List.of(eventInfo));
+        new AppInfoHolder("node1", "g1", List.of(appInfo));
+
+        ActivityEventReader reader = new ActivityEventReader(exporterManager, eventInfo, new EventCount());
+        reader.init();
+        EventExporter exporter = new EventExporter(exporterManager, eventInfo, reader);
+        exporterManager.addExporter(exporter);
+
+        Activity activity = createMockActivity(null);
+        ActivityEventAdvice advice = new ActivityEventAdvice(reader);
+        advice.before(activity);
+        assertTrue(SqlTrace.isActive());
+
+        SqlTrace.recordSql(SqlCommandType.SELECT, "ProductMapper.find",
+                "select * from product where id = 10", TimeUnit.MILLISECONDS.toNanos(80), 1, false);
+
+        String activityJson = advice.after(activity);
+        assertFalse(SqlTrace.isActive());
+        assertNotNull(activityJson);
+        assertTrue(activityJson.contains("\"sql\":{"));
+        assertTrue(activityJson.contains("\"slow\":1"));
+        assertTrue(activityJson.contains("\"flags\":[\"slow-sql\"]"));
+
+        assertEquals(1, broadcasted.size());
+        assertTrue(broadcasted.get(0).startsWith("node1:jpetstore:event/trace:activity:"));
+        assertTrue(broadcasted.get(0).contains("select * from product where id = ?"));
+
+        List<String> replayed = new ArrayList<>();
+        exporter.read(replayed, null);
+        assertEquals(2, replayed.size());
+        assertTrue(replayed.get(0).startsWith("node1:jpetstore:event:activity:"));
+        assertTrue(replayed.get(1).startsWith("node1:jpetstore:event/trace:activity:"));
     }
 
 }

@@ -17,9 +17,12 @@ package com.aspectran.aspectow.appmon.engine.exporter.event.activity;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
 import com.aspectran.aspectow.appmon.engine.config.EventInfo;
+import com.aspectran.aspectow.appmon.engine.config.ProfilingConfig;
+import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterManager;
 import com.aspectran.aspectow.appmon.engine.exporter.event.AbstractEventReader;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCount;
+import com.aspectran.aspectow.appmon.engine.relay.CommandOptions;
 import com.aspectran.core.component.UnavailableException;
 import com.aspectran.core.context.ActivityContext;
 import com.aspectran.core.context.rule.AdviceRule;
@@ -33,6 +36,9 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Reads Aspectran's activity events by dynamically adding an aspect.
@@ -48,6 +54,12 @@ public class ActivityEventReader extends AbstractEventReader {
     private String aspectId;
 
     private IPCountryResolver ipCountryResolver;
+
+    private SqlProfilingConfig sqlProfilingConfig;
+
+    private SqlTraceBuffer sqlTraceBuffer;
+
+    private final AtomicLong traceSequence = new AtomicLong();
 
     /**
      * Instantiates a new ActivityEventReader.
@@ -67,11 +79,27 @@ public class ActivityEventReader extends AbstractEventReader {
         return ipCountryResolver;
     }
 
+    @Nullable
+    public SqlProfilingConfig getSqlProfilingConfig() {
+        return sqlProfilingConfig;
+    }
+
     @Override
     public void init() throws Exception {
         aspectId = getClass().getName() + ".ASPECT@" + hashCode() + "[" + getEventInfo().getTarget() + "]";
         if (getExporterManager().containsBean(IPCountryResolver.class)) {
             ipCountryResolver = getExporterManager().getBean(IPCountryResolver.class);
+        }
+        ProfilingConfig profilingConfig = getEventInfo().getProfilingConfig();
+        if (profilingConfig != null && profilingConfig.hasSqlProfilingConfig()) {
+            SqlProfilingConfig sqlConfig = profilingConfig.getSqlProfilingConfig();
+            if (sqlConfig != null && sqlConfig.isEnabled()) {
+                sqlConfig.validateAndNormalize();
+                this.sqlProfilingConfig = sqlConfig;
+                this.sqlTraceBuffer = new SqlTraceBuffer(
+                        sqlConfig.getTraceBufferSize(),
+                        sqlConfig.getMaxTracesPerSecond());
+            }
         }
     }
 
@@ -84,13 +112,13 @@ public class ActivityEventReader extends AbstractEventReader {
 
         AspectRule aspectRule = new AspectRule();
         aspectRule.setId(aspectId);
-        aspectRule.setOrder(0);
+        aspectRule.setOrder(Integer.MIN_VALUE);
         aspectRule.setIsolated(true);
 
         JoinpointRule joinpointRule = new JoinpointRule();
         joinpointRule.setJoinpointTargetType(JoinpointTargetType.ACTIVITY);
-        if (getEventInfo().hasParameters()) {
-            PointcutParameters pointcutParameters = new PointcutParameters(getEventInfo().getParameters().toString());
+        PointcutParameters pointcutParameters = getEventInfo().resolvePointcutParameters();
+        if (pointcutParameters != null) {
             JoinpointRule.updatePointcutRule(joinpointRule, pointcutParameters);
         }
         aspectRule.setJoinpointRule(joinpointRule);
@@ -106,8 +134,12 @@ public class ActivityEventReader extends AbstractEventReader {
         finallyAdviceRule.setAdviceAction("ActivityEventAdvice.after()", activity -> {
             ActivityEventAdvice activityEventAdvice = activity.getBeforeAdviceResult(aspectId);
             if (activityEventAdvice != null) {
-                String json = activityEventAdvice.after(activity);
-                getEventExporter().broadcast(json);
+                try {
+                    String json = activityEventAdvice.after(activity);
+                    getEventExporter().broadcast(json);
+                } finally {
+                    activityEventAdvice.releaseSqlBinding();
+                }
             }
             return null;
         });
@@ -132,6 +164,30 @@ public class ActivityEventReader extends AbstractEventReader {
     }
 
     @Override
+    public void destroy() {
+        if (sqlTraceBuffer != null) {
+            sqlTraceBuffer.clear();
+        }
+    }
+
+    void submitSqlTrace(@NonNull ActivitySqlCollector collector,
+                        ActivitySqlCollector.@NonNull TraceContext context,
+                        ActivitySqlCollector.@NonNull SqlSummary summary) {
+        if (sqlTraceBuffer == null) {
+            return;
+        }
+        if (!sqlTraceBuffer.tryAcquireSlot(context.startTime() + context.elapsedTime())) {
+            return;
+        }
+        String appId = getEventInfo().getAppId();
+        String traceId = (appId != null ? appId : "app") + "-" +
+                context.startTime() + "-" + traceSequence.incrementAndGet();
+        String traceJson = collector.buildTraceJson(traceId, context, summary, sqlTraceBuffer.getDroppedCount());
+        sqlTraceBuffer.add(traceJson);
+        getEventExporter().broadcast("trace", traceJson);
+    }
+
+    @Override
     public String read() {
         long interim = getEventCount().getTallying().getTotal();
         long total = interim + getEventCount().getTallied().getTotal();
@@ -148,6 +204,19 @@ public class ActivityEventReader extends AbstractEventReader {
                 .endObject()
             .endObject()
             .toString();
+    }
+
+    @Override
+    public void readExtra(List<String> messages, CommandOptions commandOptions) {
+        if (sqlTraceBuffer != null && sqlProfilingConfig != null && messages != null) {
+            int limit = sqlProfilingConfig.getReplayTraces();
+            if (limit > 0) {
+                String prefix = getEventExporter().getPrefix("trace");
+                for (String traceJson : sqlTraceBuffer.recent(limit)) {
+                    messages.add(prefix + traceJson);
+                }
+            }
+        }
     }
 
 }

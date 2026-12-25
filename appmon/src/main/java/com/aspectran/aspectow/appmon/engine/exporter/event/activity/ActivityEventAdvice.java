@@ -16,6 +16,8 @@
 package com.aspectran.aspectow.appmon.engine.exporter.event.activity;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
+import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
+import com.aspectran.aspectow.appmon.engine.exporter.event.sql.SqlTrace;
 import com.aspectran.core.activity.Activity;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.adapter.RequestAdapter;
@@ -25,6 +27,7 @@ import com.aspectran.utils.StringUtils;
 import com.aspectran.utils.json.JsonBuilder;
 import com.aspectran.web.support.util.WebUtils;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -43,6 +46,11 @@ public class ActivityEventAdvice {
     private long startTime;
 
     private String previousSessionId;
+
+    @Nullable
+    private ActivitySqlCollector sqlCollector;
+
+    private SqlTrace.@Nullable Binding sqlBinding;
 
     /**
      * Instantiates a new ActivityEventAdvice.
@@ -63,6 +71,11 @@ public class ActivityEventAdvice {
         if (activity.hasSessionAdapter()) {
             previousSessionId = activity.getSessionAdapter().getId();
         }
+        SqlProfilingConfig sqlConfig = activityEventReader.getSqlProfilingConfig();
+        if (sqlConfig != null) {
+            sqlCollector = new ActivitySqlCollector(sqlConfig);
+            sqlBinding = SqlTrace.bind(sqlCollector);
+        }
     }
 
     /**
@@ -73,74 +86,133 @@ public class ActivityEventAdvice {
      * @return a JSON string representing the captured event data
      */
     public String after(@NonNull Activity activity) {
-        Throwable error = activity.getRootCauseOfRaisedException();
-        if (error != null && !activity.isExceptionHandled()) {
-            activityEventReader.getEventCount().error();
-        }
+        try {
+            releaseSqlBinding();
 
-        long interim = activityEventReader.getEventCount().getTallying().getTotal();
-        long total = interim + activityEventReader.getEventCount().getTallied().getTotal();
-        long errors = activityEventReader.getEventCount().getTallying().getAux();
+            Throwable error = activity.getRootCauseOfRaisedException();
+            boolean hasUnhandledError = (error != null && !activity.isExceptionHandled());
+            if (hasUnhandledError) {
+                activityEventReader.getEventCount().error();
+            }
 
-        long elapsedTime = System.currentTimeMillis() - startTime;
+            long interim = activityEventReader.getEventCount().getTallying().getTotal();
+            long total = interim + activityEventReader.getEventCount().getTallied().getTotal();
+            long errors = activityEventReader.getEventCount().getTallying().getAux();
 
-        String sessionId = null;
-        int activityCount = 0;
-        String clientKey = null;
-        String ipAddress = null;
-        String countryCode = null;
+            long elapsedTime = System.currentTimeMillis() - startTime;
 
-        if (activity.hasSessionAdapter()) {
-            SessionAdapter sessionAdapter = activity.getSessionAdapter();
-            sessionId = sessionAdapter.getId();
-            if (sessionId != null) {
-                if (sessionAdapter.isNew()) {
-                    activityCount = 1;
-                } else {
-                    AtomicInteger counter = sessionAdapter.getAttribute(USER_ACTIVITY_COUNT);
-                    if (counter != null) {
-                        activityCount = counter.get();
+            String sessionId = null;
+            int activityCount = 0;
+            String clientKey = null;
+            String ipAddress = null;
+            String countryCode = null;
+
+            if (activity.hasSessionAdapter()) {
+                SessionAdapter sessionAdapter = activity.getSessionAdapter();
+                sessionId = sessionAdapter.getId();
+                if (sessionId != null) {
+                    if (sessionAdapter.isNew()) {
+                        activityCount = 1;
+                    } else {
+                        AtomicInteger counter = sessionAdapter.getAttribute(USER_ACTIVITY_COUNT);
+                        if (counter != null) {
+                            activityCount = counter.get();
+                        }
                     }
                 }
             }
-        }
 
-        boolean sessionTerminated = (sessionId == null && previousSessionId != null);
-        if (sessionId == null && !sessionTerminated && activity.hasTranslet()) {
-            Translet translet = activity.getTranslet();
-            RequestAdapter requestAdapter = translet.getRequestAdapter();
-            ipAddress = WebUtils.getRemoteAddr(translet);
-            if (StringUtils.hasLength(ipAddress)) {
-                String userAgent = (requestAdapter != null ? requestAdapter.getHeader("User-Agent") : null);
-                String raw = ipAddress + "|" + (userAgent != null ? userAgent : "");
-                clientKey = "anon:" + DigestUtils.md5DigestAsHex(raw).substring(0, 12);
-                IPCountryResolver ipCountryResolver = activityEventReader.getIpCountryResolver();
-                if (ipCountryResolver != null) {
-                    countryCode = ipCountryResolver.resolveCountryCode(ipAddress);
+            boolean sessionTerminated = (sessionId == null && previousSessionId != null);
+            if (sessionId == null && !sessionTerminated && activity.hasTranslet()) {
+                Translet translet = activity.getTranslet();
+                RequestAdapter requestAdapter = translet.getRequestAdapter();
+                ipAddress = WebUtils.getRemoteAddr(translet);
+                if (StringUtils.hasLength(ipAddress)) {
+                    String userAgent = (requestAdapter != null ? requestAdapter.getHeader("User-Agent") : null);
+                    String raw = ipAddress + "|" + (userAgent != null ? userAgent : "");
+                    clientKey = "anon:" + DigestUtils.md5DigestAsHex(raw).substring(0, 12);
+                    IPCountryResolver ipCountryResolver = activityEventReader.getIpCountryResolver();
+                    if (ipCountryResolver != null) {
+                        countryCode = ipCountryResolver.resolveCountryCode(ipAddress);
+                    }
                 }
             }
-        }
 
-        return new JsonBuilder()
-                .prettyPrint(false)
-                .nullWritable(false)
-                .object()
-                    .object("activities")
-                        .put("total", total)
-                        .put("interim", interim)
-                        .put("errors", errors)
-                    .endObject()
-                    .put("startTime", startTime)
-                    .put("elapsedTime", elapsedTime)
-                    .put("thread", Thread.currentThread().getName())
-                    .put("sessionId", sessionId)
-                    .put("activityCount", activityCount)
-                    .put("clientKey", clientKey)
-                    .put("ipAddress", ipAddress)
-                    .put("countryCode", countryCode)
-                    .put("error", (error != null && !activity.isExceptionHandled()) ? true : null)
-                .endObject()
-                .toString();
+            String threadName = Thread.currentThread().getName();
+            ActivitySqlCollector.SqlSummary sqlSummary =
+                    (sqlCollector != null ? sqlCollector.summarize(elapsedTime) : null);
+
+            JsonBuilder jb = new JsonBuilder()
+                    .prettyPrint(false)
+                    .nullWritable(false)
+                    .object()
+                        .object("activities")
+                            .put("total", total)
+                            .put("interim", interim)
+                            .put("errors", errors)
+                        .endObject()
+                        .put("startTime", startTime)
+                        .put("elapsedTime", elapsedTime)
+                        .put("thread", threadName)
+                        .put("sessionId", sessionId)
+                        .put("activityCount", activityCount)
+                        .put("clientKey", clientKey)
+                        .put("ipAddress", ipAddress)
+                        .put("countryCode", countryCode)
+                        .put("error", hasUnhandledError ? true : null);
+            if (sqlSummary != null) {
+                sqlCollector.writeActivitySummary(jb, sqlSummary);
+            }
+            jb.endObject();
+            String json = jb.toString();
+
+            if (sqlSummary != null && sqlSummary.isAbnormal()) {
+                ActivitySqlCollector.TraceContext context = buildTraceContext(
+                        activity, elapsedTime, hasUnhandledError, threadName, sessionId);
+                activityEventReader.submitSqlTrace(sqlCollector, context, sqlSummary);
+            }
+
+            return json;
+        } finally {
+            releaseSqlBinding();
+            sqlCollector = null;
+        }
+    }
+
+    void releaseSqlBinding() {
+        if (sqlBinding != null) {
+            sqlBinding.close();
+            sqlBinding = null;
+        }
+    }
+
+    private ActivitySqlCollector.TraceContext buildTraceContext(
+            @NonNull Activity activity,
+            long elapsedTime,
+            boolean hasUnhandledError,
+            String threadName,
+            @Nullable String sessionId) {
+        String requestMethod = null;
+        String requestName = null;
+        String transletName = null;
+        if (activity.hasTranslet()) {
+            Translet translet = activity.getTranslet();
+            if (translet.getRequestMethod() != null) {
+                requestMethod = translet.getRequestMethod().name();
+            }
+            requestName = translet.getRequestName();
+            transletName = translet.getTransletName();
+        }
+        return new ActivitySqlCollector.TraceContext(
+                startTime,
+                elapsedTime,
+                hasUnhandledError,
+                threadName,
+                sessionId,
+                requestMethod,
+                requestName,
+                transletName
+        );
     }
 
 }

@@ -585,8 +585,8 @@ class DashboardBuilder {
 
         // Control Group-view DOM
         if (isGroupView) {
-            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
-            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
+            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .sql-traces-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
+            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .sql-traces-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
 
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(true);
@@ -600,7 +600,7 @@ class DashboardBuilder {
                 this.groupViewers[groupId].updateCanvasWidth();
             }
         } else {
-            this.hideAll(".event-box.group-view, .charts-box.group-view, .console-box.group-view");
+            this.hideAll(".event-box.group-view, .charts-box.group-view, .sql-traces-box.group-view, .console-box.group-view");
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(false);
             }
@@ -612,11 +612,11 @@ class DashboardBuilder {
             const nodeSelector = `[data-node-index="${node.index}"][data-app-id="${escApp}"]`;
             const otherAppSelector = `[data-node-index="${node.index}"]:not([data-app-id="${escApp}"])`;
 
-            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
+            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .sql-traces-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
             if (isNodeVisible) {
-                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .sql-traces-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
             } else {
-                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .sql-traces-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
             }
 
             this.viewers[node.index].setVisible(isNodeVisible);
@@ -1205,6 +1205,85 @@ class DashboardBuilder {
                 return;
             }
 
+            const sqlTracesToggleBtn = target.closest(".sql-traces-box .btn-toggle-sql-traces, .sql-traces-box .sql-traces-header");
+            if (sqlTracesToggleBtn && !target.closest(".btn-clear-sql-traces")) {
+                const sqlTracesBox = sqlTracesToggleBtn.closest(".sql-traces-box");
+                if (sqlTracesBox) {
+                    const collapsed = sqlTracesBox.classList.toggle("collapsed");
+                    const iconBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
+                    if (iconBtn) {
+                        iconBtn.classList.toggle("bi-chevron-down", collapsed);
+                        iconBtn.classList.toggle("bi-chevron-up", !collapsed);
+                    }
+                }
+                return;
+            }
+
+            const clearSqlTracesBtn = target.closest(".sql-traces-box .btn-clear-sql-traces");
+            if (clearSqlTracesBtn) {
+                e.stopPropagation();
+                const sqlTracesBox = clearSqlTracesBtn.closest(".sql-traces-box");
+                if (sqlTracesBox) {
+                    const groupId = sqlTracesBox.dataset.groupId;
+                    const nodeIndex = sqlTracesBox.dataset.nodeIndex;
+                    const appId = sqlTracesBox.dataset.appId;
+                    const eventId = sqlTracesBox.dataset.eventId || "activity";
+                    const viewer = (groupId && this.groupViewers[groupId]) ||
+                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                    if (viewer && typeof viewer.clearSqlTraces === "function") {
+                        viewer.clearSqlTraces(appId, eventId);
+                    }
+                }
+                return;
+            }
+
+            const copySqlBtn = target.closest(".sql-traces-box .btn-copy-sql");
+            if (copySqlBtn) {
+                e.stopPropagation();
+                const wrap = copySqlBtn.closest(".sql-text-wrap");
+                const codeEl = wrap ? wrap.querySelector(".sql-text") : null;
+                if (codeEl && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                    navigator.clipboard.writeText(codeEl.textContent || "").then(() => {
+                        copySqlBtn.classList.remove("bi-clipboard");
+                        copySqlBtn.classList.add("bi-check2");
+                        setTimeout(() => {
+                            copySqlBtn.classList.remove("bi-check2");
+                            copySqlBtn.classList.add("bi-clipboard");
+                        }, 1200);
+                    }).catch(() => {});
+                }
+                return;
+            }
+
+            const sqlTextEl = target.closest(".sql-traces-box .sql-text");
+            if (sqlTextEl) {
+                e.stopPropagation();
+                sqlTextEl.classList.toggle("wrapped");
+                return;
+            }
+
+            const sqlTraceSummary = target.closest(".sql-traces-box .sql-trace-summary");
+            if (sqlTraceSummary) {
+                const itemEl = sqlTraceSummary.closest(".sql-trace-item");
+                const sqlTracesBox = sqlTraceSummary.closest(".sql-traces-box");
+                if (itemEl && sqlTracesBox) {
+                    const traceId = itemEl.getAttribute("data-trace-id");
+                    const groupId = sqlTracesBox.dataset.groupId;
+                    const nodeIndex = sqlTracesBox.dataset.nodeIndex;
+                    const appId = sqlTracesBox.dataset.appId;
+                    const eventId = sqlTracesBox.dataset.eventId || "activity";
+                    const viewer = (groupId && this.groupViewers[groupId]) ||
+                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                    if (viewer && traceId && typeof viewer.toggleSqlTraceExpanded === "function") {
+                        const expanded = viewer.toggleSqlTraceExpanded(appId, eventId, traceId);
+                        itemEl.classList.toggle("expanded", expanded);
+                    } else {
+                        itemEl.classList.toggle("expanded");
+                    }
+                }
+                return;
+            }
+
             const statusPanel = target.closest(".session-box .status-panel");
             if (statusPanel) {
                 if (target.closest(".uptime, .stat-card")) return;
@@ -1773,11 +1852,11 @@ class DashboardBuilder {
         this.removeAll(
             ".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
             ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
-            ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available"
+            ".event-box.available, .charts-box.available, .chart-box.available, .sql-traces-box.available, .console-box.available"
         );
         this.hideAll(
             ".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
-            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .console-box:not(.available)"
+            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .sql-traces-box:not(.available), .console-box:not(.available)"
         );
     }
 
@@ -1898,6 +1977,11 @@ class DashboardBuilder {
                                     groupViewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                                 }
                             });
+                            app.events.forEach(event => {
+                                if (event.id === "activity" && event.profiling && event.profiling.sql && event.profiling.sql.enabled) {
+                                    groupViewer.putSqlTraceDisplay(app.id, event.id, this.addGroupSqlTracesBox(group, app, event));
+                                }
+                            });
                         }
                         if (app.logs) {
                             app.logs.forEach(logInfo => {
@@ -1948,6 +2032,11 @@ class DashboardBuilder {
                             if (event.id === "activity" || event.id === "session") {
                                 const chartBox = this.addChartBox(chartsBox, node, app, event);
                                 viewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
+                            }
+                        });
+                        app.events.forEach(event => {
+                            if (event.id === "activity" && event.profiling && event.profiling.sql && event.profiling.sql.enabled) {
+                                viewer.putSqlTraceDisplay(app.id, event.id, this.addSqlTracesBox(node, app, event));
                             }
                         });
                     }
@@ -2195,6 +2284,18 @@ class DashboardBuilder {
         return newSession;
     }
 
+    addGroupSqlTracesBox(groupInfo, appInfo, eventInfo) {
+        const box = this.cloneTemplate(".sql-traces-box");
+        if (!box) return null;
+        box.classList.add("available", "group-view");
+        this.setAttrs(box, {
+            "data-group-id": groupInfo.id,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        return this.insertBefore(box, document.querySelector(".console-box"));
+    }
+
     addGroupChartsBox(groupInfo, appInfo) {
         const box = this.cloneTemplate(".charts-box");
         if (!box) return null;
@@ -2281,6 +2382,18 @@ class DashboardBuilder {
         this.insertAfter(newSession, sessions[sessions.length - 1]);
         this.showEl(newSession);
         return newSession;
+    }
+
+    addSqlTracesBox(nodeInfo, appInfo, eventInfo) {
+        const box = this.cloneTemplate(".sql-traces-box");
+        if (!box) return null;
+        box.classList.add("available");
+        this.setAttrs(box, {
+            "data-node-index": nodeInfo.index,
+            "data-app-id": appInfo.id,
+            "data-event-id": eventInfo.id
+        });
+        return this.insertBefore(box, document.querySelector(".console-box"));
     }
 
     addChartsBox(nodeInfo, appInfo) {
@@ -2376,7 +2489,7 @@ class DashboardBuilder {
         el.style.display = display;
         if (!display) {
             const computed = el.isConnected ? getComputedStyle(el).display : "";
-            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box")))) {
+            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box") || el.classList.contains("sql-traces-box")))) {
                 el.style.display = "block";
             }
         }

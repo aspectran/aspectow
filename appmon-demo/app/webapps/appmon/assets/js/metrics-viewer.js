@@ -196,6 +196,10 @@ class MetricsViewer {
                 entry.lastText = formatted;
                 entry.valEl.textContent = formatted;
             }
+            if (entry.el && metricData.data) {
+                const hasWarn = (Number(metricData.data.slow) > 0 || Number(metricData.data.errors) > 0);
+                entry.el.classList.toggle("metric-warn", hasWarn);
+            }
             entry.lastData = metricData.data;
             entry.titleDirty = true;
 
@@ -253,6 +257,11 @@ class MetricsViewer {
             val2 = (typeof data.total === "number" ? data.total : (typeof data.max === "number" ? data.max : null));
             label1 = "Used Connections";
             label2 = "Total Connections";
+        } else if (metricId.endsWith("-sql") || metricId === "sql") {
+            val1 = (typeof data.qps === "number" ? data.qps : 0);
+            val2 = (typeof data.avgMs === "number" ? data.avgMs : (typeof data.maxMs === "number" ? data.maxMs : null));
+            label1 = "QPS";
+            label2 = (typeof data.avgMs === "number" ? "Avg Latency (ms)" : "Max Latency (ms)");
         } else {
             // Determine primary and secondary values from format string if available
             const formatKeys = [];

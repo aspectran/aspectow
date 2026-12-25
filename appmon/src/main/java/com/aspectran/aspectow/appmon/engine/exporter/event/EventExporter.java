@@ -23,6 +23,8 @@ import com.aspectran.utils.ToStringBuilder;
 import org.jspecify.annotations.NonNull;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_REFRESH;
 
@@ -41,6 +43,8 @@ public class EventExporter extends AbstractExporter {
     private final EventReader eventReader;
 
     private final String prefix;
+
+    private final Map<String, String> subTypePrefixes = new ConcurrentHashMap<>();
 
     private final int sampleInterval;
 
@@ -79,6 +83,7 @@ public class EventExporter extends AbstractExporter {
         if (json != null) {
             messages.add(prefix + json);
         }
+        eventReader.readExtra(messages, commandOptions);
     }
 
     @Override
@@ -93,6 +98,29 @@ public class EventExporter extends AbstractExporter {
         if (message != null) {
             exporterManager.broadcast(prefix + message);
         }
+    }
+
+    /**
+     * Broadcasts a message under an event subtype (e.g. {@code event/trace}).
+     * @param subType the event subtype name
+     * @param message the message payload
+     */
+    public void broadcast(@NonNull String subType, String message) {
+        if (message != null) {
+            exporterManager.broadcast(getPrefix(subType) + message);
+        }
+    }
+
+    /**
+     * Returns the full message prefix for the specified event subtype.
+     * @param subType the event subtype name
+     * @return the formatted message prefix
+     */
+    @NonNull
+    public String getPrefix(@NonNull String subType) {
+        return subTypePrefixes.computeIfAbsent(subType, st ->
+                exporterManager.getNodeId() + ":" + eventInfo.getAppId() + ":" +
+                        getType() + "/" + st + ":" + eventInfo.getEventId() + ":");
     }
 
     void broadcastIfChanged() {

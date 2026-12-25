@@ -85,8 +85,8 @@ public class ActivityEventCounter extends AbstractEventCounter {
 
             JoinpointRule joinpointRule = new JoinpointRule();
             joinpointRule.setJoinpointTargetType(JoinpointTargetType.ACTIVITY);
-            if (getEventInfo().hasParameters()) {
-                PointcutParameters pointcutParameters = new PointcutParameters(getEventInfo().getParameters().toString());
+            PointcutParameters pointcutParameters = getEventInfo().resolvePointcutParameters();
+            if (pointcutParameters != null) {
                 JoinpointRule.updatePointcutRule(joinpointRule, pointcutParameters);
             }
             aspectRule.setJoinpointRule(joinpointRule);

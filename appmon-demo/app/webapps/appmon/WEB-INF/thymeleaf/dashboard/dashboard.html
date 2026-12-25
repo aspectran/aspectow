@@ -223,6 +223,24 @@
                     </div>
                 </div>
             </div>
+            <div class="col-12 sql-traces-box" style="display: none;">
+                <div class="sql-traces-header">
+                    <div class="sql-traces-title">
+                        <i class="bi bi-database-exclamation me-1"></i>
+                        <span>SQL Traces</span>
+                        <span class="badge rounded-pill sql-trace-count ms-1">0</span>
+                        <span class="sql-trace-dropped ms-2" style="display: none;"></span>
+                    </div>
+                    <div class="sql-traces-actions">
+                        <button type="button" class="btn btn-clear-sql-traces bi bi-trash" title="Clear SQL traces"></button>
+                        <button type="button" class="btn btn-toggle-sql-traces bi bi-chevron-up" title="Collapse/Expand SQL traces"></button>
+                    </div>
+                </div>
+                <div class="sql-traces-body">
+                    <div class="sql-traces-empty">No slow or N+1 SQL traces captured yet.</div>
+                    <div class="sql-traces-list"></div>
+                </div>
+            </div>
             <div class="col-12 console-box">
                 <div class="status-bar">
                     <h4 class="ellipses"></h4>
