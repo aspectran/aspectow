@@ -237,7 +237,7 @@ export function mount(container, routeContext) {
                                         </div>
                                         <div class="stat-peak-bar" title="Active sessions relative to peak">
                                             <div class="peak-bar-track">
-                                                <div class="peak-bar-fill" style="width: 0%;"></div>
+                                                <div class="peak-bar-fill" style="width: 0;"></div>
                                             </div>
                                             <div class="peak-bar-info">
                                                 <span><span class="peak-ratio">0%</span> of peak</span>

@@ -19,7 +19,7 @@
  * Responsible for rendering monitoring data, including logs, metrics, and charts.
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-25
  */
 class DashboardViewer {
     constructor(sampleInterval, options = {}) {
@@ -1124,7 +1124,7 @@ class DashboardViewer {
                     numberOfCreatedEl: statsEl.querySelector(".numberOfCreated"),
                     numberOfExpiredEl: statsEl.querySelector(".numberOfExpired"),
                     numberOfActivesEl: statsEl.querySelector(".numberOfActives"),
-                    highestNumberOfActivesEl: statsEl.querySelector(".highestNumberOfActives"),
+                    highestNumberOfActivesEls: statsEl.querySelectorAll(".highestNumberOfActives"),
                     numberOfRejectedEl: statsEl.querySelector(".numberOfRejected"),
                     peakBarFillEl: statsEl.querySelector(".peak-bar-fill"),
                     peakRatioEl: statsEl.querySelector(".peak-ratio"),
@@ -1305,9 +1305,11 @@ class DashboardViewer {
                 last.numberOfActives = activesText;
                 s.numberOfActivesEl.textContent = activesText;
             }
-            if (s.highestNumberOfActivesEl && last.highestNumberOfActives !== highestText) {
+            if (s.highestNumberOfActivesEls && s.highestNumberOfActivesEls.length > 0 && last.highestNumberOfActives !== highestText) {
                 last.highestNumberOfActives = highestText;
-                s.highestNumberOfActivesEl.textContent = highestText;
+                for (let i = 0; i < s.highestNumberOfActivesEls.length; i++) {
+                    s.highestNumberOfActivesEls[i].textContent = highestText;
+                }
             }
             if (s.numberOfRejectedEl && last.numberOfRejected !== rejectedText) {
                 last.numberOfRejected = rejectedText;
