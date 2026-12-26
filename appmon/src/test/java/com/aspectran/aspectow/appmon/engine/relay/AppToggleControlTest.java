@@ -173,6 +173,7 @@ class AppToggleControlTest {
 
         assertTrue(logExporter.isEnabled());
         assertTrue(logExporter.isStarted());
+        Thread.sleep(50L);
         logExporter.read(msgs, new CommandOptions());
         assertEquals(1, msgs.size());
         assertTrue(msgs.get(0).contains("line1\nline2"));
@@ -193,6 +194,8 @@ class AppToggleControlTest {
         relayManager.setSqlEnabled("petclinic", false);
         assertFalse(logExporter.isStarted());
         assertNull(activityReader.getSqlProfilingConfig());
+        assertTrue(Thread.getAllStackTraces().keySet().stream()
+                .noneMatch(t -> "appmon-log-tailer-app".equals(t.getName()) && t.isAlive()));
 
         appMonManager.destroy();
     }

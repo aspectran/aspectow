@@ -86,6 +86,8 @@ public class LogExporter extends AbstractExporter {
 
     private Tailer tailer;
 
+    private Thread tailerThread;
+
     /**
      * Instantiates a new LogExporter.
      * @param exporterManager the exporter manager
@@ -375,7 +377,12 @@ public class LogExporter extends AbstractExporter {
                 .setTailerListener(tailerListener)
                 .setDelayDuration(Duration.ofMillis(sampleInterval))
                 .setTailFromEnd(true)
+                .setStartThread(false)
                 .get();
+        String threadSuffix = (logInfo.getAppId() != null ? logInfo.getAppId() + "-" + getName() : getName());
+        tailerThread = new Thread(tailer, "appmon-log-tailer-" + threadSuffix);
+        tailerThread.setDaemon(true);
+        tailerThread.start();
     }
 
     @Override
@@ -383,6 +390,15 @@ public class LogExporter extends AbstractExporter {
         if (tailer != null) {
             tailer.close();
             tailer = null;
+        }
+        if (tailerThread != null) {
+            tailerThread.interrupt();
+            try {
+                tailerThread.join(5000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            tailerThread = null;
         }
         if (tailerListener != null) {
             tailerListener.close();
@@ -392,11 +408,7 @@ public class LogExporter extends AbstractExporter {
 
     @Override
     public String toString() {
-        if (isStopped()) {
-            return ToStringBuilder.toString(super.toString(), logInfo);
-        } else {
-            return super.toString();
-        }
+        return ToStringBuilder.toString(logInfo);
     }
 
 }
