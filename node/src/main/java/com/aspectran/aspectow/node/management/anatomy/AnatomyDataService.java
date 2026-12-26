@@ -19,6 +19,7 @@ import com.aspectran.core.component.bean.BeanRuleRegistry;
 import com.aspectran.core.component.bean.DefaultBeanRegistry;
 import com.aspectran.core.component.bean.event.EventListenerRegistry;
 import com.aspectran.core.component.bean.event.ListenerMethod;
+import com.aspectran.core.component.bean.proxy.BeanMethodInterceptor;
 import com.aspectran.core.component.converter.TypeConverter;
 import com.aspectran.core.component.template.DefaultTemplateRenderer;
 import com.aspectran.core.context.ActivityContext;
@@ -259,6 +260,15 @@ public class AnatomyDataService {
             anatomyData.put("Type Converters", ruleData);
         }
 
+        // 8. Bean Method Interceptors
+        List<BeanMethodInterceptor> interceptors = context.getBeanMethodInterceptors();
+        if (interceptors != null) {
+            List<Map<String, Object>> interceptorData = interceptors.stream()
+                    .map(this::convertBeanMethodInterceptorToApon)
+                    .collect(Collectors.toList());
+            anatomyData.put("Bean Method Interceptors", interceptorData);
+        }
+
         return anatomyData;
     }
 
@@ -315,6 +325,17 @@ public class AnatomyDataService {
         apon.line("converter", converter.getClass().getName());
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("name", type.getName());
+        map.put("apon", apon.toString());
+        return map;
+    }
+
+    @NonNull
+    private Map<String, Object> convertBeanMethodInterceptorToApon(@NonNull BeanMethodInterceptor interceptor) {
+        AponLines apon = new AponLines();
+        apon.line("class", interceptor.getClass().getName());
+        apon.line("order", interceptor.getOrder());
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("name", interceptor.getClass().getName());
         map.put("apon", apon.toString());
         return map;
     }
