@@ -1544,7 +1544,12 @@
     gap: 2px;
 }
 .sql-traces-box .sql-traces-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 3px 6px;
+    font-size: 0.74rem;
+    font-weight: 600;
     line-height: 1;
     border: none;
     background: transparent;
@@ -1612,7 +1617,7 @@
 @media (min-width: 992px) {
     .sql-traces-box .sql-traces-detail-pane {
         border-top: none;
-        border-left: 1px solid #c9d8e2;
+        border-left: 1px solid #9dc3de;
     }
 }
 .sql-traces-box .sql-traces-empty,
@@ -1625,6 +1630,9 @@
 .sql-traces-box .sql-trace-item {
     border-bottom: 1px solid #dce6ee;
     border-left: 3px solid transparent;
+}
+.sql-traces-box .sql-trace-item:hover {
+    border-left-color: #a9b7b6;
 }
 .sql-traces-box .sql-trace-item.selected {
     background-color: #dfeaf3;
@@ -1705,6 +1713,10 @@
     background-color: #fee2e2;
     color: #b91c1c;
 }
+.sql-traces-box .sql-reason-badge.reason-capture-all {
+    background-color: #e0f2fe;
+    color: #0369a1;
+}
 .sql-traces-box .sql-trace-right {
     display: flex;
     align-items: center;
@@ -1728,15 +1740,37 @@
 }
 .sql-traces-box .sql-trace-detail-header {
     display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 8px;
+    background-color: #f1f6fa;
+    border-bottom: 1px solid #dce6ee;
+    font-size: 0.72rem;
+}
+.sql-traces-box .sql-detail-meta-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    line-height: 1.35;
+}
+.sql-traces-box .sql-detail-meta-row .sql-detail-label {
+    flex-shrink: 0;
+    min-width: 44px;
+}
+.sql-traces-box .sql-detail-meta-row .sql-detail-value {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
+.sql-traces-box .sql-trace-detail-summary-row {
+    display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 4px 10px;
-    padding: 5px 8px;
-    background-color: #f1f6fa;
-    border-top: 1px solid #2b7a78;
-    border-bottom: 1px solid #dce6ee;
-    font-size: 0.72rem;
+    min-width: 0;
 }
 .sql-traces-box .sql-trace-detail-meta {
     display: flex;
@@ -1801,12 +1835,26 @@
 }
 .sql-traces-box .sql-statements-table th:nth-child(1) { width: 64px; }
 .sql-traces-box .sql-statements-table th:nth-child(2) { width: 54px; }
-.sql-traces-box .sql-statements-table th:nth-child(3) { width: 96px; }
+.sql-traces-box .sql-statements-table th:nth-child(3) { width: 104px; }
+.sql-traces-box .sql-statements-table th:nth-child(4),
+.sql-traces-box .sql-statements-table td.sql-statement-id-cell {
+    padding-left: 10px;
+}
 .sql-traces-box .sql-statements-table td {
     padding: 4px 5px;
     border-bottom: 1px solid #e2e8f0;
     vertical-align: top;
     font-variant-numeric: tabular-nums;
+}
+.sql-traces-box .sql-statements-table tr.sql-meta-row td {
+    padding: 5px 5px 2px 5px;
+    border-bottom: none;
+}
+.sql-traces-box .sql-statements-table tr.sql-meta-row td.sql-statement-id-cell {
+    padding-left: 10px;
+}
+.sql-traces-box .sql-statements-table tr.sql-detail-row td {
+    padding: 1px 5px 5px 5px;
 }
 .sql-traces-box .sql-statements-table tr:last-child td {
     border-bottom: none;
@@ -1909,4 +1957,51 @@
     white-space: pre-wrap;
     word-break: break-word;
     min-width: 0;
+}
+.sql-traces-box .sql-params-block {
+    margin-top: 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.sql-traces-box .sql-params-sample {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 2px 0;
+    border-radius: 3px;
+    background-color: rgba(14, 165, 233, 0.08);
+    font-size: 0.69rem;
+    line-height: 1.35;
+}
+.sql-traces-box .sql-params-badge {
+    display: inline-block;
+    font-size: 0.6rem;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 2px;
+    background-color: #e0f2fe;
+    color: #0369a1;
+    flex-shrink: 0;
+}
+.sql-traces-box .sql-params-values {
+    flex: 1;
+    min-width: 0;
+    color: #0f172a;
+    font-family: var(--bs-font-monospace, monospace);
+    font-size: 0.69rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.sql-traces-box .btn-copy-runnable-sql {
+    padding: 1px 4px;
+    font-size: 0.68rem;
+    line-height: 1;
+    color: #0369a1;
+    border: none;
+    background: transparent;
+    flex-shrink: 0;
+}
+.sql-traces-box .btn-copy-runnable-sql:hover {
+    color: #0c4a6e;
 }

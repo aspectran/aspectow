@@ -23,9 +23,22 @@ import org.jspecify.annotations.Nullable;
  * Masks literal values, collapses repeated {@code IN (?, ...)} placeholders,
  * normalizes whitespace, optionally strips SQL comments, and enforces a max length.
  */
-final class SqlTextNormalizer {
+public final class SqlTextNormalizer {
 
     private SqlTextNormalizer() {
+    }
+
+    /**
+     * Normalizes the given SQL text according to the provided options, masking literals
+     * and collapsing repeated {@code IN (?, ...)} lists.
+     * @param sql the raw SQL string, may be {@code null}
+     * @param maxLength maximum allowed output length
+     * @param stripComments whether to strip {@code --} and {@code /* ... *\/} comments
+     * @return the normalized SQL string, or {@code null} if input was {@code null}
+     */
+    @Nullable
+    public static String normalize(@Nullable String sql, int maxLength, boolean stripComments) {
+        return normalize(sql, maxLength, stripComments, true);
     }
 
     /**
@@ -33,23 +46,25 @@ final class SqlTextNormalizer {
      * @param sql the raw SQL string, may be {@code null}
      * @param maxLength maximum allowed output length
      * @param stripComments whether to strip {@code --} and {@code /* ... *\/} comments
+     * @param maskLiterals {@code true} to mask string/numeric literals and collapse {@code IN} lists;
+     *                     {@code false} to preserve exact literals and placeholder counts for bound parameter replay
      * @return the normalized SQL string, or {@code null} if input was {@code null}
      */
     @Nullable
-    static String normalize(@Nullable String sql, int maxLength, boolean stripComments) {
+    public static String normalize(@Nullable String sql, int maxLength, boolean stripComments, boolean maskLiterals) {
         if (sql == null) {
             return null;
         }
-        String sanitized = sanitize(sql, stripComments);
-        String collapsed = collapseInLists(sanitized);
-        if (maxLength > 0 && collapsed.length() > maxLength) {
-            return collapsed.substring(0, maxLength - 1) + "\u2026";
+        String sanitized = sanitize(sql, stripComments, maskLiterals);
+        String result = (maskLiterals ? collapseInLists(sanitized) : sanitized);
+        if (maxLength > 0 && result.length() > maxLength) {
+            return result.substring(0, maxLength - 1) + "\u2026";
         }
-        return collapsed;
+        return result;
     }
 
     @NonNull
-    private static String sanitize(@NonNull String sql, boolean stripComments) {
+    private static String sanitize(@NonNull String sql, boolean stripComments, boolean maskLiterals) {
         int len = sql.length();
         StringBuilder sb = new StringBuilder(Math.min(len, 512));
         boolean pendingSpace = false;
@@ -101,16 +116,29 @@ final class SqlTextNormalizer {
                 pendingSpace = false;
             }
 
-            // Single-quoted string literal -> '?'
+            // Single-quoted string literal -> '?' (or preserved verbatim when maskLiterals is false)
             if (c == '\'') {
-                sb.append("'?'");
+                if (maskLiterals) {
+                    sb.append("'?'");
+                } else {
+                    sb.append(c);
+                }
                 i++;
                 while (i < len) {
                     char sc = sql.charAt(i);
+                    if (!maskLiterals) {
+                        sb.append(sc);
+                    }
                     if (sc == '\\' && i + 1 < len) {
+                        if (!maskLiterals) {
+                            sb.append(sql.charAt(i + 1));
+                        }
                         i += 2;
                     } else if (sc == '\'') {
                         if (i + 1 < len && sql.charAt(i + 1) == '\'') {
+                            if (!maskLiterals) {
+                                sb.append('\'');
+                            }
                             i += 2;
                         } else {
                             i++;
@@ -146,7 +174,7 @@ final class SqlTextNormalizer {
             }
 
             // Standalone numeric literal -> ?
-            if (isNumericLiteralStart(sql, i, len, sb)) {
+            if (maskLiterals && isNumericLiteralStart(sql, i, len, sb)) {
                 sb.append('?');
                 i = skipNumericLiteral(sql, i, len);
                 continue;

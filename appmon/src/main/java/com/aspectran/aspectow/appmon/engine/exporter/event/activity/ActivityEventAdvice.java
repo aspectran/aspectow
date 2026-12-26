@@ -73,8 +73,13 @@ public class ActivityEventAdvice {
         }
         SqlProfilingConfig sqlConfig = activityEventReader.getSqlProfilingConfig();
         if (sqlConfig != null) {
-            sqlCollector = new ActivitySqlCollector(sqlConfig);
-            sqlBinding = SqlTrace.bind(sqlCollector);
+            boolean captureParams = activityEventReader.isCaptureSqlParamsEnabled();
+            sqlCollector = new ActivitySqlCollector(sqlConfig, captureParams);
+            sqlBinding = SqlTrace.bind(
+                    sqlCollector,
+                    captureParams,
+                    sqlConfig.getMaxParamLength(),
+                    sqlConfig.getMaxParamsPerStatement());
         }
     }
 
@@ -166,10 +171,11 @@ public class ActivityEventAdvice {
             jb.endObject();
             String json = jb.toString();
 
-            if (sqlSummary != null && sqlSummary.isAbnormal()) {
+            boolean captureAll = activityEventReader.isCaptureAllSqlEnabled();
+            if (sqlSummary != null && (sqlSummary.isAbnormal() || (captureAll && sqlSummary.hasActivity()))) {
                 ActivitySqlCollector.TraceContext context = buildTraceContext(
                         activity, elapsedTime, hasUnhandledError, threadName, sessionId);
-                activityEventReader.submitSqlTrace(sqlCollector, context, sqlSummary);
+                activityEventReader.submitSqlTrace(sqlCollector, context, sqlSummary, captureAll);
             }
 
             return json;

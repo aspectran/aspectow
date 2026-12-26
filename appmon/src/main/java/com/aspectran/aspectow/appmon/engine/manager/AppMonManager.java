@@ -372,14 +372,14 @@ public class AppMonManager extends InstantActivitySupport {
      * Resolves the effective SQL profiling and log streaming enabled states per application,
      * applying any runtime toggle overrides on top of the configured defaults.
      * @param appInfoList the list of application definitions
-     * @return a map of {@code appId -> { sqlEnabled?, logEnabled? }}
+     * @return a map of {@code appId -> { sqlEnabled?, sqlCaptureAll?, sqlCaptureAllExpiresAt?, sqlCaptureParams?, sqlCaptureParamsExpiresAt?, logEnabled?, logOverridden? }}
      */
     @NonNull
-    public Map<String, Map<String, Boolean>> getAppToggleStates(@Nullable List<AppInfo> appInfoList) {
+    public Map<String, Map<String, Object>> getAppToggleStates(@Nullable List<AppInfo> appInfoList) {
         if (appInfoList == null || appInfoList.isEmpty()) {
             return Collections.emptyMap();
         }
-        Map<String, Map<String, Boolean>> states = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> states = new LinkedHashMap<>();
         for (AppInfo appInfo : appInfoList) {
             String appId = appInfo.getAppId();
             if (appId == null || states.containsKey(appId)) {
@@ -389,9 +389,21 @@ public class AppMonManager extends InstantActivitySupport {
             Boolean logOverride = messageRelayManager.getLogEnabledOverride(appId);
             Boolean logEnabled = resolveLogEnabled(appInfo, logOverride);
             if (sqlEnabled != null || logEnabled != null) {
-                Map<String, Boolean> appState = new LinkedHashMap<>(3);
+                Map<String, Object> appState = new LinkedHashMap<>(7);
                 if (sqlEnabled != null) {
                     appState.put("sqlEnabled", sqlEnabled);
+                    if (sqlEnabled) {
+                        long allExpiresAt = messageRelayManager.getSqlCaptureAllExpiry(appId);
+                        if (allExpiresAt > 0L) {
+                            appState.put("sqlCaptureAll", Boolean.TRUE);
+                            appState.put("sqlCaptureAllExpiresAt", allExpiresAt);
+                        }
+                        long paramsExpiresAt = messageRelayManager.getSqlCaptureParamsExpiry(appId);
+                        if (paramsExpiresAt > 0L) {
+                            appState.put("sqlCaptureParams", Boolean.TRUE);
+                            appState.put("sqlCaptureParamsExpiresAt", paramsExpiresAt);
+                        }
+                    }
                 }
                 if (logEnabled != null) {
                     appState.put("logEnabled", logEnabled);

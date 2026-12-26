@@ -151,7 +151,7 @@ class AppToggleControlTest {
         appInfo.setLogInfoList(List.of(logInfo));
 
         // Initial states reflect config defaults (both false)
-        Map<String, Map<String, Boolean>> initialStates = appMonManager.getAppToggleStates(List.of(appInfo));
+        Map<String, Map<String, Object>> initialStates = appMonManager.getAppToggleStates(List.of(appInfo));
         assertEquals(Boolean.FALSE, initialStates.get("petclinic").get("sqlEnabled"));
         assertEquals(Boolean.FALSE, initialStates.get("petclinic").get("logEnabled"));
 
@@ -184,7 +184,7 @@ class AppToggleControlTest {
         assertTrue(relayedMessages.contains("node1::app:log:petclinic:true"));
         assertTrue(relayedMessages.contains("node1::app:sql:petclinic:true"));
 
-        Map<String, Map<String, Boolean>> updatedStates = appMonManager.getAppToggleStates(List.of(appInfo));
+        Map<String, Map<String, Object>> updatedStates = appMonManager.getAppToggleStates(List.of(appInfo));
         assertEquals(Boolean.TRUE, updatedStates.get("petclinic").get("sqlEnabled"));
         assertEquals(Boolean.TRUE, updatedStates.get("petclinic").get("logEnabled"));
         assertEquals(Boolean.TRUE, updatedStates.get("petclinic").get("logOverridden"));
@@ -198,6 +198,133 @@ class AppToggleControlTest {
                 .noneMatch(t -> "appmon-log-tailer-app".equals(t.getName()) && t.isAlive()));
 
         appMonManager.destroy();
+    }
+
+    @Test
+    void testSqlCaptureModesAndDemoParamSanitization() throws Exception {
+        AppMonManager appMonManager = createAppMonManager();
+        MessageRelayManager relayManager = appMonManager.getMessageRelayManager();
+
+        List<String> adminMessages = new ArrayList<>();
+        List<String> demoMessages = new ArrayList<>();
+
+        RelaySession adminSession = createSession("admin-1", false);
+        RelaySession demoSession = createSession("demo-1", true);
+
+        MessageRelayer relayer = new MessageRelayer() {
+            @Override
+            public RelaySession findRelaySession(String id) {
+                if ("admin-1".equals(id)) return adminSession;
+                if ("demo-1".equals(id)) return demoSession;
+                return null;
+            }
+            @Override
+            public void relay(String message) {
+            }
+            @Override
+            public void relay(RelaySession s, String message) {
+                if ("admin-1".equals(s.getId())) {
+                    adminMessages.add(message);
+                } else if ("demo-1".equals(s.getId())) {
+                    demoMessages.add(message);
+                }
+            }
+        };
+        relayManager.registerSession("admin-1", relayer);
+        relayManager.registerSession("demo-1", relayer);
+
+        EventInfo eventInfo = new EventInfo();
+        eventInfo.setEventId("activity");
+        eventInfo.setTarget("petclinic");
+        ProfilingConfig profilingConfig = new ProfilingConfig();
+        SqlProfilingConfig sqlConfig = new SqlProfilingConfig();
+        sqlConfig.setEnabled(true);
+        profilingConfig.setSqlProfilingConfig(sqlConfig);
+        eventInfo.setProfilingConfig(profilingConfig);
+
+        ExporterManager eventManager = new ExporterManager(ExporterType.EVENT, appMonManager, "petclinic") {
+            @Override
+            public boolean containsBean(Class<?> type) {
+                return false;
+            }
+        };
+        ActivityEventReader activityReader = new ActivityEventReader(eventManager, eventInfo, new EventCount()) {
+            @Override public void start() { }
+            @Override public void stop() { }
+        };
+        activityReader.init();
+        EventExporter eventExporter = new EventExporter(eventManager, eventInfo, activityReader);
+        eventManager.addExporter(eventExporter);
+        relayManager.addExporterManager(eventManager);
+
+        AppInfo appInfo = new AppInfo();
+        appInfo.setAppId("petclinic");
+        appInfo.setEventInfoList(List.of(eventInfo));
+
+        relayManager.subscribe(adminSession, "node1", false);
+        relayManager.subscribe(demoSession, "node1", false);
+
+        relayManager.setSqlCaptureAll("petclinic", true);
+        relayManager.setSqlCaptureParams("petclinic", true);
+        assertTrue(activityReader.isCaptureAllSqlEnabled());
+        assertTrue(activityReader.isCaptureSqlParamsEnabled());
+
+        Map<String, Map<String, Object>> states = appMonManager.getAppToggleStates(List.of(appInfo));
+        assertEquals(Boolean.TRUE, states.get("petclinic").get("sqlCaptureAll"));
+        assertEquals(Boolean.TRUE, states.get("petclinic").get("sqlCaptureParams"));
+        Object allExpiresAt = states.get("petclinic").get("sqlCaptureAllExpiresAt");
+        Object paramsExpiresAt = states.get("petclinic").get("sqlCaptureParamsExpiresAt");
+        assertTrue(allExpiresAt instanceof Long && ((Long) allExpiresAt) > System.currentTimeMillis());
+        assertTrue(paramsExpiresAt instanceof Long && ((Long) paramsExpiresAt) > System.currentTimeMillis());
+
+        String rawTrace = "{\"id\":\"t1\",\"reasons\":[\"capture-all\"]," +
+                "\"statements\":[{\"sql\":\"SELECT * FROM OWNERS WHERE STATUS = 'OK' AND LAST_NAME = ?\"," +
+                "\"type\":\"select\",\"count\":1,\"params\":[[\"'secretUser'\"]]}]}";
+        eventExporter.broadcast("trace", rawTrace);
+
+        String adminTrace = adminMessages.stream()
+                .filter(m -> m.contains(":event/trace:"))
+                .findFirst().orElse(null);
+        String demoTrace = demoMessages.stream()
+                .filter(m -> m.contains(":event/trace:"))
+                .findFirst().orElse(null);
+
+        assertNotNull(adminTrace);
+        assertTrue(adminTrace.contains("'secretUser'"));
+        assertTrue(adminTrace.contains("\"params\""));
+
+        assertNotNull(demoTrace);
+        assertFalse(demoTrace.contains("secretUser"));
+        assertFalse(demoTrace.contains("\"params\""));
+        assertTrue(demoTrace.contains("STATUS = '?'"));
+        assertFalse(demoMessages.stream().anyMatch(m -> m.contains("::app:sqlParams:")));
+
+        // Disabling SQL profiling automatically clears capture-all and params modes
+        relayManager.setSqlEnabled("petclinic", false);
+        assertFalse(activityReader.isCaptureAllSqlEnabled());
+        assertFalse(activityReader.isCaptureSqlParamsEnabled());
+
+        appMonManager.destroy();
+    }
+
+    private RelaySession createSession(String id, boolean demo) {
+        return new RelaySession() {
+            private String[] apps = new String[] { "petclinic" };
+            private String subscribedNodeId;
+            private String focusedAppId;
+
+            @Override public String getId() { return id; }
+            @Override public String getTimeZone() { return "Asia/Seoul"; }
+            @Override public String getSubscribedNodeId() { return subscribedNodeId; }
+            @Override public void setSubscribedNodeId(String nodeId) { this.subscribedNodeId = nodeId; }
+            @Override public String[] getSubscribedApps() { return apps; }
+            @Override public void setSubscribedApps(String[] appIds) { this.apps = appIds; }
+            @Override public void removeSubscribedApps() { this.apps = null; }
+            @Override public String getFocusedAppId() { return focusedAppId; }
+            @Override public void setFocusedAppId(String appId) { this.focusedAppId = appId; }
+            @Override public boolean isDemo() { return demo; }
+            @Override public boolean isValid() { return true; }
+        };
     }
 
 }

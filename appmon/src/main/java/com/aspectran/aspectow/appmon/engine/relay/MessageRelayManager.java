@@ -15,8 +15,10 @@
  */
 package com.aspectran.aspectow.appmon.engine.relay;
 
+import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterManager;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterType;
+import com.aspectran.aspectow.appmon.engine.exporter.event.activity.SqlTextNormalizer;
 import com.aspectran.aspectow.node.config.NodeInfo;
 import com.aspectran.aspectow.node.manager.NodeManager;
 import com.aspectran.aspectow.node.manager.NodeMessagePublisher;
@@ -24,6 +26,7 @@ import com.aspectran.aspectow.node.manager.NodeRegistry;
 import com.aspectran.utils.Assert;
 import com.aspectran.utils.StringUtils;
 import com.aspectran.utils.json.JsonBuilder;
+import com.aspectran.utils.json.JsonParser;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -35,8 +38,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_LOG_ENABLED;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_CAPTURE_ALL;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_CAPTURE_PARAMS;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_ENABLED;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SUBSCRIBE;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_UNSUBSCRIBE;
@@ -65,6 +74,14 @@ public class MessageRelayManager {
     private final Map<String, Boolean> sqlEnabledOverrides = new ConcurrentHashMap<>();
 
     private final Map<String, Boolean> logEnabledOverrides = new ConcurrentHashMap<>();
+
+    private final Map<String, Long> sqlCaptureAllExpiries = new ConcurrentHashMap<>();
+
+    private final Map<String, Long> sqlCaptureParamsExpiries = new ConcurrentHashMap<>();
+
+    private final Map<String, ScheduledFuture<?>> captureExpiryTasks = new ConcurrentHashMap<>();
+
+    private volatile ScheduledExecutorService captureExpiryExecutor;
 
     private final String nodeId;
 
@@ -155,10 +172,20 @@ public class MessageRelayManager {
         Assert.hasText(appId, "appId must not be null or empty");
         Boolean sqlOverride = sqlEnabledOverrides.get(appId);
         Boolean logOverride = logEnabledOverrides.get(appId);
+        boolean captureAllActive = isSqlCaptureAllActive(appId);
+        boolean captureParamsActive = isSqlCaptureParamsActive(appId);
         for (ExporterManager exporterManager : exporterManagers) {
             if (exporterManager.getAppId().equals(appId)) {
                 if (sqlOverride != null && exporterManager.getExporterType() == ExporterType.EVENT) {
                     exporterManager.setSqlEnabled(sqlOverride);
+                }
+                if (exporterManager.getExporterType() == ExporterType.EVENT) {
+                    if (captureAllActive) {
+                        exporterManager.setSqlCaptureAll(true);
+                    }
+                    if (captureParamsActive) {
+                        exporterManager.setSqlCaptureParams(true);
+                    }
                 }
                 if (logOverride != null && exporterManager.getExporterType() == ExporterType.LOG) {
                     exporterManager.setLogEnabled(logOverride);
@@ -176,6 +203,41 @@ public class MessageRelayManager {
     @Nullable
     public Boolean getLogEnabledOverride(String appId) {
         return (appId != null ? logEnabledOverrides.get(appId) : null);
+    }
+
+    public boolean isSqlCaptureAllActive(String appId) {
+        return isCaptureActive(sqlCaptureAllExpiries, appId);
+    }
+
+    public boolean isSqlCaptureParamsActive(String appId) {
+        return isCaptureActive(sqlCaptureParamsExpiries, appId);
+    }
+
+    public long getSqlCaptureAllExpiry(String appId) {
+        return getCaptureExpiry(sqlCaptureAllExpiries, appId);
+    }
+
+    public long getSqlCaptureParamsExpiry(String appId) {
+        return getCaptureExpiry(sqlCaptureParamsExpiries, appId);
+    }
+
+    private boolean isCaptureActive(@NonNull Map<String, Long> map, @Nullable String appId) {
+        return getCaptureExpiry(map, appId) > 0L;
+    }
+
+    private long getCaptureExpiry(@NonNull Map<String, Long> map, @Nullable String appId) {
+        if (appId == null) {
+            return 0L;
+        }
+        Long until = map.get(appId);
+        if (until == null || until <= 0L) {
+            return 0L;
+        }
+        if (System.currentTimeMillis() >= until) {
+            map.remove(appId, until);
+            return 0L;
+        }
+        return until;
     }
 
     /**
@@ -215,12 +277,155 @@ public class MessageRelayManager {
             return;
         }
         sqlEnabledOverrides.put(appId, enabled);
+        if (!enabled) {
+            cancelCaptureExpiry("sqlAll:" + appId);
+            cancelCaptureExpiry("sqlParams:" + appId);
+            sqlCaptureAllExpiries.remove(appId);
+            sqlCaptureParamsExpiries.remove(appId);
+        }
         for (ExporterManager exporterManager : exporterManagers) {
             if (exporterManager.getAppId().equals(appId) &&
                     exporterManager.getExporterType() == ExporterType.EVENT) {
                 exporterManager.setSqlEnabled(enabled);
             }
         }
+    }
+
+    /**
+     * Enables or disables temporary capture-all SQL tracing for the specified application
+     * with automatic TTL expiration, propagating the state across gateway cluster nodes.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public synchronized void setSqlCaptureAll(String appId, boolean enabled) {
+        setSqlCaptureMode(appId, enabled, false);
+    }
+
+    /**
+     * Applies temporary capture-all SQL tracing state locally without re-broadcasting.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return the expiration epoch time in millis if enabled, or {@code 0L} if disabled
+     */
+    public synchronized long setSqlCaptureAllLocally(String appId, boolean enabled) {
+        return applySqlCaptureModeLocally(appId, enabled, false);
+    }
+
+    /**
+     * Enables or disables temporary SQL bind parameter capture for the specified application
+     * with automatic TTL expiration, propagating the state across gateway cluster nodes.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     */
+    public synchronized void setSqlCaptureParams(String appId, boolean enabled) {
+        setSqlCaptureMode(appId, enabled, true);
+    }
+
+    /**
+     * Applies temporary SQL bind parameter capture state locally without re-broadcasting.
+     * @param appId the application ID
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return the expiration epoch time in millis if enabled, or {@code 0L} if disabled
+     */
+    public synchronized long setSqlCaptureParamsLocally(String appId, boolean enabled) {
+        return applySqlCaptureModeLocally(appId, enabled, true);
+    }
+
+    private void setSqlCaptureMode(String appId, boolean enabled, boolean paramsMode) {
+        if (!StringUtils.hasText(appId)) {
+            return;
+        }
+        long expiresAt = applySqlCaptureModeLocally(appId, enabled, paramsMode);
+        String feature = (paramsMode ? "sqlParams" : "sqlAll");
+        String taskKey = feature + ":" + appId;
+        cancelCaptureExpiry(taskKey);
+        if (enabled && expiresAt > 0L) {
+            scheduleCaptureExpiry(taskKey, appId, expiresAt, paramsMode);
+        }
+        if (isGatewayMode()) {
+            CommandOptions commandOptions = new CommandOptions();
+            commandOptions.setCommand(paramsMode ? COMMAND_SET_SQL_CAPTURE_PARAMS : COMMAND_SET_SQL_CAPTURE_ALL);
+            commandOptions.setNodeId(getNodeId());
+            commandOptions.setAppId(appId);
+            commandOptions.setEnabled(enabled);
+            for (NodeInfo nodeInfo : nodeRegistry.getNodes()) {
+                if (!isSameNode(nodeInfo.getId())) {
+                    publishControl(nodeInfo.getId(), commandOptions);
+                }
+            }
+        }
+        broadcast(getNodeId() + "::app:" + feature + ":" + appId + ":" + enabled + ":" + expiresAt);
+    }
+
+    private long applySqlCaptureModeLocally(String appId, boolean enabled, boolean paramsMode) {
+        if (!StringUtils.hasText(appId)) {
+            return 0L;
+        }
+        Map<String, Long> expiryMap = (paramsMode ? sqlCaptureParamsExpiries : sqlCaptureAllExpiries);
+        long maxExpiresAt = 0L;
+        for (ExporterManager exporterManager : exporterManagers) {
+            if (exporterManager.getAppId().equals(appId) &&
+                    exporterManager.getExporterType() == ExporterType.EVENT) {
+                long until = (paramsMode
+                        ? exporterManager.setSqlCaptureParams(enabled)
+                        : exporterManager.setSqlCaptureAll(enabled));
+                if (until > maxExpiresAt) {
+                    maxExpiresAt = until;
+                }
+            }
+        }
+        if (enabled) {
+            if (maxExpiresAt <= 0L) {
+                maxExpiresAt = System.currentTimeMillis() +
+                        (SqlProfilingConfig.DEFAULT_CAPTURE_DURATION_SECONDS * 1000L);
+            }
+            expiryMap.put(appId, maxExpiresAt);
+            return maxExpiresAt;
+        } else {
+            expiryMap.remove(appId);
+            return 0L;
+        }
+    }
+
+    private void scheduleCaptureExpiry(String taskKey, String appId, long expiresAt, boolean paramsMode) {
+        long delayMs = Math.max(1000L, expiresAt - System.currentTimeMillis());
+        ScheduledFuture<?> future = getCaptureExpiryExecutor().schedule(() -> {
+            long currentUntil = (paramsMode ? sqlCaptureParamsExpiries : sqlCaptureAllExpiries)
+                    .getOrDefault(appId, 0L);
+            if (currentUntil == expiresAt) {
+                if (paramsMode) {
+                    setSqlCaptureParams(appId, false);
+                } else {
+                    setSqlCaptureAll(appId, false);
+                }
+            }
+        }, delayMs, TimeUnit.MILLISECONDS);
+        captureExpiryTasks.put(taskKey, future);
+    }
+
+    private void cancelCaptureExpiry(String taskKey) {
+        ScheduledFuture<?> prev = captureExpiryTasks.remove(taskKey);
+        if (prev != null) {
+            prev.cancel(false);
+        }
+    }
+
+    private ScheduledExecutorService getCaptureExpiryExecutor() {
+        ScheduledExecutorService exec = this.captureExpiryExecutor;
+        if (exec == null) {
+            synchronized (this) {
+                exec = this.captureExpiryExecutor;
+                if (exec == null) {
+                    exec = Executors.newSingleThreadScheduledExecutor(r -> {
+                        Thread t = new Thread(r, "appmon-sql-capture-expiry");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    this.captureExpiryExecutor = exec;
+                }
+            }
+        }
+        return exec;
     }
 
     /**
@@ -325,6 +530,26 @@ public class MessageRelayManager {
             cmd.setAppId(entry.getKey());
             cmd.setEnabled(entry.getValue());
             publishControl(targetNodeId, cmd);
+        }
+        for (String appId : sqlCaptureAllExpiries.keySet()) {
+            if (isSqlCaptureAllActive(appId)) {
+                CommandOptions cmd = new CommandOptions();
+                cmd.setCommand(COMMAND_SET_SQL_CAPTURE_ALL);
+                cmd.setNodeId(getNodeId());
+                cmd.setAppId(appId);
+                cmd.setEnabled(true);
+                publishControl(targetNodeId, cmd);
+            }
+        }
+        for (String appId : sqlCaptureParamsExpiries.keySet()) {
+            if (isSqlCaptureParamsActive(appId)) {
+                CommandOptions cmd = new CommandOptions();
+                cmd.setCommand(COMMAND_SET_SQL_CAPTURE_PARAMS);
+                cmd.setNodeId(getNodeId());
+                cmd.setAppId(appId);
+                cmd.setEnabled(true);
+                publishControl(targetNodeId, cmd);
+            }
         }
         for (Map.Entry<String, Boolean> entry : logEnabledOverrides.entrySet()) {
             CommandOptions cmd = new CommandOptions();
@@ -504,7 +729,77 @@ public class MessageRelayManager {
             }
         }
         if (session.isValid()) {
-            relayer.relay(session, message);
+            String safeMessage = sanitizeMessageForSession(session, message);
+            if (safeMessage != null) {
+                relayer.relay(session, safeMessage);
+            }
+        }
+    }
+
+    @Nullable
+    private String sanitizeMessageForSession(@NonNull RelaySession session, @NonNull String message) {
+        if (!session.isDemo()) {
+            return message;
+        }
+        if (message.contains("::app:sqlParams:")) {
+            return null;
+        }
+        if (message.contains(":event/trace:") && message.contains("\"params\"")) {
+            return stripSqlTraceParams(message);
+        }
+        return message;
+    }
+
+    private void sanitizeMessagesForSession(@Nullable RelaySession session, @NonNull List<String> messages) {
+        if (session == null || !session.isDemo() || messages.isEmpty()) {
+            return;
+        }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            String safe = sanitizeMessageForSession(session, messages.get(i));
+            if (safe == null) {
+                messages.remove(i);
+            } else {
+                messages.set(i, safe);
+            }
+        }
+    }
+
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private String stripSqlTraceParams(@NonNull String message) {
+        int jsonStart = message.indexOf('{');
+        if (jsonStart == -1) {
+            return null;
+        }
+        try {
+            Object parsed = JsonParser.parse(message.substring(jsonStart));
+            if (!(parsed instanceof Map<?, ?> rawRoot)) {
+                return null;
+            }
+            Map<String, Object> root = (Map<String, Object>) rawRoot;
+            Object stmtsObj = root.get("statements");
+            if (stmtsObj instanceof List<?> statements) {
+                for (Object item : statements) {
+                    if (item instanceof Map<?, ?> rawStmt) {
+                        Map<String, Object> stmt = (Map<String, Object>) rawStmt;
+                        stmt.remove("params");
+                        Object sqlObj = stmt.get("sql");
+                        if (sqlObj instanceof String sql) {
+                            stmt.put("sql", SqlTextNormalizer.normalize(
+                                    sql, SqlProfilingConfig.DEFAULT_MAX_SQL_LENGTH, true));
+                        }
+                    }
+                }
+            }
+            String sanitizedJson = new JsonBuilder()
+                    .prettyPrint(false)
+                    .nullWritable(false)
+                    .put(root)
+                    .toString();
+            return message.substring(0, jsonStart) + sanitizedJson;
+        } catch (Exception e) {
+            logger.warn("Failed to strip SQL trace params for demo session; dropping trace", e);
+            return null;
         }
     }
 
@@ -734,6 +1029,7 @@ public class MessageRelayManager {
         } else {
             collectLastMessages(messages, commandOptions);
         }
+        sanitizeMessagesForSession(session, messages);
         return messages;
     }
 
@@ -786,6 +1082,7 @@ public class MessageRelayManager {
                 collectNewMessages(appId, messages, commandOptions);
             }
         }
+        sanitizeMessagesForSession(session, messages);
         return messages;
     }
 
@@ -806,6 +1103,17 @@ public class MessageRelayManager {
      * Destroys the manager, stopping and destroying all exporters.
      */
     public void destroy() {
+        for (ScheduledFuture<?> future : captureExpiryTasks.values()) {
+            future.cancel(false);
+        }
+        captureExpiryTasks.clear();
+        sqlCaptureAllExpiries.clear();
+        sqlCaptureParamsExpiries.clear();
+        ScheduledExecutorService exec = this.captureExpiryExecutor;
+        if (exec != null) {
+            exec.shutdownNow();
+            this.captureExpiryExecutor = null;
+        }
         for (ExporterManager exporterManager : exporterManagers) {
             exporterManager.destroy();
         }

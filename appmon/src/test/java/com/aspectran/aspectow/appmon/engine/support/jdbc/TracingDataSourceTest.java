@@ -28,6 +28,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -160,6 +161,60 @@ class TracingDataSourceTest {
 
         ds.destroy();
         assertEquals(1, closedCount.get());
+    }
+
+    @Test
+    void testBindParameterCaptureWhenActive() throws Exception {
+        JdbcDataSource target = createH2DataSource("tracing_ds_param_test");
+        TracingDataSource tracingDs = new TracingDataSource(target);
+        tracingDs.initialize();
+
+        List<List<String>> captured = new ArrayList<>();
+        try (SqlTrace.Binding ignored = SqlTrace.bind(new SqlExecutionListener() {
+            @Override
+            public void onSqlExecuted(SqlCommandType commandType, String statementId, String sql,
+                                      long elapsedNanos, int batchSize, boolean failed) {
+            }
+
+            @Override
+            public void onSqlExecuted(SqlCommandType commandType, String statementId, String sql,
+                                      long elapsedNanos, int batchSize, boolean failed,
+                                      String errorMessage, List<String> params) {
+                captured.add(params);
+            }
+        }, true, 20, 16)) {
+            try (Connection conn = tracingDs.getConnection()) {
+                try (Statement st = conn.createStatement()) {
+                    st.execute("CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY, name VARCHAR(50), note VARCHAR(50), raw VARBINARY(16))");
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO users (id, name, note, raw) VALUES (?, ?, ?, ?)")) {
+                    ps.setInt(1, 10);
+                    ps.setString(2, "O'Reilly");
+                    ps.setNull(3, Types.VARCHAR);
+                    ps.setBytes(4, new byte[] { 1, 2, 3 });
+                    ps.executeUpdate();
+
+                    ps.clearParameters();
+                    ps.setInt(1, 20);
+                    ps.setString(2, "a very long string exceeding max length");
+                    ps.setString(3, "ok");
+                    ps.setBytes(4, new byte[] { 4 });
+                    ps.executeUpdate();
+                }
+            }
+        }
+
+        assertEquals(3, captured.size());
+        assertNull(captured.get(0));
+        assertEquals(List.of("10", "'O''Reilly'", "NULL", "'[BLOB 3B]'"), captured.get(1));
+        assertEquals("20", captured.get(2).get(0));
+        assertTrue(captured.get(2).get(1).startsWith("'a very long string"));
+        assertTrue(captured.get(2).get(1).endsWith("\u2026'"));
+        assertEquals("'ok'", captured.get(2).get(2));
+        assertEquals("'[BLOB 1B]'", captured.get(2).get(3));
+
+        tracingDs.destroy();
     }
 
 }

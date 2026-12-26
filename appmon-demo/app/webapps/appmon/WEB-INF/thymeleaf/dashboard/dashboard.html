@@ -240,6 +240,12 @@
                         <span class="sql-trace-dropped ms-2" style="display: none;"></span>
                     </div>
                     <div class="sql-traces-actions">
+                        <button type="button" class="btn btn-sql-capture-all" title="Temporarily capture all SQL queries" style="display: none;">
+                            <i class="bi bi-funnel"></i><span class="btn-label">All SQL</span>
+                        </button>
+                        <button type="button" class="btn btn-sql-capture-params" title="Temporarily capture SQL bind parameter values" style="display: none;">
+                            <i class="bi bi-braces"></i><span class="btn-label">Params</span>
+                        </button>
                         <button type="button" class="btn btn-clear-sql-traces bi bi-trash" title="Clear SQL traces"></button>
                         <button type="button" class="btn btn-expand-sql-traces bi bi-arrows-fullscreen" title="Expand" data-title-expand="Expand" data-title-compress="Compress"></button>
                         <button type="button" class="btn btn-toggle-sql-traces bi bi-chevron-up" title="Collapse/Expand SQL traces"></button>

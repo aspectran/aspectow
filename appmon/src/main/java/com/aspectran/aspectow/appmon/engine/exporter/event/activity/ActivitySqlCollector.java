@@ -43,6 +43,8 @@ final class ActivitySqlCollector implements SqlExecutionListener {
 
     private final long slowSqlNanos;
 
+    private final boolean captureParams;
+
     private final Tally tally = new Tally();
 
     private final Map<String, StatementGroup> groups = new HashMap<>();
@@ -50,9 +52,14 @@ final class ActivitySqlCollector implements SqlExecutionListener {
     private final StatementGroup others = new StatementGroup(null, null, SqlCommandType.OTHER);
 
     ActivitySqlCollector(@NonNull SqlProfilingConfig config) {
+        this(config, false);
+    }
+
+    ActivitySqlCollector(@NonNull SqlProfilingConfig config, boolean captureParams) {
         this.config = config;
         long slowMillis = config.getSlowSqlMillis();
         this.slowSqlNanos = (slowMillis > 0 ? TimeUnit.MILLISECONDS.toNanos(slowMillis) : Long.MAX_VALUE);
+        this.captureParams = captureParams;
     }
 
     @Override
@@ -83,25 +90,38 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                               int batchSize,
                               boolean failed,
                               @Nullable String errorMessage) {
+        onSqlExecuted(commandType, statementId, sql, elapsedNanos, batchSize, failed, errorMessage, null);
+    }
+
+    @Override
+    public void onSqlExecuted(SqlCommandType commandType,
+                              @Nullable String statementId,
+                              @Nullable String sql,
+                              long elapsedNanos,
+                              int batchSize,
+                              boolean failed,
+                              @Nullable String errorMessage,
+                              @Nullable List<String> params) {
         SqlCommandType resolvedType = (commandType != null ? commandType : SqlCommandType.OTHER);
         tally.addSql(resolvedType, elapsedNanos, failed,
                 elapsedNanos >= 0 && elapsedNanos >= slowSqlNanos);
 
+        List<String> captured = (captureParams && params != null && !params.isEmpty() ? params : null);
         String key = resolveGroupKey(resolvedType, statementId, sql);
         if (key == null) {
-            others.add(elapsedNanos, batchSize, failed, errorMessage);
+            others.add(elapsedNanos, batchSize, failed, errorMessage, null, 0);
             return;
         }
         StatementGroup group = groups.get(key);
         if (group == null) {
             if (groups.size() >= config.getMaxStatementGroups()) {
-                others.add(elapsedNanos, batchSize, failed, errorMessage);
+                others.add(elapsedNanos, batchSize, failed, errorMessage, null, 0);
                 return;
             }
             group = new StatementGroup(statementId, sql, resolvedType);
             groups.put(key, group);
         }
-        group.add(elapsedNanos, batchSize, failed, errorMessage);
+        group.add(elapsedNanos, batchSize, failed, errorMessage, captured, config.getMaxParamSamplesPerGroup());
     }
 
     @Nullable
@@ -208,13 +228,30 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                           @NonNull TraceContext ctx,
                           @NonNull SqlSummary summary,
                           long droppedCount) {
+        return buildTraceJson(traceId, ctx, summary, droppedCount, false);
+    }
+
+    /**
+     * Builds the serialized {@code event/trace} JSON payload for a profiled activity,
+     * lazily normalizing SQL statements and enforcing the configured byte cap.
+     */
+    @NonNull
+    String buildTraceJson(@NonNull String traceId,
+                          @NonNull TraceContext ctx,
+                          @NonNull SqlSummary summary,
+                          long droppedCount,
+                          boolean captureAll) {
+        List<String> effectiveReasons = (!summary.reasons.isEmpty()
+                ? summary.reasons
+                : (captureAll ? List.of("capture-all") : summary.reasons));
         List<StatementGroup> merged = normalizeAndMergeGroups();
         merged.sort(Comparator
                 .comparingLong((StatementGroup g) -> g.totalNanos).reversed()
                 .thenComparingInt((StatementGroup g) -> g.count).reversed());
 
         int maxBytes = config.getMaxTraceBytes();
-        String json = serializeTrace(traceId, ctx, summary, merged, others.count, others.totalNanos, droppedCount);
+        String json = serializeTrace(traceId, ctx, summary, effectiveReasons, merged,
+                others.count, others.totalNanos, droppedCount);
         while (json.getBytes(StandardCharsets.UTF_8).length > maxBytes && !merged.isEmpty()) {
             int cutIndex = Math.max(1, merged.size() / 2);
             int extraCount = others.count;
@@ -235,7 +272,8 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                 extraNanos += merged.getLast().totalNanos;
             }
             merged = trimmed;
-            json = serializeTrace(traceId, ctx, summary, merged, extraCount, extraNanos, droppedCount);
+            json = serializeTrace(traceId, ctx, summary, effectiveReasons, merged,
+                    extraCount, extraNanos, droppedCount);
             if (merged.isEmpty()) {
                 break;
             }
@@ -248,17 +286,19 @@ final class ActivitySqlCollector implements SqlExecutionListener {
         Map<String, StatementGroup> mergedMap = new LinkedHashMap<>(groups.size());
         int maxLen = config.getMaxSqlLength();
         boolean stripComments = config.isStripComments();
+        int maxSamples = config.getMaxParamSamplesPerGroup();
         for (StatementGroup g : groups.values()) {
-            String normalizedSql = SqlTextNormalizer.normalize(g.sql, maxLen, stripComments);
+            boolean maskLiterals = !(captureParams && g.paramSamples != null && !g.paramSamples.isEmpty());
+            String normalizedSql = SqlTextNormalizer.normalize(g.sql, maxLen, stripComments, maskLiterals);
             String mergeKey = (g.statementId != null ? g.statementId : "") + "\0" +
                     g.commandType.name() + "\0" + (normalizedSql != null ? normalizedSql : "");
             StatementGroup existing = mergedMap.get(mergeKey);
             if (existing == null) {
                 StatementGroup copy = new StatementGroup(g.statementId, normalizedSql, g.commandType);
-                copy.mergeFrom(g);
+                copy.mergeFrom(g, maxSamples);
                 mergedMap.put(mergeKey, copy);
             } else {
-                existing.mergeFrom(g);
+                existing.mergeFrom(g, maxSamples);
             }
         }
         return new ArrayList<>(mergedMap.values());
@@ -268,6 +308,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
     private String serializeTrace(@NonNull String traceId,
                                   @NonNull TraceContext ctx,
                                   @NonNull SqlSummary summary,
+                                  @NonNull List<String> reasons,
                                   @NonNull List<StatementGroup> statements,
                                   int othersCount,
                                   long othersNanos,
@@ -287,7 +328,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                     .put("error", ctx.error)
                     .put("thread", ctx.threadName)
                     .put("sessionId", ctx.sessionId)
-                    .put("reasons", summary.reasons)
+                    .put("reasons", reasons)
                     .object("sql")
                         .put("count", summary.count)
                         .put("select", summary.select)
@@ -314,8 +355,19 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                     .put("totalMs", g.timedCount > 0 ? TimeUnit.NANOSECONDS.toMillis(g.totalNanos) : null)
                     .put("maxMs", g.timedCount > 0 ? TimeUnit.NANOSECONDS.toMillis(g.maxNanos) : null)
                     .put("failed", g.failed)
-                    .put("error", g.error)
-                .endObject();
+                    .put("error", g.error);
+            if (g.paramSamples != null && !g.paramSamples.isEmpty()) {
+                jb.array("params");
+                for (List<String> paramSet : g.paramSamples) {
+                    jb.array();
+                    for (String val : paramSet) {
+                        jb.put(val != null ? val : "NULL");
+                    }
+                    jb.endArray();
+                }
+                jb.endArray();
+            }
+            jb.endObject();
         }
         jb.endArray();
 
@@ -407,6 +459,8 @@ final class ActivitySqlCollector implements SqlExecutionListener {
         int failed;
         @Nullable
         String error;
+        @Nullable
+        List<List<String>> paramSamples;
 
         StatementGroup(@Nullable String statementId, @Nullable String sql, @NonNull SqlCommandType commandType) {
             this.statementId = statementId;
@@ -414,7 +468,12 @@ final class ActivitySqlCollector implements SqlExecutionListener {
             this.commandType = commandType;
         }
 
-        void add(long elapsedNanos, int batchSize, boolean failed, @Nullable String errorMessage) {
+        void add(long elapsedNanos,
+                 int batchSize,
+                 boolean failed,
+                 @Nullable String errorMessage,
+                 @Nullable List<String> params,
+                 int maxParamSamples) {
             this.count++;
             this.totalBatchSize += Math.max(1, batchSize);
             if (elapsedNanos >= 0) {
@@ -430,9 +489,17 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                     this.error = errorMessage;
                 }
             }
+            if (params != null && maxParamSamples > 0) {
+                if (this.paramSamples == null) {
+                    this.paramSamples = new ArrayList<>(Math.min(4, maxParamSamples));
+                }
+                if (this.paramSamples.size() < maxParamSamples) {
+                    this.paramSamples.add(params);
+                }
+            }
         }
 
-        void mergeFrom(@NonNull StatementGroup other) {
+        void mergeFrom(@NonNull StatementGroup other, int maxParamSamples) {
             this.count += other.count;
             this.totalBatchSize += other.totalBatchSize;
             this.timedCount += other.timedCount;
@@ -443,6 +510,17 @@ final class ActivitySqlCollector implements SqlExecutionListener {
             this.failed += other.failed;
             if (this.error == null && other.error != null) {
                 this.error = other.error;
+            }
+            if (other.paramSamples != null && !other.paramSamples.isEmpty() && maxParamSamples > 0) {
+                if (this.paramSamples == null) {
+                    this.paramSamples = new ArrayList<>(Math.min(other.paramSamples.size(), maxParamSamples));
+                }
+                for (List<String> sample : other.paramSamples) {
+                    if (this.paramSamples.size() >= maxParamSamples) {
+                        break;
+                    }
+                    this.paramSamples.add(sample);
+                }
             }
         }
 

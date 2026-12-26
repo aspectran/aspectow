@@ -55,12 +55,25 @@ final class SqlTraceBuffer {
      * @return {@code true} if emitting is permitted
      */
     synchronized boolean tryAcquireSlot(long nowMillis) {
+        return tryAcquireSlot(nowMillis, maxTracesPerSecond);
+    }
+
+    /**
+     * Checks whether a new trace may be emitted within the current 1-second window
+     * against the specified per-second rate limit.
+     * Increments the dropped counter when the rate limit is exceeded.
+     * @param nowMillis current epoch time in milliseconds
+     * @param limit effective per-second rate limit
+     * @return {@code true} if emitting is permitted
+     */
+    synchronized boolean tryAcquireSlot(long nowMillis, int limit) {
+        int effectiveLimit = Math.max(1, limit);
         long second = nowMillis / 1000L;
         if (second != currentWindowSecond) {
             currentWindowSecond = second;
             currentWindowCount = 0;
         }
-        if (currentWindowCount >= maxTracesPerSecond) {
+        if (currentWindowCount >= effectiveLimit) {
             dropped.incrementAndGet();
             return false;
         }

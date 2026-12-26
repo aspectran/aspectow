@@ -228,6 +228,50 @@ public class ExporterManager {
     }
 
     /**
+     * Enables or disables temporary capture-all SQL tracing on any managed {@link ActivityEventReader}.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return the expiration epoch time in millis if enabled, or {@code 0L} otherwise
+     */
+    public long setSqlCaptureAll(boolean enabled) {
+        if (exporterType != ExporterType.EVENT) {
+            return 0L;
+        }
+        long expiresAt = 0L;
+        for (Exporter exporter : exporters.values()) {
+            if (exporter instanceof EventExporter eventExporter &&
+                    eventExporter.getEventReader() instanceof ActivityEventReader reader) {
+                long result = reader.setCaptureAllSqlEnabled(enabled);
+                if (result > expiresAt) {
+                    expiresAt = result;
+                }
+            }
+        }
+        return expiresAt;
+    }
+
+    /**
+     * Enables or disables temporary SQL bind parameter capture on any managed {@link ActivityEventReader}.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return the expiration epoch time in millis if enabled, or {@code 0L} otherwise
+     */
+    public long setSqlCaptureParams(boolean enabled) {
+        if (exporterType != ExporterType.EVENT) {
+            return 0L;
+        }
+        long expiresAt = 0L;
+        for (Exporter exporter : exporters.values()) {
+            if (exporter instanceof EventExporter eventExporter &&
+                    eventExporter.getEventReader() instanceof ActivityEventReader reader) {
+                long result = reader.setCaptureSqlParamsEnabled(enabled);
+                if (result > expiresAt) {
+                    expiresAt = result;
+                }
+            }
+        }
+        return expiresAt;
+    }
+
+    /**
      * Stops this manager and all its managed exporters.
      */
     public synchronized void stop() {

@@ -19,7 +19,7 @@
  * In Gateway Mode, it manages a single physical connection for the entire cluster.
  *
  * @version 4.5
- * @last-modified 2026-11-21
+ * @last-modified 2026-12-26
  */
 class WebsocketClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode) {
@@ -156,7 +156,8 @@ class WebsocketClient extends BaseClient {
             if (message.startsWith(":app:")) {
                 const parts = message.split(":");
                 if (parts.length >= 5 && this.onAppStateChanged) {
-                    this.onAppStateChanged(parts[3], parts[2], parts[4] === "true");
+                    const expiresAt = (parts.length >= 6 && parts[5] ? Number(parts[5]) : 0);
+                    this.onAppStateChanged(parts[3], parts[2], parts[4] === "true", expiresAt);
                 }
                 return;
             }

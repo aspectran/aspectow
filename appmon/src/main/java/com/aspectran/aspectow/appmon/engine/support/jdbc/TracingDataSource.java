@@ -40,6 +40,10 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.logging.Logger;
 
 /**
@@ -382,6 +386,12 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
         @Nullable
         private String firstBatchSql;
 
+        @Nullable
+        private Map<Integer, String> capturedParams;
+
+        @Nullable
+        private List<String> firstBatchParams;
+
         private StatementInvocationHandler(Statement target, @Nullable String preparedSql) {
             this.target = target;
             this.preparedSql = preparedSql;
@@ -410,8 +420,17 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                     Class<?> checkIface = (Class<?>) args[0];
                     return (checkIface.isInstance(proxy) || checkIface.isInstance(target) ||
                             target.isWrapperFor(checkIface));
+                case "clearParameters":
+                    if (capturedParams != null) {
+                        capturedParams.clear();
+                    }
+                    return invokeTarget(target, method, args);
                 case "addBatch":
                     if (args == null || args.length == 0) {
+                        if (batchCount == 0 && capturedParams != null && !capturedParams.isEmpty() &&
+                                SqlTrace.isParamCaptureActive()) {
+                            firstBatchParams = snapshotParams();
+                        }
                         batchCount++;
                     } else if (args[0] instanceof String batchSql) {
                         if (firstBatchSql == null) {
@@ -423,6 +442,7 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                 case "clearBatch":
                     batchCount = 0;
                     firstBatchSql = null;
+                    firstBatchParams = null;
                     return invokeTarget(target, method, args);
                 case "execute":
                 case "executeQuery":
@@ -432,21 +452,69 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                 case "executeLargeBatch":
                     return executeAndRecord(method, args, name);
                 default:
+                    if (name.startsWith("set") && args != null && args.length >= 2 &&
+                            args[0] instanceof Integer paramIndex &&
+                            (target instanceof PreparedStatement || preparedSql != null)) {
+                        recordBindParameter(name, paramIndex, args[1]);
+                    }
                     return invokeTarget(target, method, args);
             }
+        }
+
+        private void recordBindParameter(@NonNull String methodName, int paramIndex, @Nullable Object value) {
+            if (!enabled || !SqlTrace.isParamCaptureActive()) {
+                return;
+            }
+            if (paramIndex < 1 || paramIndex > SqlTrace.getMaxParamsPerStatement()) {
+                return;
+            }
+            if (capturedParams == null) {
+                capturedParams = new TreeMap<>();
+            }
+            String formatted = ("setNull".equals(methodName)
+                    ? "NULL"
+                    : SqlTrace.formatParameterValue(value, SqlTrace.getMaxParamLength()));
+            capturedParams.put(paramIndex, formatted);
+        }
+
+        @Nullable
+        private List<String> snapshotParams() {
+            if (capturedParams == null || capturedParams.isEmpty()) {
+                return null;
+            }
+            int maxIndex = 0;
+            for (Integer idx : capturedParams.keySet()) {
+                if (idx > maxIndex) {
+                    maxIndex = idx;
+                }
+            }
+            if (maxIndex <= 0) {
+                return null;
+            }
+            List<String> list = new ArrayList<>(maxIndex);
+            for (int i = 1; i <= maxIndex; i++) {
+                String val = capturedParams.get(i);
+                list.add(val != null ? val : "?");
+            }
+            return list;
         }
 
         private Object executeAndRecord(Method method, Object[] args, String methodName) throws Throwable {
             boolean isBatch = ("executeBatch".equals(methodName) || "executeLargeBatch".equals(methodName));
             int recordedBatchSize = (isBatch ? Math.max(batchCount, 1) : 1);
             String sql = resolveSql(args, isBatch);
+            List<String> params = null;
+            boolean traceActive = SqlTrace.isActive();
+            if (traceActive && SqlTrace.isParamCaptureActive()) {
+                params = (isBatch ? firstBatchParams : snapshotParams());
+            }
             if (isBatch) {
                 batchCount = 0;
                 firstBatchSql = null;
+                firstBatchParams = null;
             }
 
             SqlExecutionStatistics stats = TracingDataSource.this.statistics;
-            boolean traceActive = SqlTrace.isActive();
             if (!enabled || (!traceActive && stats == null)) {
                 return invokeTarget(target, method, args);
             }
@@ -470,7 +538,7 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                 }
                 if (traceActive) {
                     SqlTrace.recordSql(commandType, SqlTrace.currentStatementId(), sql,
-                            elapsedNanos, recordedBatchSize, failed, errorMessage);
+                            elapsedNanos, recordedBatchSize, failed, errorMessage, params);
                 }
             }
         }

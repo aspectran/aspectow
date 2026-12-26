@@ -64,7 +64,8 @@ public class EventExporter extends AbstractExporter {
         this.exporterManager = exporterManager;
         this.eventInfo = eventInfo;
         this.eventReader = eventReader;
-        this.prefix = exporterManager.getNodeId() + ":" + eventInfo.getAppId() + ":" + getType() + ":" + eventInfo.getEventId() + ":";
+        String appId = (eventInfo.getAppId() != null ? eventInfo.getAppId() : exporterManager.getAppId());
+        this.prefix = exporterManager.getNodeId() + ":" + appId + ":" + getType() + ":" + eventInfo.getEventId() + ":";
         this.sampleInterval = eventInfo.getSampleInterval();
     }
 
@@ -118,8 +119,9 @@ public class EventExporter extends AbstractExporter {
      */
     @NonNull
     public String getPrefix(@NonNull String subType) {
+        String appId = (eventInfo.getAppId() != null ? eventInfo.getAppId() : exporterManager.getAppId());
         return subTypePrefixes.computeIfAbsent(subType, st ->
-                exporterManager.getNodeId() + ":" + eventInfo.getAppId() + ":" +
+                exporterManager.getNodeId() + ":" + appId + ":" +
                         getType() + "/" + st + ":" + eventInfo.getEventId() + ":");
     }
 

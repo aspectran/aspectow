@@ -17,6 +17,8 @@ package com.aspectran.aspectow.appmon.engine.exporter.event.sql;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
+
 /**
  * Listener notified when a SQL statement or connection acquisition occurs
  * on the current thread.
@@ -77,6 +79,29 @@ public interface SqlExecutionListener {
                                boolean failed,
                                @Nullable String errorMessage) {
         onSqlExecuted(commandType, statementId, sql, elapsedNanos, batchSize, failed);
+    }
+
+    /**
+     * Called after a SQL statement has been executed, optionally providing both an
+     * error description and captured bind parameter literals when parameter capture is active.
+     * @param commandType the SQL command type
+     * @param statementId the logical statement identifier (e.g. MyBatis mapped statement ID), or {@code null}
+     * @param sql the SQL text with bind placeholders, or {@code null}
+     * @param elapsedNanos the execution time in nanoseconds, or {@code -1} if not measurable
+     * @param batchSize number of batched entries if executed via batch ({@code 1} for normal execution)
+     * @param failed whether the execution ended with an exception
+     * @param errorMessage a concise error summary if {@code failed} is {@code true}, or {@code null}
+     * @param params captured bind parameter literals in positional order, or {@code null}
+     */
+    default void onSqlExecuted(SqlCommandType commandType,
+                               @Nullable String statementId,
+                               @Nullable String sql,
+                               long elapsedNanos,
+                               int batchSize,
+                               boolean failed,
+                               @Nullable String errorMessage,
+                               @Nullable List<String> params) {
+        onSqlExecuted(commandType, statementId, sql, elapsedNanos, batchSize, failed, errorMessage);
     }
 
 }

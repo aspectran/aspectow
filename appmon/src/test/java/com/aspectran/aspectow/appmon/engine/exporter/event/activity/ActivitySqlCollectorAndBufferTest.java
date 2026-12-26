@@ -121,4 +121,32 @@ class ActivitySqlCollectorAndBufferTest {
         assertEquals(0L, buffer.getDroppedCount());
     }
 
+    @Test
+    void testCaptureAllAndBindParameters() {
+        SqlProfilingConfig config = new SqlProfilingConfig();
+        config.setSlowActivityMillis(1000L);
+        config.setSlowSqlMillis(500L);
+        config.setMaxParamSamplesPerGroup(2);
+
+        ActivitySqlCollector collector = new ActivitySqlCollector(config, true);
+        collector.onSqlExecuted(SqlCommandType.SELECT, "AccountMapper.get",
+                "SELECT * FROM ACCOUNT WHERE STATUS = 'OK' AND USERID = ?",
+                TimeUnit.MILLISECONDS.toNanos(3), 1, false, null, List.of("'j2ee'"));
+        collector.onSqlExecuted(SqlCommandType.SELECT, "AccountMapper.get",
+                "SELECT * FROM ACCOUNT WHERE STATUS = 'OK' AND USERID = ?",
+                TimeUnit.MILLISECONDS.toNanos(2), 1, false, null, List.of("'admin'"));
+
+        ActivitySqlCollector.SqlSummary summary = collector.summarize(10L);
+        assertTrue(summary.hasActivity());
+        assertFalse(summary.isAbnormal());
+
+        ActivitySqlCollector.TraceContext ctx = new ActivitySqlCollector.TraceContext(
+                1700000000000L, 10L, false, "worker-1", "sid-1", "GET", "/account", "/account");
+        String traceJson = collector.buildTraceJson("jpetstore-1", ctx, summary, 0L, true);
+
+        assertTrue(traceJson.contains("\"reasons\":[\"capture-all\"]"));
+        assertTrue(traceJson.contains("STATUS = 'OK' AND USERID = ?"));
+        assertTrue(traceJson.contains("\"params\":[[\"'j2ee'\"],[\"'admin'\"]]"));
+    }
+
 }

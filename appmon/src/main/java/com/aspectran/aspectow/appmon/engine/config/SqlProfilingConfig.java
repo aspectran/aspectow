@@ -39,6 +39,11 @@ public class SqlProfilingConfig extends DefaultParameters {
     public static final int DEFAULT_TRACE_BUFFER_SIZE = 100;
     public static final int DEFAULT_MAX_TRACES_PER_SECOND = 5;
     public static final int DEFAULT_REPLAY_TRACES = 20;
+    public static final int DEFAULT_CAPTURE_DURATION_SECONDS = 120;
+    public static final int DEFAULT_MAX_PARAM_LENGTH = 128;
+    public static final int DEFAULT_MAX_PARAMS_PER_STATEMENT = 32;
+    public static final int DEFAULT_MAX_PARAM_SAMPLES_PER_GROUP = 5;
+    public static final int DEFAULT_CAPTURE_ALL_MAX_TRACES_PER_SECOND = 20;
 
     private static final ParameterKey slowActivityMillis;
     private static final ParameterKey slowSqlMillis;
@@ -51,6 +56,11 @@ public class SqlProfilingConfig extends DefaultParameters {
     private static final ParameterKey traceBufferSize;
     private static final ParameterKey maxTracesPerSecond;
     private static final ParameterKey replayTraces;
+    private static final ParameterKey captureDurationSeconds;
+    private static final ParameterKey maxParamLength;
+    private static final ParameterKey maxParamsPerStatement;
+    private static final ParameterKey maxParamSamplesPerGroup;
+    private static final ParameterKey captureAllMaxTracesPerSecond;
     private static final ParameterKey stripComments;
     private static final ParameterKey enabled;
 
@@ -68,6 +78,11 @@ public class SqlProfilingConfig extends DefaultParameters {
         traceBufferSize = new ParameterKey("traceBufferSize", ValueType.INT);
         maxTracesPerSecond = new ParameterKey("maxTracesPerSecond", ValueType.INT);
         replayTraces = new ParameterKey("replayTraces", ValueType.INT);
+        captureDurationSeconds = new ParameterKey("captureDurationSeconds", ValueType.INT);
+        maxParamLength = new ParameterKey("maxParamLength", ValueType.INT);
+        maxParamsPerStatement = new ParameterKey("maxParamsPerStatement", ValueType.INT);
+        maxParamSamplesPerGroup = new ParameterKey("maxParamSamplesPerGroup", ValueType.INT);
+        captureAllMaxTracesPerSecond = new ParameterKey("captureAllMaxTracesPerSecond", ValueType.INT);
         stripComments = new ParameterKey("stripComments", ValueType.BOOLEAN);
         enabled = new ParameterKey("enabled", ValueType.BOOLEAN);
 
@@ -83,6 +98,11 @@ public class SqlProfilingConfig extends DefaultParameters {
                 traceBufferSize,
                 maxTracesPerSecond,
                 replayTraces,
+                captureDurationSeconds,
+                maxParamLength,
+                maxParamsPerStatement,
+                maxParamSamplesPerGroup,
+                captureAllMaxTracesPerSecond,
                 stripComments,
                 enabled
         };
@@ -183,6 +203,46 @@ public class SqlProfilingConfig extends DefaultParameters {
         putValue(SqlProfilingConfig.replayTraces, replayTraces);
     }
 
+    public int getCaptureDurationSeconds() {
+        return getInt(captureDurationSeconds, DEFAULT_CAPTURE_DURATION_SECONDS);
+    }
+
+    public void setCaptureDurationSeconds(int captureDurationSeconds) {
+        putValue(SqlProfilingConfig.captureDurationSeconds, captureDurationSeconds);
+    }
+
+    public int getMaxParamLength() {
+        return getInt(maxParamLength, DEFAULT_MAX_PARAM_LENGTH);
+    }
+
+    public void setMaxParamLength(int maxParamLength) {
+        putValue(SqlProfilingConfig.maxParamLength, maxParamLength);
+    }
+
+    public int getMaxParamsPerStatement() {
+        return getInt(maxParamsPerStatement, DEFAULT_MAX_PARAMS_PER_STATEMENT);
+    }
+
+    public void setMaxParamsPerStatement(int maxParamsPerStatement) {
+        putValue(SqlProfilingConfig.maxParamsPerStatement, maxParamsPerStatement);
+    }
+
+    public int getMaxParamSamplesPerGroup() {
+        return getInt(maxParamSamplesPerGroup, DEFAULT_MAX_PARAM_SAMPLES_PER_GROUP);
+    }
+
+    public void setMaxParamSamplesPerGroup(int maxParamSamplesPerGroup) {
+        putValue(SqlProfilingConfig.maxParamSamplesPerGroup, maxParamSamplesPerGroup);
+    }
+
+    public int getCaptureAllMaxTracesPerSecond() {
+        return getInt(captureAllMaxTracesPerSecond, DEFAULT_CAPTURE_ALL_MAX_TRACES_PER_SECOND);
+    }
+
+    public void setCaptureAllMaxTracesPerSecond(int captureAllMaxTracesPerSecond) {
+        putValue(SqlProfilingConfig.captureAllMaxTracesPerSecond, captureAllMaxTracesPerSecond);
+    }
+
     public boolean isStripComments() {
         return getBoolean(stripComments, true);
     }
@@ -258,6 +318,36 @@ public class SqlProfilingConfig extends DefaultParameters {
             int clamped = Math.max(0, Math.min(replay, getTraceBufferSize()));
             logger.warn("Out-of-range replayTraces ({}); clamping to {}", replay, clamped);
             setReplayTraces(clamped);
+        }
+        int captureDuration = getCaptureDurationSeconds();
+        if (captureDuration < 10 || captureDuration > 600) {
+            int clamped = Math.max(10, Math.min(captureDuration, 600));
+            logger.warn("Out-of-range captureDurationSeconds ({}); clamping to {}", captureDuration, clamped);
+            setCaptureDurationSeconds(clamped);
+        }
+        int paramLen = getMaxParamLength();
+        if (paramLen < 16 || paramLen > 2048) {
+            int clamped = Math.max(16, Math.min(paramLen, 2048));
+            logger.warn("Out-of-range maxParamLength ({}); clamping to {}", paramLen, clamped);
+            setMaxParamLength(clamped);
+        }
+        int maxParams = getMaxParamsPerStatement();
+        if (maxParams < 1 || maxParams > 200) {
+            int clamped = Math.max(1, Math.min(maxParams, 200));
+            logger.warn("Out-of-range maxParamsPerStatement ({}); clamping to {}", maxParams, clamped);
+            setMaxParamsPerStatement(clamped);
+        }
+        int paramSamples = getMaxParamSamplesPerGroup();
+        if (paramSamples < 1 || paramSamples > 20) {
+            int clamped = Math.max(1, Math.min(paramSamples, 20));
+            logger.warn("Out-of-range maxParamSamplesPerGroup ({}); clamping to {}", paramSamples, clamped);
+            setMaxParamSamplesPerGroup(clamped);
+        }
+        int captureAllRate = getCaptureAllMaxTracesPerSecond();
+        if (captureAllRate < 1 || captureAllRate > 200) {
+            int clamped = Math.max(1, Math.min(captureAllRate, 200));
+            logger.warn("Out-of-range captureAllMaxTracesPerSecond ({}); clamping to {}", captureAllRate, clamped);
+            setCaptureAllMaxTracesPerSecond(clamped);
         }
     }
 

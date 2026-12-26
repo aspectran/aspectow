@@ -504,7 +504,7 @@
     }
     .sql-traces-box .sql-traces-detail-pane {
         background-color: #141718;
-        border-color: #33383b;
+        border-color: #525554;
     }
     .sql-traces-box .sql-traces-empty,
     .sql-traces-box .sql-traces-detail-empty {
@@ -512,6 +512,9 @@
     }
     .sql-traces-box .sql-trace-item {
         border-bottom-color: #2b3033;
+    }
+    .sql-traces-box .sql-trace-item:hover {
+        border-left-color: #353e42;
     }
     .sql-traces-box .sql-trace-item.selected {
         background-color: rgba(0, 164, 110, 0.14);
@@ -556,6 +559,10 @@
         background-color: rgba(239, 68, 68, 0.22);
         color: #f87171;
     }
+    .sql-traces-box .sql-reason-badge.reason-capture-all {
+        background-color: rgba(56, 189, 248, 0.2);
+        color: #38bdf8;
+    }
     .sql-traces-box .sql-trace-stat {
         color: #94a3b8;
     }
@@ -567,7 +574,6 @@
     }
     .sql-traces-box .sql-trace-detail-header {
         background-color: #1f2326;
-        border-top-color: #00a46e;
         border-bottom-color: #2b3033;
     }
     .sql-traces-box .sql-detail-label {
@@ -630,5 +636,21 @@
     }
     .sql-traces-box .sql-error-message {
         color: #fca5a5;
+    }
+    .sql-traces-box .sql-params-sample {
+        background-color: rgba(56, 189, 248, 0.12);
+    }
+    .sql-traces-box .sql-params-badge {
+        background-color: rgba(56, 189, 248, 0.22);
+        color: #7dd3fc;
+    }
+    .sql-traces-box .sql-params-values {
+        color: #e2e8f0;
+    }
+    .sql-traces-box .btn-copy-runnable-sql {
+        color: #7dd3fc;
+    }
+    .sql-traces-box .btn-copy-runnable-sql:hover {
+        color: #bae6fd;
     }
 }

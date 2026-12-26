@@ -18,7 +18,7 @@
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-12-17
+ * @last-modified 2026-12-16
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
@@ -261,7 +261,8 @@ class PollingClient extends BaseClient {
                 if (message.startsWith(":app:")) {
                     const parts = message.split(":");
                     if (parts.length >= 5 && this.onAppStateChanged) {
-                        this.onAppStateChanged(parts[3], parts[2], parts[4] === "true");
+                        const expiresAt = (parts.length >= 6 && parts[5] ? Number(parts[5]) : 0);
+                        this.onAppStateChanged(parts[3], parts[2], parts[4] === "true", expiresAt);
                     }
                     return;
                 }
@@ -344,6 +345,8 @@ class PollingClient extends BaseClient {
             }
             if (cmd.startsWith("command:refresh;") ||
                     cmd.startsWith("command:setSqlEnabled;") ||
+                    cmd.startsWith("command:setSqlCaptureAll;") ||
+                    cmd.startsWith("command:setSqlCaptureParams;") ||
                     cmd.startsWith("command:setLogEnabled;")) {
                 this.immediatePoll();
             }

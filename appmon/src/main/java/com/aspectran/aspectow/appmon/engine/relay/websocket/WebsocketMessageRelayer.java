@@ -44,6 +44,8 @@ import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_PING;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_REFRESH;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_LOG_ENABLED;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_CAPTURE_ALL;
+import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_CAPTURE_PARAMS;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SET_SQL_ENABLED;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_SUBSCRIBE;
 import static com.aspectran.aspectow.node.manager.NodeMessageProtocol.NODES_BASE_PATH;
@@ -130,6 +132,12 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
                 break;
             case COMMAND_SET_SQL_ENABLED:
                 setSqlEnabled(session, commandOptions);
+                break;
+            case COMMAND_SET_SQL_CAPTURE_ALL:
+                setSqlCaptureAll(session, commandOptions);
+                break;
+            case COMMAND_SET_SQL_CAPTURE_PARAMS:
+                setSqlCaptureParams(session, commandOptions);
                 break;
             case COMMAND_SET_LOG_ENABLED:
                 setLogEnabled(session, commandOptions);
@@ -236,6 +244,26 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
         String nodeId = commandOptions.getNodeId();
         if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
             messageRelayManager.setSqlEnabled(commandOptions.getAppId(), commandOptions.isEnabled());
+        }
+    }
+
+    private void setSqlCaptureAll(@NonNull Session session, @NonNull CommandOptions commandOptions) {
+        if (isDemoSession(session) || !commandOptions.hasEnabled()) {
+            return;
+        }
+        String nodeId = commandOptions.getNodeId();
+        if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
+            messageRelayManager.setSqlCaptureAll(commandOptions.getAppId(), commandOptions.isEnabled());
+        }
+    }
+
+    private void setSqlCaptureParams(@NonNull Session session, @NonNull CommandOptions commandOptions) {
+        if (isDemoSession(session) || !commandOptions.hasEnabled()) {
+            return;
+        }
+        String nodeId = commandOptions.getNodeId();
+        if (messageRelayManager.isGatewayMode() || messageRelayManager.isSameNode(nodeId)) {
+            messageRelayManager.setSqlCaptureParams(commandOptions.getAppId(), commandOptions.isEnabled());
         }
     }
 

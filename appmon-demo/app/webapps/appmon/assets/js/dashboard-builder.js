@@ -27,6 +27,7 @@ class DashboardBuilder {
         this.options.onRenderUptime = (el, startTime) => this.renderUptime(el, startTime);
         this.uptimeMode = "uptime";
         this.uptimeTimer = null;
+        this.sqlCaptureTimer = null;
         this.settings = {};
         this.clusterMode = "direct";
         this.isGatewayMode = false;
@@ -372,7 +373,8 @@ class DashboardBuilder {
                     const viewer = this.viewers[node.index];
                     const client = new PollingClient(node, viewer, onSubscribed, onClosed, onFailed, this.isGatewayMode);
                     client.setMetricsViewer(this.metricsViewer);
-                    client.onAppStateChanged = (appId, feature, enabled) => this.handleAppStateChanged(appId, feature, enabled);
+                    client.onAppStateChanged = (appId, feature, enabled, expiresAt) =>
+                        this.handleAppStateChanged(appId, feature, enabled, expiresAt);
                     this.configureViewerResolver(client);
                     if (this.isGatewayMode) {
                         this.nodes.forEach(n => {
@@ -455,7 +457,8 @@ class DashboardBuilder {
             client = new WebsocketClient(node, viewer, onSubscribed, onClosed, onFailed, this.isGatewayMode);
         }
         client.setMetricsViewer(this.metricsViewer);
-        client.onAppStateChanged = (appId, feature, enabled) => this.handleAppStateChanged(appId, feature, enabled);
+        client.onAppStateChanged = (appId, feature, enabled, expiresAt) =>
+            this.handleAppStateChanged(appId, feature, enabled, expiresAt);
         this.configureViewerResolver(client);
         if (this.isGatewayMode) {
             this.nodes.forEach(n => {
@@ -1241,6 +1244,30 @@ class DashboardBuilder {
                 return;
             }
 
+            const sqlCaptureAllBtn = target.closest(".sql-traces-box .btn-sql-capture-all");
+            if (sqlCaptureAllBtn) {
+                e.stopPropagation();
+                if (this.isDemo) return;
+                const sqlTracesBox = sqlCaptureAllBtn.closest(".sql-traces-box");
+                const appId = sqlTracesBox ? sqlTracesBox.dataset.appId : null;
+                if (appId) {
+                    this.sendAppToggleCommand(appId, "sqlAll", !this.isAppSqlCaptureAll(appId));
+                }
+                return;
+            }
+
+            const sqlCaptureParamsBtn = target.closest(".sql-traces-box .btn-sql-capture-params");
+            if (sqlCaptureParamsBtn) {
+                e.stopPropagation();
+                if (this.isDemo) return;
+                const sqlTracesBox = sqlCaptureParamsBtn.closest(".sql-traces-box");
+                const appId = sqlTracesBox ? sqlTracesBox.dataset.appId : null;
+                if (appId) {
+                    this.sendAppToggleCommand(appId, "sqlParams", !this.isAppSqlCaptureParams(appId));
+                }
+                return;
+            }
+
             const expandSqlTracesBtn = target.closest(".sql-traces-box .btn-expand-sql-traces");
             if (expandSqlTracesBtn) {
                 e.stopPropagation();
@@ -1253,7 +1280,7 @@ class DashboardBuilder {
             }
 
             const sqlTracesToggleBtn = target.closest(".sql-traces-box .btn-toggle-sql-traces, .sql-traces-box .sql-traces-header");
-            if (sqlTracesToggleBtn && !target.closest(".btn-clear-sql-traces, .btn-expand-sql-traces")) {
+            if (sqlTracesToggleBtn && !target.closest(".btn-sql-capture-all, .btn-sql-capture-params, .btn-clear-sql-traces, .btn-expand-sql-traces")) {
                 const sqlTracesBox = sqlTracesToggleBtn.closest(".sql-traces-box");
                 if (sqlTracesBox && !sqlTracesBox.classList.contains("maximized")) {
                     const collapsed = sqlTracesBox.classList.toggle("collapsed");
@@ -1280,6 +1307,23 @@ class DashboardBuilder {
                     if (viewer && typeof viewer.clearSqlTraces === "function") {
                         viewer.clearSqlTraces(appId, eventId);
                     }
+                }
+                return;
+            }
+
+            const copyRunnableBtn = target.closest(".sql-traces-box .btn-copy-runnable-sql");
+            if (copyRunnableBtn) {
+                e.stopPropagation();
+                const runnableSql = copyRunnableBtn.dataset.runnableSql || "";
+                if (runnableSql && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                    navigator.clipboard.writeText(runnableSql).then(() => {
+                        copyRunnableBtn.classList.remove("bi-clipboard");
+                        copyRunnableBtn.classList.add("bi-check2");
+                        setTimeout(() => {
+                            copyRunnableBtn.classList.remove("bi-check2");
+                            copyRunnableBtn.classList.add("bi-clipboard");
+                        }, 1200);
+                    }).catch(() => {});
                 }
                 return;
             }
@@ -2520,6 +2564,10 @@ class DashboardBuilder {
             clearInterval(this.uptimeTimer);
             this.uptimeTimer = null;
         }
+        if (this.sqlCaptureTimer) {
+            clearInterval(this.sqlCaptureTimer);
+            this.sqlCaptureTimer = null;
+        }
         this.suspendMonitoring();
         this.viewers.forEach((viewer) => {
             if (viewer && typeof viewer.destroy === "function") {
@@ -2686,45 +2734,152 @@ class DashboardBuilder {
 
     updateAppControls(appId) {
         const controlsEl = document.querySelector(".app-bar .app-controls");
-        if (!controlsEl) return;
-        if (this.isDemo || !appId) {
-            controlsEl.style.display = "none";
-            return;
+        if (controlsEl) {
+            if (this.isDemo || !appId) {
+                controlsEl.style.display = "none";
+            } else {
+                const app = this.apps.find(a => a.id === appId);
+                const st = this.appStates[appId] || {};
+                const sqlBtn = controlsEl.querySelector(".sql-toggle");
+                const logBtn = controlsEl.querySelector(".log-toggle");
+
+                const hasSql = (st.sqlEnabled !== undefined) ||
+                    !!(app && Array.isArray(app.events) && app.events.some(ev => ev.profiling && ev.profiling.sql));
+                if (sqlBtn) {
+                    if (hasSql) {
+                        const sqlOn = this.isAppSqlEnabled(appId);
+                        sqlBtn.style.display = "";
+                        sqlBtn.classList.toggle("on", sqlOn);
+                        sqlBtn.setAttribute("title", sqlOn ? "Disable SQL profiling" : "Enable SQL profiling");
+                        sqlBtn.setAttribute("aria-pressed", sqlOn ? "true" : "false");
+                    } else {
+                        sqlBtn.style.display = "none";
+                    }
+                }
+
+                const hasLog = (st.logEnabled !== undefined) ||
+                    !!(app && Array.isArray(app.logs) && app.logs.length > 0);
+                if (logBtn) {
+                    if (hasLog) {
+                        const logOn = this.isAppLogEnabled(appId);
+                        logBtn.style.display = "";
+                        logBtn.classList.toggle("on", logOn);
+                        logBtn.setAttribute("title", logOn ? "Disable log output" : "Enable log output");
+                        logBtn.setAttribute("aria-pressed", logOn ? "true" : "false");
+                    } else {
+                        logBtn.style.display = "none";
+                    }
+                }
+
+                controlsEl.style.display = (hasSql || hasLog) ? "flex" : "none";
+            }
         }
-        const app = this.apps.find(a => a.id === appId);
+        if (appId) {
+            this.updateSqlCaptureControls(appId);
+        }
+    }
+
+    isAppSqlCaptureAll(appId) {
+        const st = this.appStates[appId];
+        if (!st || !st.sqlCaptureAll) return false;
+        if (st.sqlCaptureAllExpiresAt && Date.now() >= st.sqlCaptureAllExpiresAt) {
+            st.sqlCaptureAll = false;
+            st.sqlCaptureAllExpiresAt = 0;
+            return false;
+        }
+        return true;
+    }
+
+    isAppSqlCaptureParams(appId) {
+        const st = this.appStates[appId];
+        if (!st || !st.sqlCaptureParams) return false;
+        if (st.sqlCaptureParamsExpiresAt && Date.now() >= st.sqlCaptureParamsExpiresAt) {
+            st.sqlCaptureParams = false;
+            st.sqlCaptureParamsExpiresAt = 0;
+            return false;
+        }
+        return true;
+    }
+
+    formatRemainingCountdown(expiresAt) {
+        if (!expiresAt || expiresAt <= Date.now()) return "";
+        const secs = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+        const m = Math.floor(secs / 60);
+        const s = secs % 60;
+        return m + ":" + String(s).padStart(2, "0");
+    }
+
+    updateSqlCaptureControls(appId) {
+        if (!appId) return;
+        const escApp = this.esc(appId);
+        const boxes = document.querySelectorAll(`.sql-traces-box.available[data-app-id="${escApp}"]`);
         const st = this.appStates[appId] || {};
-        const sqlBtn = controlsEl.querySelector(".sql-toggle");
-        const logBtn = controlsEl.querySelector(".log-toggle");
+        const allOn = !this.isDemo && this.isAppSqlCaptureAll(appId);
+        const paramsOn = !this.isDemo && this.isAppSqlCaptureParams(appId);
+        const allCountdown = allOn ? this.formatRemainingCountdown(st.sqlCaptureAllExpiresAt) : "";
+        const paramsCountdown = paramsOn ? this.formatRemainingCountdown(st.sqlCaptureParamsExpiresAt) : "";
 
-        const hasSql = (st.sqlEnabled !== undefined) ||
-            !!(app && Array.isArray(app.events) && app.events.some(ev => ev.profiling && ev.profiling.sql));
-        if (sqlBtn) {
-            if (hasSql) {
-                const sqlOn = this.isAppSqlEnabled(appId);
-                sqlBtn.style.display = "";
-                sqlBtn.classList.toggle("on", sqlOn);
-                sqlBtn.setAttribute("title", sqlOn ? "Disable SQL profiling" : "Enable SQL profiling");
-                sqlBtn.setAttribute("aria-pressed", sqlOn ? "true" : "false");
-            } else {
-                sqlBtn.style.display = "none";
+        for (let i = 0; i < boxes.length; i++) {
+            const box = boxes[i];
+            const allBtn = box.querySelector(".btn-sql-capture-all");
+            if (allBtn) {
+                if (this.isDemo) {
+                    allBtn.style.display = "none";
+                } else {
+                    allBtn.style.display = "";
+                    allBtn.classList.toggle("on", allOn);
+                    allBtn.setAttribute("aria-pressed", allOn ? "true" : "false");
+                    const labelEl = allBtn.querySelector(".btn-label");
+                    if (labelEl) {
+                        labelEl.textContent = allCountdown ? ("All SQL " + allCountdown) : "All SQL";
+                    }
+                }
+            }
+            const paramsBtn = box.querySelector(".btn-sql-capture-params");
+            if (paramsBtn) {
+                if (this.isDemo) {
+                    paramsBtn.style.display = "none";
+                } else {
+                    paramsBtn.style.display = "";
+                    paramsBtn.classList.toggle("on", paramsOn);
+                    paramsBtn.setAttribute("aria-pressed", paramsOn ? "true" : "false");
+                    const labelEl = paramsBtn.querySelector(".btn-label");
+                    if (labelEl) {
+                        labelEl.textContent = paramsCountdown ? ("Params " + paramsCountdown) : "Params";
+                    }
+                }
             }
         }
+        this.syncSqlCaptureTimer();
+    }
 
-        const hasLog = (st.logEnabled !== undefined) ||
-            !!(app && Array.isArray(app.logs) && app.logs.length > 0);
-        if (logBtn) {
-            if (hasLog) {
-                const logOn = this.isAppLogEnabled(appId);
-                logBtn.style.display = "";
-                logBtn.classList.toggle("on", logOn);
-                logBtn.setAttribute("title", logOn ? "Disable log output" : "Enable log output");
-                logBtn.setAttribute("aria-pressed", logOn ? "true" : "false");
-            } else {
-                logBtn.style.display = "none";
+    syncSqlCaptureTimer() {
+        let hasActiveExpiry = false;
+        if (!this.isDemo && this.appStates) {
+            const now = Date.now();
+            for (const appId of Object.keys(this.appStates)) {
+                const st = this.appStates[appId];
+                if ((st.sqlCaptureAll && st.sqlCaptureAllExpiresAt > now) ||
+                        (st.sqlCaptureParams && st.sqlCaptureParamsExpiresAt > now)) {
+                    hasActiveExpiry = true;
+                    break;
+                }
             }
         }
-
-        controlsEl.style.display = (hasSql || hasLog) ? "flex" : "none";
+        if (hasActiveExpiry && !this.sqlCaptureTimer) {
+            this.sqlCaptureTimer = setInterval(() => {
+                if (this.destroyed) return;
+                const activeApp = this.apps.find(a => a.active);
+                if (activeApp) {
+                    this.updateSqlCaptureControls(activeApp.id);
+                } else {
+                    this.syncSqlCaptureTimer();
+                }
+            }, 1000);
+        } else if (!hasActiveExpiry && this.sqlCaptureTimer) {
+            clearInterval(this.sqlCaptureTimer);
+            this.sqlCaptureTimer = null;
+        }
     }
 
     sendAppToggleCommand(appId, feature, enabled) {
@@ -2734,6 +2889,12 @@ class DashboardBuilder {
             const client = uniqueClients[i];
             if (feature === "sql" && typeof client.setSqlEnabled === "function") {
                 client.setSqlEnabled(appId, enabled);
+                sent = true;
+            } else if (feature === "sqlAll" && typeof client.setSqlCaptureAll === "function") {
+                client.setSqlCaptureAll(appId, enabled);
+                sent = true;
+            } else if (feature === "sqlParams" && typeof client.setSqlCaptureParams === "function") {
+                client.setSqlCaptureParams(appId, enabled);
                 sent = true;
             } else if (feature === "log" && typeof client.setLogEnabled === "function") {
                 client.setLogEnabled(appId, enabled);
@@ -2748,7 +2909,7 @@ class DashboardBuilder {
         }
     }
 
-    handleAppStateChanged(appId, feature, enabled) {
+    handleAppStateChanged(appId, feature, enabled, expiresAt) {
         if (!appId) return;
         if (!this.appStates[appId]) {
             this.appStates[appId] = {};
@@ -2760,6 +2921,12 @@ class DashboardBuilder {
         if (feature === "sql") {
             const prev = this.appStates[appId].sqlEnabled;
             this.appStates[appId].sqlEnabled = !!enabled;
+            if (!enabled) {
+                this.appStates[appId].sqlCaptureAll = false;
+                this.appStates[appId].sqlCaptureAllExpiresAt = 0;
+                this.appStates[appId].sqlCaptureParams = false;
+                this.appStates[appId].sqlCaptureParamsExpiresAt = 0;
+            }
             const boxes = document.querySelectorAll(`.sql-traces-box.available[data-app-id="${escApp}"]`);
             for (let i = 0; i < boxes.length; i++) {
                 const box = boxes[i];
@@ -2787,6 +2954,16 @@ class DashboardBuilder {
                     }
                 }
             }
+        } else if (feature === "sqlAll") {
+            if (this.isDemo) return;
+            this.appStates[appId].sqlCaptureAll = !!enabled;
+            this.appStates[appId].sqlCaptureAllExpiresAt = (enabled && expiresAt > 0 ? expiresAt : (enabled ? (this.appStates[appId].sqlCaptureAllExpiresAt || 0) : 0));
+            this.updateSqlCaptureControls(appId);
+        } else if (feature === "sqlParams") {
+            if (this.isDemo) return;
+            this.appStates[appId].sqlCaptureParams = !!enabled;
+            this.appStates[appId].sqlCaptureParamsExpiresAt = (enabled && expiresAt > 0 ? expiresAt : (enabled ? (this.appStates[appId].sqlCaptureParamsExpiresAt || 0) : 0));
+            this.updateSqlCaptureControls(appId);
         } else if (feature === "log") {
             const prev = this.appStates[appId].logEnabled;
             this.appStates[appId].logEnabled = !!enabled;

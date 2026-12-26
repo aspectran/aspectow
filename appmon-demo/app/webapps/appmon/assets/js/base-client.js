@@ -19,7 +19,7 @@
  * Provides common functionality for connection management and retries.
  *
  * @version 4.5
- * @last-modified 2026-11-21
+ * @last-modified 2026-12-26
  */
 class BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode) {
@@ -271,6 +271,22 @@ class BaseClient {
     setSqlEnabled(appId, enabled, nodeId) {
         this.sendCommand([
             "command:setSqlEnabled",
+            "appId:" + appId,
+            "enabled:" + (!!enabled)
+        ], nodeId);
+    }
+
+    setSqlCaptureAll(appId, enabled, nodeId) {
+        this.sendCommand([
+            "command:setSqlCaptureAll",
+            "appId:" + appId,
+            "enabled:" + (!!enabled)
+        ], nodeId);
+    }
+
+    setSqlCaptureParams(appId, enabled, nodeId) {
+        this.sendCommand([
+            "command:setSqlCaptureParams",
             "appId:" + appId,
             "enabled:" + (!!enabled)
         ], nodeId);

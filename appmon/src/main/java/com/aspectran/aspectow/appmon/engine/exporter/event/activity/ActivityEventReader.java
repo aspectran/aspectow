@@ -61,6 +61,10 @@ public class ActivityEventReader extends AbstractEventReader {
 
     private volatile boolean sqlProfilingEnabled;
 
+    private volatile long captureAllUntilMillis;
+
+    private volatile long captureParamsUntilMillis;
+
     private final AtomicLong traceSequence = new AtomicLong();
 
     /**
@@ -104,6 +108,7 @@ public class ActivityEventReader extends AbstractEventReader {
 
     /**
      * Enables or disables SQL profiling at runtime when configured.
+     * Disabling SQL profiling also clears temporary capture-all and parameter capture modes.
      * @param enabled {@code true} to enable, {@code false} to disable
      * @return {@code true} if SQL profiling is configured and updated
      */
@@ -112,10 +117,90 @@ public class ActivityEventReader extends AbstractEventReader {
             return false;
         }
         this.sqlProfilingEnabled = enabled;
-        if (!enabled && sqlTraceBuffer != null) {
-            sqlTraceBuffer.clear();
+        if (!enabled) {
+            this.captureAllUntilMillis = 0L;
+            this.captureParamsUntilMillis = 0L;
+            if (sqlTraceBuffer != null) {
+                sqlTraceBuffer.clear();
+            }
         }
         return true;
+    }
+
+    /**
+     * Returns whether temporary capture-all SQL tracing is currently active.
+     * @return {@code true} if SQL profiling and capture-all are enabled and not expired
+     */
+    public boolean isCaptureAllSqlEnabled() {
+        if (!isSqlProfilingEnabled()) {
+            return false;
+        }
+        long until = this.captureAllUntilMillis;
+        if (until <= 0L) {
+            return false;
+        }
+        if (System.currentTimeMillis() >= until) {
+            this.captureAllUntilMillis = 0L;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Enables or disables temporary capture-all SQL tracing for the configured TTL.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return the expiration epoch time in millis if enabled, or {@code 0L} if disabled/unavailable
+     */
+    public long setCaptureAllSqlEnabled(boolean enabled) {
+        if (!isSqlProfilingEnabled() || sqlProfilingConfig == null) {
+            return 0L;
+        }
+        if (enabled) {
+            long until = System.currentTimeMillis() + (sqlProfilingConfig.getCaptureDurationSeconds() * 1000L);
+            this.captureAllUntilMillis = until;
+            return until;
+        } else {
+            this.captureAllUntilMillis = 0L;
+            return 0L;
+        }
+    }
+
+    /**
+     * Returns whether temporary JDBC bind parameter capture is currently active.
+     * @return {@code true} if SQL profiling and parameter capture are enabled and not expired
+     */
+    public boolean isCaptureSqlParamsEnabled() {
+        if (!isSqlProfilingEnabled()) {
+            return false;
+        }
+        long until = this.captureParamsUntilMillis;
+        if (until <= 0L) {
+            return false;
+        }
+        if (System.currentTimeMillis() >= until) {
+            this.captureParamsUntilMillis = 0L;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Enables or disables temporary JDBC bind parameter capture for the configured TTL.
+     * @param enabled {@code true} to enable, {@code false} to disable
+     * @return the expiration epoch time in millis if enabled, or {@code 0L} if disabled/unavailable
+     */
+    public long setCaptureSqlParamsEnabled(boolean enabled) {
+        if (!isSqlProfilingEnabled() || sqlProfilingConfig == null) {
+            return 0L;
+        }
+        if (enabled) {
+            long until = System.currentTimeMillis() + (sqlProfilingConfig.getCaptureDurationSeconds() * 1000L);
+            this.captureParamsUntilMillis = until;
+            return until;
+        } else {
+            this.captureParamsUntilMillis = 0L;
+            return 0L;
+        }
     }
 
     @Override
@@ -208,16 +293,28 @@ public class ActivityEventReader extends AbstractEventReader {
     void submitSqlTrace(@NonNull ActivitySqlCollector collector,
                         ActivitySqlCollector.@NonNull TraceContext context,
                         ActivitySqlCollector.@NonNull SqlSummary summary) {
-        if (sqlTraceBuffer == null) {
+        submitSqlTrace(collector, context, summary, false);
+    }
+
+    void submitSqlTrace(@NonNull ActivitySqlCollector collector,
+                        ActivitySqlCollector.@NonNull TraceContext context,
+                        ActivitySqlCollector.@NonNull SqlSummary summary,
+                        boolean captureAll) {
+        if (sqlTraceBuffer == null || sqlProfilingConfig == null) {
             return;
         }
-        if (!sqlTraceBuffer.tryAcquireSlot(context.startTime() + context.elapsedTime())) {
+        int rateLimit = (captureAll
+                ? Math.max(sqlProfilingConfig.getMaxTracesPerSecond(),
+                        sqlProfilingConfig.getCaptureAllMaxTracesPerSecond())
+                : sqlProfilingConfig.getMaxTracesPerSecond());
+        if (!sqlTraceBuffer.tryAcquireSlot(context.startTime() + context.elapsedTime(), rateLimit)) {
             return;
         }
         String appId = getEventInfo().getAppId();
         String traceId = (appId != null ? appId : "app") + "-" +
                 context.startTime() + "-" + traceSequence.incrementAndGet();
-        String traceJson = collector.buildTraceJson(traceId, context, summary, sqlTraceBuffer.getDroppedCount());
+        String traceJson = collector.buildTraceJson(traceId, context, summary,
+                sqlTraceBuffer.getDroppedCount(), captureAll);
         sqlTraceBuffer.add(traceJson);
         getEventExporter().broadcast("trace", traceJson);
     }

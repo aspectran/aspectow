@@ -21,8 +21,13 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.InputStream;
+import java.io.Reader;
+import java.sql.Blob;
+import java.sql.Clob;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 
 /**
  * Thread-scoped facade that dispatches SQL execution and connection acquisition events
@@ -31,6 +36,8 @@ import java.util.Deque;
 public final class SqlTrace {
 
     private static final int MAX_ERROR_MESSAGE_LENGTH = 500;
+    private static final int DEFAULT_MAX_PARAM_LENGTH = 128;
+    private static final int DEFAULT_MAX_PARAMS_PER_STATEMENT = 32;
 
     private static final Logger logger = LoggerFactory.getLogger(SqlTrace.class);
 
@@ -57,10 +64,84 @@ public final class SqlTrace {
      */
     @NonNull
     public static Binding bind(@NonNull SqlExecutionListener listener) {
+        return bind(listener, false, DEFAULT_MAX_PARAM_LENGTH, DEFAULT_MAX_PARAMS_PER_STATEMENT);
+    }
+
+    /**
+     * Binds the given listener to the current thread with optional bind parameter capture.
+     * @param listener the listener to bind
+     * @param captureParams whether bind parameter capture is active for this binding
+     * @return a closable handle that restores the previous binding
+     */
+    @NonNull
+    public static Binding bind(@NonNull SqlExecutionListener listener, boolean captureParams) {
+        return bind(listener, captureParams, DEFAULT_MAX_PARAM_LENGTH, DEFAULT_MAX_PARAMS_PER_STATEMENT);
+    }
+
+    /**
+     * Binds the given listener to the current thread with configurable bind parameter capture limits.
+     * @param listener the listener to bind
+     * @param captureParams whether bind parameter capture is active for this binding
+     * @param maxParamLength maximum string length for each formatted parameter literal
+     * @param maxParamsPerStatement maximum number of parameter indices captured per statement
+     * @return a closable handle that restores the previous binding
+     */
+    @NonNull
+    public static Binding bind(@NonNull SqlExecutionListener listener,
+                               boolean captureParams,
+                               int maxParamLength,
+                               int maxParamsPerStatement) {
         Assert.notNull(listener, "listener must not be null");
-        Binding binding = new Binding(listener, current.get());
+        Binding binding = new Binding(listener, current.get(), captureParams,
+                maxParamLength > 0 ? maxParamLength : DEFAULT_MAX_PARAM_LENGTH,
+                maxParamsPerStatement > 0 ? maxParamsPerStatement : DEFAULT_MAX_PARAMS_PER_STATEMENT);
         current.set(binding);
         return binding;
+    }
+
+    /**
+     * Returns whether any active binding on the current thread has parameter capture enabled.
+     * @return {@code true} if bind parameter capture is active
+     */
+    public static boolean isParamCaptureActive() {
+        Binding binding = current.get();
+        while (binding != null) {
+            if (binding.captureParams) {
+                return true;
+            }
+            binding = binding.parent;
+        }
+        return false;
+    }
+
+    /**
+     * Returns the configured maximum character length for a captured parameter literal.
+     * @return the max parameter length
+     */
+    public static int getMaxParamLength() {
+        Binding binding = current.get();
+        while (binding != null) {
+            if (binding.captureParams) {
+                return binding.maxParamLength;
+            }
+            binding = binding.parent;
+        }
+        return DEFAULT_MAX_PARAM_LENGTH;
+    }
+
+    /**
+     * Returns the configured maximum number of parameters captured per statement execution.
+     * @return the max parameters per statement
+     */
+    public static int getMaxParamsPerStatement() {
+        Binding binding = current.get();
+        while (binding != null) {
+            if (binding.captureParams) {
+                return binding.maxParamsPerStatement;
+            }
+            binding = binding.parent;
+        }
+        return DEFAULT_MAX_PARAMS_PER_STATEMENT;
     }
 
     /**
@@ -129,11 +210,35 @@ public final class SqlTrace {
                                  int batchSize,
                                  boolean failed,
                                  @Nullable String errorMessage) {
+        recordSql(commandType, statementId, sql, elapsedNanos, batchSize, failed, errorMessage, null);
+    }
+
+    /**
+     * Dispatches a SQL execution event to the bound listener chain.
+     * Does nothing if no listener is bound.
+     * @param commandType the SQL command type
+     * @param statementId the logical statement identifier, or {@code null}
+     * @param sql the SQL text, or {@code null}
+     * @param elapsedNanos execution duration in nanoseconds, or {@code -1} if unavailable
+     * @param batchSize batch entry count ({@code 1} for non-batch execution)
+     * @param failed whether execution threw an exception
+     * @param errorMessage concise error summary if failed, or {@code null}
+     * @param params captured bind parameter literals in positional order, or {@code null}
+     */
+    public static void recordSql(@NonNull SqlCommandType commandType,
+                                 @Nullable String statementId,
+                                 @Nullable String sql,
+                                 long elapsedNanos,
+                                 int batchSize,
+                                 boolean failed,
+                                 @Nullable String errorMessage,
+                                 @Nullable List<String> params) {
         Binding binding = current.get();
         while (binding != null) {
             try {
                 binding.listener.onSqlExecuted(commandType, statementId, sql,
-                        elapsedNanos, batchSize, failed, errorMessage);
+                        elapsedNanos, batchSize, failed, errorMessage,
+                        binding.captureParams ? params : null);
             } catch (RuntimeException e) {
                 if (logger.isDebugEnabled()) {
                     logger.debug("Ignoring exception from SqlExecutionListener.onSqlExecuted", e);
@@ -141,6 +246,55 @@ public final class SqlTrace {
             }
             binding = binding.parent;
         }
+    }
+
+    /**
+     * Formats a JDBC bind parameter value into a concise SQL literal representation
+     * bounded by {@code maxLength}. Binary/LOB streams are summarized without reading.
+     * @param value the raw parameter value, may be {@code null}
+     * @param maxLength maximum character length before truncation
+     * @return the formatted SQL literal string
+     */
+    @NonNull
+    public static String formatParameterValue(@Nullable Object value, int maxLength) {
+        if (value == null) {
+            return "NULL";
+        }
+        if (value instanceof Number || value instanceof Boolean) {
+            return value.toString();
+        }
+        if (value instanceof byte[] bytes) {
+            return "'[BLOB " + bytes.length + "B]'";
+        }
+        if (value instanceof Blob || value instanceof InputStream) {
+            return "'[BLOB]'";
+        }
+        if (value instanceof Clob || value instanceof Reader) {
+            return "'[CLOB]'";
+        }
+        int limit = (maxLength > 0 ? maxLength : DEFAULT_MAX_PARAM_LENGTH);
+        String raw = value.toString();
+        if (raw == null) {
+            return "NULL";
+        }
+        boolean truncated = (raw.length() > limit);
+        if (truncated) {
+            raw = raw.substring(0, Math.max(1, limit - 1)) + "\u2026";
+        }
+        StringBuilder sb = new StringBuilder(raw.length() + 4);
+        sb.append('\'');
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\'') {
+                sb.append("''");
+            } else if (c == '\r' || c == '\n' || c == '\t') {
+                sb.append(' ');
+            } else {
+                sb.append(c);
+            }
+        }
+        sb.append('\'');
+        return sb.toString();
     }
 
     /**
@@ -247,11 +401,24 @@ public final class SqlTrace {
 
         private final Binding parent;
 
+        private final boolean captureParams;
+
+        private final int maxParamLength;
+
+        private final int maxParamsPerStatement;
+
         private boolean closed;
 
-        private Binding(SqlExecutionListener listener, Binding parent) {
+        private Binding(SqlExecutionListener listener,
+                        Binding parent,
+                        boolean captureParams,
+                        int maxParamLength,
+                        int maxParamsPerStatement) {
             this.listener = listener;
             this.parent = parent;
+            this.captureParams = captureParams;
+            this.maxParamLength = maxParamLength;
+            this.maxParamsPerStatement = maxParamsPerStatement;
         }
 
         @Override

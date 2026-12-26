@@ -57,6 +57,12 @@ public class CommandOptions extends DefaultParameters {
     /** Command to enable or disable SQL profiling for an app */
     public static final String COMMAND_SET_SQL_ENABLED = "setSqlEnabled";
 
+    /** Command to enable or disable temporary capture-all SQL tracing for an app */
+    public static final String COMMAND_SET_SQL_CAPTURE_ALL = "setSqlCaptureAll";
+
+    /** Command to enable or disable temporary SQL bind parameter capture for an app */
+    public static final String COMMAND_SET_SQL_CAPTURE_PARAMS = "setSqlCaptureParams";
+
     /** Command to enable or disable log streaming for an app */
     public static final String COMMAND_SET_LOG_ENABLED = "setLogEnabled";
 
