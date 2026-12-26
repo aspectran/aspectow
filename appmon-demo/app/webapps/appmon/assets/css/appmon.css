@@ -1500,7 +1500,7 @@
 }
 
 .sql-traces-box {
-    background-color: #eff5fa;
+    background-color: #f8f9fa;
     border: 1px solid #c9d8e2;
     overflow: hidden;
 }
@@ -1644,7 +1644,7 @@
     transition: background-color 0.12s ease;
 }
 .sql-traces-box .sql-trace-summary:hover {
-    background-color: rgba(255, 255, 255, 0.6);
+    background-color: rgb(234 234 234 / 0.6);
 }
 .sql-traces-box .sql-trace-left {
     display: flex;
@@ -1734,6 +1734,7 @@
     gap: 4px 10px;
     padding: 5px 8px;
     background-color: #f1f6fa;
+    border-top: 1px solid #2b7a78;
     border-bottom: 1px solid #dce6ee;
     font-size: 0.72rem;
 }
@@ -1799,7 +1800,7 @@
     white-space: nowrap;
 }
 .sql-traces-box .sql-statements-table th:nth-child(1) { width: 64px; }
-.sql-traces-box .sql-statements-table th:nth-child(2) { width: 68px; }
+.sql-traces-box .sql-statements-table th:nth-child(2) { width: 54px; }
 .sql-traces-box .sql-statements-table th:nth-child(3) { width: 96px; }
 .sql-traces-box .sql-statements-table td {
     padding: 4px 5px;

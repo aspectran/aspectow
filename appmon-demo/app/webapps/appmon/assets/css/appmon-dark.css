@@ -567,6 +567,7 @@
     }
     .sql-traces-box .sql-trace-detail-header {
         background-color: #1f2326;
+        border-top-color: #00a46e;
         border-bottom-color: #2b3033;
     }
     .sql-traces-box .sql-detail-label {
