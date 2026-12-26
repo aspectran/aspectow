@@ -236,6 +236,7 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
         }
         long startNanos = System.nanoTime();
         boolean failed = false;
+        String errorMessage = null;
         Connection connection;
         try {
             connection = (withCredentials ?
@@ -243,6 +244,9 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                     targetDataSource.getConnection());
         } catch (SQLException | RuntimeException | Error e) {
             failed = true;
+            if (traceActive) {
+                errorMessage = SqlTrace.formatError(e);
+            }
             throw e;
         } finally {
             long acquireNanos = System.nanoTime() - startNanos;
@@ -250,7 +254,7 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                 stats.recordConnectionAcquire(acquireNanos, failed);
             }
             if (traceActive) {
-                SqlTrace.recordConnectionAcquire(acquireNanos, failed);
+                SqlTrace.recordConnectionAcquire(acquireNanos, failed, errorMessage);
             }
         }
         return wrapConnection(connection);
@@ -449,10 +453,14 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
 
             long startNanos = System.nanoTime();
             boolean failed = false;
+            String errorMessage = null;
             try {
                 return invokeTarget(target, method, args);
             } catch (Throwable e) {
                 failed = true;
+                if (traceActive) {
+                    errorMessage = SqlTrace.formatError(e);
+                }
                 throw e;
             } finally {
                 long elapsedNanos = System.nanoTime() - startNanos;
@@ -462,7 +470,7 @@ public class TracingDataSource implements DataSource, ActivityContextAware, Init
                 }
                 if (traceActive) {
                     SqlTrace.recordSql(commandType, SqlTrace.currentStatementId(), sql,
-                            elapsedNanos, recordedBatchSize, failed);
+                            elapsedNanos, recordedBatchSize, failed, errorMessage);
                 }
             }
         }

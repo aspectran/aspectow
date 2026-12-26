@@ -44,7 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TracingDataSourceTest {
 
-    private record Recorded(SqlCommandType type, String statementId, String sql, long nanos, int batchSize, boolean failed) {
+    private record Recorded(SqlCommandType type, String statementId, String sql,
+                            long nanos, int batchSize, boolean failed, String errorMessage) {
     }
 
     private JdbcDataSource createH2DataSource(String dbName) {
@@ -76,7 +77,13 @@ class TracingDataSourceTest {
             @Override
             public void onSqlExecuted(SqlCommandType type, String statementId, String sql,
                                       long nanos, int batchSize, boolean failed) {
-                events.add(new Recorded(type, statementId, sql, nanos, batchSize, failed));
+                events.add(new Recorded(type, statementId, sql, nanos, batchSize, failed, null));
+            }
+
+            @Override
+            public void onSqlExecuted(SqlCommandType type, String statementId, String sql,
+                                      long nanos, int batchSize, boolean failed, String errorMessage) {
+                events.add(new Recorded(type, statementId, sql, nanos, batchSize, failed, errorMessage));
             }
         })) {
             try (Connection conn = tracingDs.getConnection()) {
@@ -119,6 +126,8 @@ class TracingDataSourceTest {
         assertEquals(SqlCommandType.SELECT, events.get(2).type());
         assertEquals(1, events.get(2).batchSize());
         assertTrue(events.get(3).failed());
+        assertNotNull(events.get(3).errorMessage());
+        assertTrue(events.get(3).errorMessage().contains("NON_EXISTENT_TABLE"));
 
         SqlExecutionStatistics stats = SqlExecutionStatistics.Registry.find("h2.tracing.test");
         assertNotNull(stats);

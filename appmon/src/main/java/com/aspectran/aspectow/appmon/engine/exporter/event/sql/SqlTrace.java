@@ -30,6 +30,8 @@ import java.util.Deque;
  */
 public final class SqlTrace {
 
+    private static final int MAX_ERROR_MESSAGE_LENGTH = 500;
+
     private static final Logger logger = LoggerFactory.getLogger(SqlTrace.class);
 
     private static final ThreadLocal<Binding> current = new ThreadLocal<>();
@@ -67,10 +69,20 @@ public final class SqlTrace {
      * @param failed whether acquiring the connection failed
      */
     public static void recordConnectionAcquire(long acquireNanos, boolean failed) {
+        recordConnectionAcquire(acquireNanos, failed, null);
+    }
+
+    /**
+     * Dispatches a connection acquisition event to the bound listener chain.
+     * @param acquireNanos time spent waiting for the connection in nanoseconds
+     * @param failed whether acquiring the connection failed
+     * @param errorMessage concise error summary if failed, or {@code null}
+     */
+    public static void recordConnectionAcquire(long acquireNanos, boolean failed, @Nullable String errorMessage) {
         Binding binding = current.get();
         while (binding != null) {
             try {
-                binding.listener.onConnectionAcquired(acquireNanos, failed);
+                binding.listener.onConnectionAcquired(acquireNanos, failed, errorMessage);
             } catch (RuntimeException e) {
                 if (logger.isDebugEnabled()) {
                     logger.debug("Ignoring exception from SqlExecutionListener.onConnectionAcquired", e);
@@ -96,10 +108,32 @@ public final class SqlTrace {
                                  long elapsedNanos,
                                  int batchSize,
                                  boolean failed) {
+        recordSql(commandType, statementId, sql, elapsedNanos, batchSize, failed, null);
+    }
+
+    /**
+     * Dispatches a SQL execution event to the bound listener chain.
+     * Does nothing if no listener is bound.
+     * @param commandType the SQL command type
+     * @param statementId the logical statement identifier, or {@code null}
+     * @param sql the SQL text, or {@code null}
+     * @param elapsedNanos execution duration in nanoseconds, or {@code -1} if unavailable
+     * @param batchSize batch entry count ({@code 1} for non-batch execution)
+     * @param failed whether execution threw an exception
+     * @param errorMessage concise error summary if failed, or {@code null}
+     */
+    public static void recordSql(@NonNull SqlCommandType commandType,
+                                 @Nullable String statementId,
+                                 @Nullable String sql,
+                                 long elapsedNanos,
+                                 int batchSize,
+                                 boolean failed,
+                                 @Nullable String errorMessage) {
         Binding binding = current.get();
         while (binding != null) {
             try {
-                binding.listener.onSqlExecuted(commandType, statementId, sql, elapsedNanos, batchSize, failed);
+                binding.listener.onSqlExecuted(commandType, statementId, sql,
+                        elapsedNanos, batchSize, failed, errorMessage);
             } catch (RuntimeException e) {
                 if (logger.isDebugEnabled()) {
                     logger.debug("Ignoring exception from SqlExecutionListener.onSqlExecuted", e);
@@ -107,6 +141,56 @@ public final class SqlTrace {
             }
             binding = binding.parent;
         }
+    }
+
+    /**
+     * Formats a {@link Throwable} into a concise single-line summary suitable for SQL trace display.
+     * @param error the thrown error or exception, may be {@code null}
+     * @return the formatted summary, or {@code null} if {@code error} is {@code null}
+     */
+    @Nullable
+    public static String formatError(@Nullable Throwable error) {
+        if (error == null) {
+            return null;
+        }
+        String type = error.getClass().getSimpleName();
+        if (type.isEmpty()) {
+            type = error.getClass().getName();
+        }
+        String normalized = normalizeErrorText(error.getMessage());
+        String formatted = (normalized != null && !normalized.isEmpty() ? type + ": " + normalized : type);
+        if (formatted.length() > MAX_ERROR_MESSAGE_LENGTH) {
+            return formatted.substring(0, MAX_ERROR_MESSAGE_LENGTH - 1) + "\u2026";
+        }
+        return formatted;
+    }
+
+    @Nullable
+    private static String normalizeErrorText(@Nullable String message) {
+        if (message == null || message.isEmpty()) {
+            return null;
+        }
+        int len = message.length();
+        StringBuilder sb = new StringBuilder(Math.min(len, MAX_ERROR_MESSAGE_LENGTH));
+        boolean pendingSpace = false;
+        for (int i = 0; i < len; i++) {
+            char c = message.charAt(i);
+            if (Character.isWhitespace(c)) {
+                if (!sb.isEmpty()) {
+                    pendingSpace = true;
+                }
+            } else {
+                if (pendingSpace) {
+                    sb.append(' ');
+                    pendingSpace = false;
+                }
+                sb.append(c);
+                if (sb.length() >= MAX_ERROR_MESSAGE_LENGTH) {
+                    break;
+                }
+            }
+        }
+        return sb.toString();
     }
 
     /**

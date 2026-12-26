@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-20
+ * @last-modified 2026-12-26
  */
 
 [data-bs-theme=dark] {
@@ -569,6 +569,21 @@
         background-color: #1f2326;
         border-bottom-color: #2b3033;
     }
+    .sql-traces-box .sql-detail-label {
+        color: #94a3b8;
+    }
+    .sql-traces-box .sql-detail-value {
+        color: #cbd5e1;
+    }
+    .sql-traces-box .sql-detail-stat {
+        color: #94a3b8;
+    }
+    .sql-traces-box .sql-detail-stat.is-warn {
+        color: #fbbf24;
+    }
+    .sql-traces-box .sql-detail-stat.is-error {
+        color: #f87171;
+    }
     .sql-traces-box .sql-trace-detail {
         background-color: #141718;
     }
@@ -604,5 +619,15 @@
     }
     .sql-traces-box .sql-statement-id {
         color: #94a3b8;
+    }
+    .sql-traces-box .sql-connection-error {
+        background-color: rgba(239, 68, 68, 0.14);
+    }
+    .sql-traces-box .sql-error-badge {
+        background-color: rgba(239, 68, 68, 0.22);
+        color: #fca5a5;
+    }
+    .sql-traces-box .sql-error-message {
+        color: #fca5a5;
     }
 }

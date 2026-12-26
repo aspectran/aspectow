@@ -57,7 +57,12 @@ final class ActivitySqlCollector implements SqlExecutionListener {
 
     @Override
     public void onConnectionAcquired(long acquireNanos, boolean failed) {
-        tally.addConnectionAcquire(acquireNanos, failed);
+        onConnectionAcquired(acquireNanos, failed, null);
+    }
+
+    @Override
+    public void onConnectionAcquired(long acquireNanos, boolean failed, @Nullable String errorMessage) {
+        tally.addConnectionAcquire(acquireNanos, failed, errorMessage);
     }
 
     @Override
@@ -67,25 +72,36 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                               long elapsedNanos,
                               int batchSize,
                               boolean failed) {
+        onSqlExecuted(commandType, statementId, sql, elapsedNanos, batchSize, failed, null);
+    }
+
+    @Override
+    public void onSqlExecuted(SqlCommandType commandType,
+                              @Nullable String statementId,
+                              @Nullable String sql,
+                              long elapsedNanos,
+                              int batchSize,
+                              boolean failed,
+                              @Nullable String errorMessage) {
         SqlCommandType resolvedType = (commandType != null ? commandType : SqlCommandType.OTHER);
         tally.addSql(resolvedType, elapsedNanos, failed,
                 elapsedNanos >= 0 && elapsedNanos >= slowSqlNanos);
 
         String key = resolveGroupKey(resolvedType, statementId, sql);
         if (key == null) {
-            others.add(elapsedNanos, batchSize, failed);
+            others.add(elapsedNanos, batchSize, failed, errorMessage);
             return;
         }
         StatementGroup group = groups.get(key);
         if (group == null) {
             if (groups.size() >= config.getMaxStatementGroups()) {
-                others.add(elapsedNanos, batchSize, failed);
+                others.add(elapsedNanos, batchSize, failed, errorMessage);
                 return;
             }
             group = new StatementGroup(statementId, sql, resolvedType);
             groups.put(key, group);
         }
-        group.add(elapsedNanos, batchSize, failed);
+        group.add(elapsedNanos, batchSize, failed, errorMessage);
     }
 
     @Nullable
@@ -154,6 +170,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                 maxMs,
                 tally.connectionAcquires,
                 tally.connectionFailures,
+                tally.connectionError,
                 poolWaitMs,
                 reasons
         );
@@ -283,6 +300,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                         .put("poolWaitMs", summary.poolWaitMs)
                         .put("slow", summary.slow)
                         .put("failed", summary.failed)
+                        .put("connectionError", summary.connectionError)
                     .endObject()
                     .array("statements");
 
@@ -296,6 +314,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                     .put("totalMs", g.timedCount > 0 ? TimeUnit.NANOSECONDS.toMillis(g.totalNanos) : null)
                     .put("maxMs", g.timedCount > 0 ? TimeUnit.NANOSECONDS.toMillis(g.maxNanos) : null)
                     .put("failed", g.failed)
+                    .put("error", g.error)
                 .endObject();
         }
         jb.endArray();
@@ -326,13 +345,18 @@ final class ActivitySqlCollector implements SqlExecutionListener {
         long maxNanos;
         long connectionAcquires;
         long connectionFailures;
+        @Nullable
+        String connectionError;
         long totalAcquireNanos;
         long maxAcquireNanos;
 
-        void addConnectionAcquire(long acquireNanos, boolean failed) {
+        void addConnectionAcquire(long acquireNanos, boolean failed, @Nullable String errorMessage) {
             connectionAcquires++;
             if (failed) {
                 connectionFailures++;
+                if (connectionError == null && errorMessage != null && !errorMessage.isEmpty()) {
+                    connectionError = errorMessage;
+                }
             }
             if (acquireNanos > 0) {
                 totalAcquireNanos += acquireNanos;
@@ -381,6 +405,8 @@ final class ActivitySqlCollector implements SqlExecutionListener {
         long totalNanos;
         long maxNanos;
         int failed;
+        @Nullable
+        String error;
 
         StatementGroup(@Nullable String statementId, @Nullable String sql, @NonNull SqlCommandType commandType) {
             this.statementId = statementId;
@@ -388,7 +414,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
             this.commandType = commandType;
         }
 
-        void add(long elapsedNanos, int batchSize, boolean failed) {
+        void add(long elapsedNanos, int batchSize, boolean failed, @Nullable String errorMessage) {
             this.count++;
             this.totalBatchSize += Math.max(1, batchSize);
             if (elapsedNanos >= 0) {
@@ -400,6 +426,9 @@ final class ActivitySqlCollector implements SqlExecutionListener {
             }
             if (failed) {
                 this.failed++;
+                if (this.error == null && errorMessage != null && !errorMessage.isEmpty()) {
+                    this.error = errorMessage;
+                }
             }
         }
 
@@ -412,6 +441,9 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                 this.maxNanos = other.maxNanos;
             }
             this.failed += other.failed;
+            if (this.error == null && other.error != null) {
+                this.error = other.error;
+            }
         }
 
     }
@@ -430,6 +462,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
             long maxMs,
             long connectionAcquires,
             long connectionFailures,
+            @Nullable String connectionError,
             long poolWaitMs,
             List<String> reasons) {
 

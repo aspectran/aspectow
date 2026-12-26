@@ -87,4 +87,30 @@ class SqlTraceTest {
         assertNull(SqlTrace.currentStatementId());
     }
 
+    @Test
+    void testFormatErrorAndRecordSqlWithErrorMessage() {
+        List<String> errors = new ArrayList<>();
+        try (SqlTrace.Binding ignored = SqlTrace.bind(new SqlExecutionListener() {
+            @Override
+            public void onSqlExecuted(SqlCommandType commandType, String statementId, String sql,
+                                      long elapsedNanos, int batchSize, boolean failed) {
+            }
+
+            @Override
+            public void onSqlExecuted(SqlCommandType commandType, String statementId, String sql,
+                                      long elapsedNanos, int batchSize, boolean failed, String errorMessage) {
+                if (failed) {
+                    errors.add(errorMessage);
+                }
+            }
+        })) {
+            String formatted = SqlTrace.formatError(new IllegalStateException("line1\n  line2\tline3"));
+            assertEquals("IllegalStateException: line1 line2 line3", formatted);
+            SqlTrace.recordSql(SqlCommandType.INSERT, "AccountMapper.insert", "insert into account ...",
+                    100L, 1, true, formatted);
+        }
+
+        assertEquals(List.of("IllegalStateException: line1 line2 line3"), errors);
+    }
+
 }

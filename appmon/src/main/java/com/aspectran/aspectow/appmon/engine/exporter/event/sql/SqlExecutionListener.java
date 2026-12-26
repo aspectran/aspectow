@@ -32,6 +32,17 @@ public interface SqlExecutionListener {
     }
 
     /**
+     * Called after a JDBC connection has been acquired from the pool or driver,
+     * optionally providing a concise error description when acquisition failed.
+     * @param acquireNanos time spent waiting for the connection in nanoseconds
+     * @param failed whether acquiring the connection failed with an exception
+     * @param errorMessage a concise error summary if {@code failed} is {@code true}, or {@code null}
+     */
+    default void onConnectionAcquired(long acquireNanos, boolean failed, @Nullable String errorMessage) {
+        onConnectionAcquired(acquireNanos, failed);
+    }
+
+    /**
      * Called after a SQL statement has been executed.
      * @param commandType the SQL command type
      * @param statementId the logical statement identifier (e.g. MyBatis mapped statement ID), or {@code null}
@@ -46,5 +57,26 @@ public interface SqlExecutionListener {
                        long elapsedNanos,
                        int batchSize,
                        boolean failed);
+
+    /**
+     * Called after a SQL statement has been executed, optionally providing a concise
+     * error description when execution failed.
+     * @param commandType the SQL command type
+     * @param statementId the logical statement identifier (e.g. MyBatis mapped statement ID), or {@code null}
+     * @param sql the SQL text with bind placeholders, or {@code null}
+     * @param elapsedNanos the execution time in nanoseconds, or {@code -1} if not measurable
+     * @param batchSize number of batched entries if executed via batch ({@code 1} for normal execution)
+     * @param failed whether the execution ended with an exception
+     * @param errorMessage a concise error summary if {@code failed} is {@code true}, or {@code null}
+     */
+    default void onSqlExecuted(SqlCommandType commandType,
+                               @Nullable String statementId,
+                               @Nullable String sql,
+                               long elapsedNanos,
+                               int batchSize,
+                               boolean failed,
+                               @Nullable String errorMessage) {
+        onSqlExecuted(commandType, statementId, sql, elapsedNanos, batchSize, failed);
+    }
 
 }

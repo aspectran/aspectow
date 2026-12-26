@@ -2688,7 +2688,7 @@ class DashboardChart {
  * Responsible for rendering monitoring data, including logs, metrics, and charts.
  *
  * @version 4.5
- * @last-modified 2026-12-25
+ * @last-modified 2026-12-26
  */
 class DashboardViewer {
     constructor(sampleInterval, options = {}) {
@@ -3708,43 +3708,99 @@ class DashboardViewer {
 
         const frag = document.createDocumentFragment();
 
-        const headerEl = document.createElement("div");
-        headerEl.className = "sql-trace-detail-header";
-
         const metaLeft = document.createElement("div");
         metaLeft.className = "sql-trace-detail-meta";
 
-        const timeEl = document.createElement("span");
-        timeEl.className = "sql-trace-time";
-        timeEl.textContent = this.formatSqlTraceTime(t.timestamp);
-        metaLeft.appendChild(timeEl);
-
-        if (this.isGroupView && entry.nodeId) {
-            const nodeBadge = document.createElement("span");
-            nodeBadge.className = "node-badge";
-            nodeBadge.textContent = entry.nodeId;
-            metaLeft.appendChild(nodeBadge);
+        if (t.thread) {
+            const threadEl = document.createElement("span");
+            threadEl.className = "sql-detail-meta-item";
+            const labelEl = document.createElement("span");
+            labelEl.className = "sql-detail-label";
+            labelEl.textContent = "thread";
+            const valEl = document.createElement("span");
+            valEl.className = "sql-detail-value";
+            valEl.textContent = t.thread;
+            threadEl.appendChild(labelEl);
+            threadEl.appendChild(valEl);
+            threadEl.title = "Thread: " + t.thread;
+            metaLeft.appendChild(threadEl);
         }
 
-        const reqEl = document.createElement("span");
-        reqEl.className = "sql-trace-request";
-        const reqLabel = this.formatSqlRequestLabel(t);
-        reqEl.textContent = reqLabel;
-        reqEl.title = reqLabel;
-        metaLeft.appendChild(reqEl);
-
-        this.appendSqlReasonBadges(metaLeft, t.reasons);
+        const req = t.request || {};
+        if (req.translet && req.translet !== req.name) {
+            const transletEl = document.createElement("span");
+            transletEl.className = "sql-detail-meta-item";
+            const labelEl = document.createElement("span");
+            labelEl.className = "sql-detail-label";
+            labelEl.textContent = "translet";
+            const valEl = document.createElement("span");
+            valEl.className = "sql-detail-value";
+            valEl.textContent = req.translet;
+            transletEl.appendChild(labelEl);
+            transletEl.appendChild(valEl);
+            transletEl.title = "Translet: " + req.translet;
+            metaLeft.appendChild(transletEl);
+        }
 
         const metaRight = document.createElement("div");
-        metaRight.className = "sql-trace-right";
-        this.appendSqlStats(metaRight, sql, t.elapsedTime);
+        metaRight.className = "sql-trace-detail-stats";
 
-        headerEl.appendChild(metaLeft);
-        headerEl.appendChild(metaRight);
-        frag.appendChild(headerEl);
+        const typeCounts = [];
+        if (sql.select > 0) typeCounts.push("SELECT " + sql.select);
+        if (sql.insert > 0) typeCounts.push("INSERT " + sql.insert);
+        if (sql.update > 0) typeCounts.push("UPDATE " + sql.update);
+        if (sql.delete > 0) typeCounts.push("DELETE " + sql.delete);
+        if (sql.other > 0) typeCounts.push("OTHER " + sql.other);
+        for (let i = 0; i < typeCounts.length; i++) {
+            const item = document.createElement("span");
+            item.className = "sql-detail-stat";
+            item.textContent = typeCounts[i];
+            metaRight.appendChild(item);
+        }
+
+        if (sql.maxMs !== undefined && sql.maxMs !== null) {
+            const maxEl = document.createElement("span");
+            maxEl.className = "sql-detail-stat";
+            maxEl.textContent = "max " + sql.maxMs + "ms";
+            metaRight.appendChild(maxEl);
+        }
+        if (sql.slow > 0) {
+            const slowEl = document.createElement("span");
+            slowEl.className = "sql-detail-stat is-warn";
+            slowEl.textContent = "slow " + sql.slow;
+            metaRight.appendChild(slowEl);
+        }
+        if (sql.failed > 0) {
+            const failEl = document.createElement("span");
+            failEl.className = "sql-detail-stat is-error";
+            failEl.textContent = "failed " + sql.failed;
+            metaRight.appendChild(failEl);
+        }
+
+        if (metaLeft.childNodes.length > 0 || metaRight.childNodes.length > 0) {
+            const headerEl = document.createElement("div");
+            headerEl.className = "sql-trace-detail-header";
+            headerEl.appendChild(metaLeft);
+            headerEl.appendChild(metaRight);
+            frag.appendChild(headerEl);
+        }
 
         const bodyEl = document.createElement("div");
         bodyEl.className = "sql-trace-detail";
+
+        if (sql.connectionError) {
+            const connErrEl = document.createElement("div");
+            connErrEl.className = "sql-connection-error";
+            const errBadge = document.createElement("span");
+            errBadge.className = "sql-error-badge";
+            errBadge.textContent = "CONN ERROR";
+            connErrEl.appendChild(errBadge);
+            const errMsg = document.createElement("span");
+            errMsg.className = "sql-error-message";
+            errMsg.textContent = sql.connectionError;
+            connErrEl.appendChild(errMsg);
+            bodyEl.appendChild(connErrEl);
+        }
 
         if (statements.length > 0 || (t.others && t.others.count > 0)) {
             const table = document.createElement("table");
@@ -3824,6 +3880,21 @@ class DashboardViewer {
                     idEl.className = "sql-statement-id";
                     idEl.textContent = st.statementId;
                     tdSql.appendChild(idEl);
+                }
+                if (st.failed > 0 || st.error) {
+                    const errEl = document.createElement("div");
+                    errEl.className = "sql-statement-error";
+                    const errBadge = document.createElement("span");
+                    errBadge.className = "sql-error-badge";
+                    errBadge.textContent = (st.failed > 1 ? "ERROR \u00d7" + st.failed : "ERROR");
+                    errEl.appendChild(errBadge);
+                    if (st.error) {
+                        const errMsg = document.createElement("span");
+                        errMsg.className = "sql-error-message";
+                        errMsg.textContent = st.error;
+                        errEl.appendChild(errMsg);
+                    }
+                    tdSql.appendChild(errEl);
                 }
                 tr.appendChild(tdSql);
                 tbody.appendChild(tr);

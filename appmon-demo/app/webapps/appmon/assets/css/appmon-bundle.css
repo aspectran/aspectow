@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-20
+ * @last-modified 2026-12-26
  */
 
 /* For console-integrated & standalone page-content */
@@ -1730,23 +1730,60 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 5px 8px;
     background-color: #f1f6fa;
     border-bottom: 1px solid #dce6ee;
-    font-size: 0.76rem;
+    font-size: 0.72rem;
 }
 .sql-traces-box .sql-trace-detail-meta {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px 8px;
     min-width: 0;
-    flex: 1;
+}
+.sql-traces-box .sql-detail-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+.sql-traces-box .sql-detail-label {
+    color: #64748b;
+    font-size: 0.68rem;
+}
+.sql-traces-box .sql-detail-value {
+    color: #334155;
+    font-family: var(--bs-font-monospace, monospace);
+    font-size: 0.7rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sql-traces-box .sql-trace-detail-stats {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+}
+.sql-traces-box .sql-detail-stat {
+    color: #475569;
+    font-size: 0.7rem;
+}
+.sql-traces-box .sql-detail-stat.is-warn {
+    color: #b45309;
+    font-weight: 600;
+}
+.sql-traces-box .sql-detail-stat.is-error {
+    color: #b91c1c;
+    font-weight: 600;
 }
 .sql-traces-box .sql-trace-detail {
     background-color: #f8fbfd;
-    padding: 4px 8px 6px 8px;
 }
 .sql-traces-box .sql-statements-table {
     width: 100%;
@@ -1839,10 +1876,43 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
+.sql-traces-box .sql-connection-error {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 6px;
+    margin-bottom: 4px;
+    border-radius: 3px;
+    background-color: rgba(239, 68, 68, 0.08);
+    font-size: 0.71rem;
+    line-height: 1.35;
+}
+.sql-traces-box .sql-statement-error {
+    margin-top: 3px;
+    font-size: 0.7rem;
+    line-height: 1.35;
+}
+.sql-traces-box .sql-error-badge {
+    display: inline-block;
+    font-size: 0.62rem;
+    font-weight: 700;
+    padding: 1px 4px;
+    margin-right: 4px;
+    border-radius: 2px;
+    background-color: #fee2e2;
+    color: #b91c1c;
+}
+.sql-traces-box .sql-error-message {
+    color: #b91c1c;
+    font-family: var(--bs-font-monospace, monospace);
+    white-space: pre-wrap;
+    word-break: break-word;
+    min-width: 0;
+}
 
 /*
  * @version 4.5
- * @last-modified 2026-12-20
+ * @last-modified 2026-12-26
  */
 
 [data-bs-theme=dark] {
@@ -2395,6 +2465,21 @@
         background-color: #1f2326;
         border-bottom-color: #2b3033;
     }
+    .sql-traces-box .sql-detail-label {
+        color: #94a3b8;
+    }
+    .sql-traces-box .sql-detail-value {
+        color: #cbd5e1;
+    }
+    .sql-traces-box .sql-detail-stat {
+        color: #94a3b8;
+    }
+    .sql-traces-box .sql-detail-stat.is-warn {
+        color: #fbbf24;
+    }
+    .sql-traces-box .sql-detail-stat.is-error {
+        color: #f87171;
+    }
     .sql-traces-box .sql-trace-detail {
         background-color: #141718;
     }
@@ -2430,5 +2515,15 @@
     }
     .sql-traces-box .sql-statement-id {
         color: #94a3b8;
+    }
+    .sql-traces-box .sql-connection-error {
+        background-color: rgba(239, 68, 68, 0.14);
+    }
+    .sql-traces-box .sql-error-badge {
+        background-color: rgba(239, 68, 68, 0.22);
+        color: #fca5a5;
+    }
+    .sql-traces-box .sql-error-message {
+        color: #fca5a5;
     }
 }

@@ -52,7 +52,8 @@ class ActivitySqlCollectorAndBufferTest {
         collector.onSqlExecuted(SqlCommandType.SELECT, null,
                 "select * from owners where id = 1", TimeUnit.MILLISECONDS.toNanos(150), 1, false);
         collector.onSqlExecuted(SqlCommandType.SELECT, null,
-                "select * from owners where id = 2", TimeUnit.MILLISECONDS.toNanos(5), 1, true);
+                "select * from owners where id = 2", TimeUnit.MILLISECONDS.toNanos(5), 1, true,
+                "SQLIntegrityConstraintViolationException: Duplicate entry 'vwrv'");
         // Group cap is 3: next distinct key goes to others
         collector.onSqlExecuted(SqlCommandType.UPDATE, "OwnerMapper.touch",
                 "update owners set name = ?", TimeUnit.MILLISECONDS.toNanos(2), 1, false);
@@ -73,7 +74,25 @@ class ActivitySqlCollectorAndBufferTest {
         assertTrue(traceJson.contains("\"id\":\"petclinic-1\""));
         assertTrue(traceJson.contains("\"VisitMapper.findByPet\""));
         assertTrue(traceJson.contains("select * from owners where id = ?"));
+        assertTrue(traceJson.contains("\"error\":\"SQLIntegrityConstraintViolationException: Duplicate entry 'vwrv'\""));
         assertTrue(traceJson.contains("\"others\":{\"count\":1"));
+    }
+
+    @Test
+    void testConnectionErrorRecordedInTraceJson() {
+        SqlProfilingConfig config = new SqlProfilingConfig();
+        ActivitySqlCollector collector = new ActivitySqlCollector(config);
+        collector.onConnectionAcquired(TimeUnit.MILLISECONDS.toNanos(120), true,
+                "SQLTransientConnectionException: Connection is not available");
+
+        ActivitySqlCollector.SqlSummary summary = collector.summarize(125L);
+        assertTrue(summary.isAbnormal());
+        assertEquals(List.of("pool-wait", "sql-error"), summary.reasons());
+
+        ActivitySqlCollector.TraceContext ctx = new ActivitySqlCollector.TraceContext(
+                1700000000000L, 125L, true, "worker-1", null, "GET", "/test", "/test");
+        String traceJson = collector.buildTraceJson("app-1", ctx, summary, 0L);
+        assertTrue(traceJson.contains("\"connectionError\":\"SQLTransientConnectionException: Connection is not available\""));
     }
 
     @Test
