@@ -16,6 +16,7 @@
 package com.aspectran.aspectow.appmon.engine.exporter;
 
 import com.aspectran.aspectow.appmon.engine.relay.CommandOptions;
+import com.aspectran.utils.ObjectUtils;
 import com.aspectran.utils.lifecycle.AbstractLifeCycle;
 import org.jspecify.annotations.Nullable;
 
@@ -71,6 +72,15 @@ public abstract class AbstractExporter extends AbstractLifeCycle implements Expo
      */
     @Override
     public void readIfChanged(List<String> messages, CommandOptions commandOptions) {
+    }
+
+    @Override
+    public String getComponentName() {
+        if (isStarting()) {
+            return ObjectUtils.simpleIdentityToString(this) + " " + this;
+        } else {
+            return ObjectUtils.simpleIdentityToString(this);
+        }
     }
 
 }

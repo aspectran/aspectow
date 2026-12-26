@@ -144,11 +144,7 @@ public class MetricExporter extends AbstractExporter {
 
     @Override
     public String toString() {
-        if (isStopped()) {
-            return ToStringBuilder.toString(super.toString(), metricInfo);
-        } else {
-            return super.toString();
-        }
+        return ToStringBuilder.toString(metricInfo);
     }
 
 }

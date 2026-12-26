@@ -430,11 +430,7 @@ public class ChartDataExporter extends AbstractExporter implements EventCountRol
 
     @Override
     public String toString() {
-        if (isStopped()) {
-            return ToStringBuilder.toString(super.toString(), eventInfo);
-        } else {
-            return super.toString();
-        }
+        return ToStringBuilder.toString(eventInfo);
     }
 
 }
