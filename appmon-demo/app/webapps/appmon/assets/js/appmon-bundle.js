@@ -699,7 +699,7 @@ class WebsocketClient extends BaseClient {
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-12-16
+ * @last-modified 2026-12-26
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
@@ -6919,7 +6919,7 @@ class MetricsViewer {
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-19
+ * @last-modified 2026-12-27
  */
 class DashboardBuilder {
     constructor(options = {}) {
@@ -9494,109 +9494,6 @@ class DashboardBuilder {
         this.clearView();
     }
 
-    showEl(el, display = "") {
-        if (!el) return;
-        el.style.display = display;
-        if (!display) {
-            const computed = el.isConnected ? getComputedStyle(el).display : "";
-            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box") || el.classList.contains("sql-traces-box")))) {
-                el.style.display = "block";
-            }
-        }
-    }
-
-    hideEl(el) {
-        if (el) {
-            if (el.classList && el.classList.contains("sql-traces-box") && el.classList.contains("maximized")) {
-                this.setSqlTracesMaximized(el, false);
-            }
-            el.style.display = "none";
-        }
-    }
-
-    setSqlTracesMaximized(sqlTracesBox, maximized) {
-        if (!sqlTracesBox) return;
-        sqlTracesBox.classList.toggle("maximized", !!maximized);
-        if (maximized && sqlTracesBox.classList.contains("collapsed")) {
-            sqlTracesBox.classList.remove("collapsed");
-            const toggleBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
-            if (toggleBtn) {
-                toggleBtn.classList.remove("bi-chevron-down");
-                toggleBtn.classList.add("bi-chevron-up");
-            }
-        }
-        const expandBtn = sqlTracesBox.querySelector(".btn-expand-sql-traces");
-        if (expandBtn) {
-            expandBtn.classList.toggle("on", !!maximized);
-            expandBtn.classList.toggle("bi-arrows-fullscreen", !maximized);
-            expandBtn.classList.toggle("bi-fullscreen-exit", !!maximized);
-            expandBtn.setAttribute("title", maximized
-                ? (expandBtn.dataset.titleCompress || "Compress")
-                : (expandBtn.dataset.titleExpand || "Expand"));
-        }
-        const collapseBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
-        if (collapseBtn) {
-            collapseBtn.style.display = maximized ? "none" : "";
-        }
-        if (typeof document !== "undefined" && document.body && document.body.style) {
-            document.body.style.overflow = maximized ? "hidden" : "";
-        }
-    }
-
-    showAll(selector, root = document, display = "") {
-        const els = root.querySelectorAll(selector);
-        for (let i = 0; i < els.length; i++) {
-            this.showEl(els[i], display);
-        }
-    }
-
-    hideAll(selector, root = document) {
-        const els = root.querySelectorAll(selector);
-        for (let i = 0; i < els.length; i++) {
-            this.hideEl(els[i]);
-        }
-    }
-
-    removeAll(selector, root = document) {
-        const els = root.querySelectorAll(selector);
-        for (let i = 0; i < els.length; i++) {
-            els[i].remove();
-        }
-    }
-
-    setAttrs(el, attrs) {
-        if (!el || !attrs) return;
-        for (const key in attrs) {
-            const val = attrs[key];
-            if (val !== undefined && val !== null) {
-                el.setAttribute(key, String(val));
-            }
-        }
-    }
-
-    cloneTemplate(selector, root = document) {
-        const template = root.querySelector(selector);
-        if (!template) return null;
-        template.style.display = "none";
-        const clone = template.cloneNode(true);
-        clone.style.display = "none";
-        return clone;
-    }
-
-    insertAfter(newEl, refEl) {
-        if (newEl && refEl && refEl.parentNode) {
-            refEl.parentNode.insertBefore(newEl, refEl.nextSibling);
-        }
-        return newEl;
-    }
-
-    insertBefore(newEl, refEl) {
-        if (newEl && refEl && refEl.parentNode) {
-            refEl.parentNode.insertBefore(newEl, refEl);
-        }
-        return newEl;
-    }
-
     isAppSqlEnabled(appId) {
         const st = this.appStates[appId];
         if (st && st.sqlEnabled !== undefined) {
@@ -9898,6 +9795,109 @@ class DashboardBuilder {
                 }
             }
         }
+    }
+
+    setSqlTracesMaximized(sqlTracesBox, maximized) {
+        if (!sqlTracesBox) return;
+        sqlTracesBox.classList.toggle("maximized", !!maximized);
+        if (maximized && sqlTracesBox.classList.contains("collapsed")) {
+            sqlTracesBox.classList.remove("collapsed");
+            const toggleBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
+            if (toggleBtn) {
+                toggleBtn.classList.remove("bi-chevron-down");
+                toggleBtn.classList.add("bi-chevron-up");
+            }
+        }
+        const expandBtn = sqlTracesBox.querySelector(".btn-expand-sql-traces");
+        if (expandBtn) {
+            expandBtn.classList.toggle("on", !!maximized);
+            expandBtn.classList.toggle("bi-arrows-fullscreen", !maximized);
+            expandBtn.classList.toggle("bi-fullscreen-exit", !!maximized);
+            expandBtn.setAttribute("title", maximized
+                ? (expandBtn.dataset.titleCompress || "Compress")
+                : (expandBtn.dataset.titleExpand || "Expand"));
+        }
+        const collapseBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
+        if (collapseBtn) {
+            collapseBtn.style.display = maximized ? "none" : "";
+        }
+        if (typeof document !== "undefined" && document.body && document.body.style) {
+            document.body.style.overflow = maximized ? "hidden" : "";
+        }
+    }
+
+    showEl(el, display = "") {
+        if (!el) return;
+        el.style.display = display;
+        if (!display) {
+            const computed = el.isConnected ? getComputedStyle(el).display : "";
+            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box") || el.classList.contains("sql-traces-box")))) {
+                el.style.display = "block";
+            }
+        }
+    }
+
+    hideEl(el) {
+        if (el) {
+            if (el.classList && el.classList.contains("sql-traces-box") && el.classList.contains("maximized")) {
+                this.setSqlTracesMaximized(el, false);
+            }
+            el.style.display = "none";
+        }
+    }
+
+    showAll(selector, root = document, display = "") {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            this.showEl(els[i], display);
+        }
+    }
+
+    hideAll(selector, root = document) {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            this.hideEl(els[i]);
+        }
+    }
+
+    removeAll(selector, root = document) {
+        const els = root.querySelectorAll(selector);
+        for (let i = 0; i < els.length; i++) {
+            els[i].remove();
+        }
+    }
+
+    setAttrs(el, attrs) {
+        if (!el || !attrs) return;
+        for (const key in attrs) {
+            const val = attrs[key];
+            if (val !== undefined && val !== null) {
+                el.setAttribute(key, String(val));
+            }
+        }
+    }
+
+    cloneTemplate(selector, root = document) {
+        const template = root.querySelector(selector);
+        if (!template) return null;
+        template.style.display = "none";
+        const clone = template.cloneNode(true);
+        clone.style.display = "none";
+        return clone;
+    }
+
+    insertAfter(newEl, refEl) {
+        if (newEl && refEl && refEl.parentNode) {
+            refEl.parentNode.insertBefore(newEl, refEl.nextSibling);
+        }
+        return newEl;
+    }
+
+    insertBefore(newEl, refEl) {
+        if (newEl && refEl && refEl.parentNode) {
+            refEl.parentNode.insertBefore(newEl, refEl);
+        }
+        return newEl;
     }
 
     esc(val) {
