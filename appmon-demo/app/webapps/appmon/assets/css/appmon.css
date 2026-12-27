@@ -185,6 +185,9 @@
     white-space: nowrap;
     line-height: 1;
 }
+.metrics-bar .metric.metric-warn dl dd .value {
+    color: #c92a2a;
+}
 .metrics-bar .metric dl dd small,
 .metrics-bar .metric dl dd .unit {
     margin-left: 2px;
@@ -1361,7 +1364,7 @@
     align-items: center;
     background-color: #677278;
     color: #eee;
-    padding: 0 7px 0 10px;
+    padding: 0 8px;
     height: 29px;
     box-shadow: -20px 20px 20px -20px #42494e inset;
 }
@@ -1382,12 +1385,12 @@
 .console-box .status-bar a {
     display: inline-block;
     line-height: 29px;
-    margin-left: 12px;
     color: #fff;
+    padding: 0 6px;
     cursor: pointer;
 }
 .console-box .status-bar a:hover, .console-box .status-bar a:visited {
-    color: #d1b605;
+    color: #e1cf59;
 }
 .console-box .status-bar a.on {
     color: #ffeb00;
@@ -1495,10 +1498,6 @@
     box-shadow: none;
 }
 
-.metrics-bar .metric.metric-warn dl dd .value {
-    color: #c92a2a;
-}
-
 .sql-traces-box {
     background-color: #f8f9fa;
     border: 1px solid #c9d8e2;
@@ -1525,6 +1524,7 @@
     align-items: center;
     font-size: 0.8rem;
     font-weight: 600;
+    line-height: 1;
     color: #2c3e50;
 }
 .sql-traces-box .sql-trace-count {
@@ -1547,7 +1547,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 6px;
+    padding: 4px 6px;
     font-size: 0.74rem;
     font-weight: 600;
     line-height: 1;
@@ -1622,7 +1622,7 @@
 }
 .sql-traces-box .sql-traces-empty,
 .sql-traces-box .sql-traces-detail-empty {
-    padding: 16px 10px;
+    padding: 10px;
     text-align: center;
     font-size: 0.78rem;
     color: #64748b;
@@ -1667,8 +1667,7 @@
     font-size: 0.72rem;
     flex-shrink: 0;
 }
-.sql-traces-box .sql-trace-left .node-badge,
-.sql-traces-box .sql-trace-detail-meta .node-badge {
+.sql-traces-box .sql-trace-left .node-badge {
     padding: 0 5px;
     font-size: 0.68rem;
     border-radius: 3px;
@@ -1742,7 +1741,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 5px 8px;
+    padding: 4px 5px;
     background-color: #f1f6fa;
     border-bottom: 1px solid #dce6ee;
     font-size: 0.72rem;
@@ -1754,48 +1753,17 @@
     min-width: 0;
     line-height: 1.35;
 }
-.sql-traces-box .sql-detail-meta-row .sql-detail-label {
-    flex-shrink: 0;
-    min-width: 44px;
-}
-.sql-traces-box .sql-detail-meta-row .sql-detail-value {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-    overflow-wrap: anywhere;
-}
-.sql-traces-box .sql-trace-detail-summary-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    min-width: 0;
-}
-.sql-traces-box .sql-trace-detail-meta {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    min-width: 0;
-}
-.sql-traces-box .sql-detail-meta-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-}
 .sql-traces-box .sql-detail-label {
     color: #64748b;
     font-size: 0.68rem;
+    min-width: 44px;
+    flex-shrink: 0;
 }
 .sql-traces-box .sql-detail-value {
     color: #334155;
     font-family: var(--bs-font-monospace, monospace);
     font-size: 0.7rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
 }
 .sql-traces-box .sql-trace-detail-stats {
     display: flex;
@@ -1808,6 +1776,7 @@
 .sql-traces-box .sql-detail-stat {
     color: #475569;
     font-size: 0.7rem;
+    white-space: nowrap;
 }
 .sql-traces-box .sql-detail-stat.is-warn {
     color: #b45309;
@@ -1980,7 +1949,6 @@
     font-weight: 700;
     padding: 1px 4px;
     border-radius: 2px;
-    background-color: #e0f2fe;
     color: #0369a1;
     flex-shrink: 0;
 }

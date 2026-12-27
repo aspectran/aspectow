@@ -53,6 +53,9 @@
         background-color: #3d4b52;
         color: #ccc;
     }
+    .metrics-bar .metric.metric-warn dl dd .value {
+        color: #f87171;
+    }
     .node.metrics-bar {
         border-bottom: 1px solid #353b3e;
         box-shadow: none;
@@ -417,7 +420,7 @@
         background-color: #394a54;
     }
     .console-box .status-bar a {
-        color: #fff;
+        color: #94a3b8;
     }
     .console-box .status-bar a:hover {
         color: #d1b605;
@@ -467,10 +470,6 @@
     }
     .console-box.maximized .console:hover {
         box-shadow: none;
-    }
-
-    .metrics-bar .metric.metric-warn dl dd .value {
-        color: #f87171;
     }
 
     .sql-traces-box {
@@ -526,8 +525,7 @@
     .sql-traces-box .sql-trace-time {
         color: #94a3b8;
     }
-    .sql-traces-box .sql-trace-left .node-badge,
-    .sql-traces-box .sql-trace-detail-meta .node-badge {
+    .sql-traces-box .sql-trace-left .node-badge {
         background-color: #2e5469;
         color: #f1f5f9;
     }
@@ -641,7 +639,6 @@
         background-color: rgba(56, 189, 248, 0.12);
     }
     .sql-traces-box .sql-params-badge {
-        background-color: rgba(56, 189, 248, 0.22);
         color: #7dd3fc;
     }
     .sql-traces-box .sql-params-values {

@@ -1102,72 +1102,36 @@ class DashboardViewer {
 
         const frag = document.createDocumentFragment();
 
-        const req = t.request || {};
         const headerLines = [];
+        const addMetaRow = (label, value, title) => {
+            const row = document.createElement("div");
+            row.className = "sql-detail-meta-row";
+            const labelEl = document.createElement("span");
+            labelEl.className = "sql-detail-label";
+            labelEl.textContent = label;
+            const valEl = document.createElement("span");
+            valEl.className = "sql-detail-value";
+            valEl.textContent = value;
+            row.appendChild(labelEl);
+            row.appendChild(valEl);
+            row.title = title;
+            headerLines.push(row);
+            return row;
+        };
+
+        const req = t.request || {};
         if (req.name) {
             const reqText = [req.method, req.name].filter(Boolean).join(" ");
-            const reqRow = document.createElement("div");
-            reqRow.className = "sql-detail-meta-row";
-            const labelEl = document.createElement("span");
-            labelEl.className = "sql-detail-label";
-            labelEl.textContent = "request";
-            const valEl = document.createElement("span");
-            valEl.className = "sql-detail-value";
-            valEl.textContent = reqText;
-            reqRow.appendChild(labelEl);
-            reqRow.appendChild(valEl);
-            reqRow.title = "Request: " + reqText;
-            headerLines.push(reqRow);
-
+            addMetaRow("request", reqText, "Request: " + reqText);
             if (req.translet && req.translet !== req.name) {
-                const transletRow = document.createElement("div");
-                transletRow.className = "sql-detail-meta-row";
-                const tLabelEl = document.createElement("span");
-                tLabelEl.className = "sql-detail-label";
-                tLabelEl.textContent = "translet";
-                const tValEl = document.createElement("span");
-                tValEl.className = "sql-detail-value";
-                tValEl.textContent = req.translet;
-                transletRow.appendChild(tLabelEl);
-                transletRow.appendChild(tValEl);
-                transletRow.title = "Translet: " + req.translet;
-                headerLines.push(transletRow);
+                addMetaRow("translet", req.translet, "Translet: " + req.translet);
             }
         } else if (req.translet) {
-            const transletRow = document.createElement("div");
-            transletRow.className = "sql-detail-meta-row";
-            const tLabelEl = document.createElement("span");
-            tLabelEl.className = "sql-detail-label";
-            tLabelEl.textContent = "translet";
-            const tValEl = document.createElement("span");
-            tValEl.className = "sql-detail-value";
-            tValEl.textContent = req.translet;
-            transletRow.appendChild(tLabelEl);
-            transletRow.appendChild(tValEl);
-            transletRow.title = "Translet: " + req.translet;
-            headerLines.push(transletRow);
+            addMetaRow("translet", req.translet, "Translet: " + req.translet);
         }
 
-        const metaLeft = document.createElement("div");
-        metaLeft.className = "sql-trace-detail-meta";
-
-        if (t.thread) {
-            const threadEl = document.createElement("span");
-            threadEl.className = "sql-detail-meta-item";
-            const labelEl = document.createElement("span");
-            labelEl.className = "sql-detail-label";
-            labelEl.textContent = "thread";
-            const valEl = document.createElement("span");
-            valEl.className = "sql-detail-value";
-            valEl.textContent = t.thread;
-            threadEl.appendChild(labelEl);
-            threadEl.appendChild(valEl);
-            threadEl.title = "Thread: " + t.thread;
-            metaLeft.appendChild(threadEl);
-        }
-
-        const metaRight = document.createElement("div");
-        metaRight.className = "sql-trace-detail-stats";
+        const statsEl = document.createElement("div");
+        statsEl.className = "sql-trace-detail-stats";
 
         const typeCounts = [];
         if (sql.select > 0) typeCounts.push("SELECT " + sql.select);
@@ -1179,40 +1143,47 @@ class DashboardViewer {
             const item = document.createElement("span");
             item.className = "sql-detail-stat";
             item.textContent = typeCounts[i];
-            metaRight.appendChild(item);
+            statsEl.appendChild(item);
         }
 
         if (sql.maxMs !== undefined && sql.maxMs !== null) {
             const maxEl = document.createElement("span");
             maxEl.className = "sql-detail-stat";
             maxEl.textContent = "max " + sql.maxMs + "ms";
-            metaRight.appendChild(maxEl);
+            statsEl.appendChild(maxEl);
         }
         if (sql.slow > 0) {
             const slowEl = document.createElement("span");
             slowEl.className = "sql-detail-stat is-warn";
             slowEl.textContent = "slow " + sql.slow;
-            metaRight.appendChild(slowEl);
+            statsEl.appendChild(slowEl);
         }
         if (sql.failed > 0) {
             const failEl = document.createElement("span");
             failEl.className = "sql-detail-stat is-error";
             failEl.textContent = "failed " + sql.failed;
-            metaRight.appendChild(failEl);
+            statsEl.appendChild(failEl);
         }
 
-        if (headerLines.length > 0 || metaLeft.childNodes.length > 0 || metaRight.childNodes.length > 0) {
+        if (t.thread || statsEl.childNodes.length > 0) {
+            let metaRow;
+            if (t.thread) {
+                metaRow = addMetaRow("thread", t.thread, "Thread: " + t.thread);
+            } else {
+                metaRow = document.createElement("div");
+                metaRow.className = "sql-detail-meta-row";
+                headerLines.push(metaRow);
+            }
+            if (statsEl.childNodes.length > 0) {
+                metaRow.appendChild(statsEl);
+            }
+        }
+
+        if (headerLines.length > 0) {
             const headerEl = document.createElement("div");
             headerEl.className = "sql-trace-detail-header";
             for (let i = 0; i < headerLines.length; i++) {
                 headerEl.appendChild(headerLines[i]);
-            }
-            if (metaLeft.childNodes.length > 0 || metaRight.childNodes.length > 0) {
-                const summaryRow = document.createElement("div");
-                summaryRow.className = "sql-trace-detail-summary-row";
-                summaryRow.appendChild(metaLeft);
-                summaryRow.appendChild(metaRight);
-                headerEl.appendChild(summaryRow);
             }
             frag.appendChild(headerEl);
         }
