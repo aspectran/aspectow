@@ -328,6 +328,7 @@ final class ActivitySqlCollector implements SqlExecutionListener {
                     .put("error", ctx.error)
                     .put("thread", ctx.threadName)
                     .put("sessionId", ctx.sessionId)
+                    .put("username", ctx.username)
                     .put("reasons", reasons)
                     .object("sql")
                         .put("count", summary.count)
@@ -560,9 +561,24 @@ final class ActivitySqlCollector implements SqlExecutionListener {
             boolean error,
             String threadName,
             @Nullable String sessionId,
+            @Nullable String username,
             @Nullable String requestMethod,
             @Nullable String requestName,
             @Nullable String transletName) {
+
+        TraceContext(
+                long startTime,
+                long elapsedTime,
+                boolean error,
+                String threadName,
+                @Nullable String sessionId,
+                @Nullable String requestMethod,
+                @Nullable String requestName,
+                @Nullable String transletName) {
+            this(startTime, elapsedTime, error, threadName, sessionId, null,
+                    requestMethod, requestName, transletName);
+        }
+
     }
 
 }

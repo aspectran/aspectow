@@ -15,34 +15,47 @@
  */
 package com.aspectran.aspectow.appmon.common.support;
 
-import com.aspectran.core.component.session.Session;
+import com.aspectran.core.adapter.SessionAdapter;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Strategy interface for resolving a username from a session.
+ * Strategy interface for resolving a username from a {@link SessionAdapter}.
+ *
+ * <p>Implementations may be invoked both during request-scoped activity tracking
+ * (receiving the runtime's {@link SessionAdapter}, such as Tow, Netty, or Servlet
+ * {@code HttpSessionAdapter}) and from {@code SessionEventReader} (receiving a
+ * lightweight read-only {@link SessionAdapter} wrapping Aspectran's core
+ * {@code Session} or {@code SessionSnapshot}).</p>
+ *
+ * <p>Accordingly, implementations should use only standard read-only
+ * {@link SessionAdapter} methods (such as {@link SessionAdapter#getAttribute(String)},
+ * {@link SessionAdapter#getAttributeNameSet()}, and {@link SessionAdapter#getId()}),
+ * must not invoke mutating operations (which throw
+ * {@link UnsupportedOperationException} on read-only adapters), and must not rely on
+ * {@link SessionAdapter#getAdaptee()} returning a specific container session type.</p>
  *
  * <p>Created: 2026-08-16</p>
  */
 public interface SessionUserResolver {
 
     /**
-     * Resolves the username from the given session.
+     * Resolves the username from the given session adapter.
      * @param contextName the context name (e.g., "root", "jpetstore", "petclinic")
-     * @param session the session instance
+     * @param sessionAdapter the session adapter instance
      * @return the resolved username, or null if not authenticated
      */
     @Nullable
-    String resolveUsername(@NonNull String contextName, @NonNull Session session);
+    String resolveUsername(@NonNull String contextName, @NonNull SessionAdapter sessionAdapter);
 
     /**
-     * Resolves the username from the given session.
-     * @param session the session instance
+     * Resolves the username from the given session adapter.
+     * @param sessionAdapter the session adapter instance
      * @return the resolved username, or null if not authenticated
      */
     @Nullable
-    default String resolveUsername(@NonNull Session session) {
-        return resolveUsername("", session);
+    default String resolveUsername(@NonNull SessionAdapter sessionAdapter) {
+        return resolveUsername("", sessionAdapter);
     }
 
 }

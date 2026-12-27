@@ -21,6 +21,7 @@ import com.aspectran.aspectow.appmon.engine.config.ProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterManager;
 import com.aspectran.aspectow.appmon.engine.exporter.event.AbstractEventReader;
+import com.aspectran.aspectow.appmon.engine.exporter.event.SessionUserExtractor;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCount;
 import com.aspectran.aspectow.appmon.engine.relay.CommandOptions;
 import com.aspectran.core.component.UnavailableException;
@@ -55,6 +56,8 @@ public class ActivityEventReader extends AbstractEventReader {
 
     private IPCountryResolver ipCountryResolver;
 
+    private SessionUserExtractor userExtractor;
+
     private SqlProfilingConfig sqlProfilingConfig;
 
     private SqlTraceBuffer sqlTraceBuffer;
@@ -83,6 +86,11 @@ public class ActivityEventReader extends AbstractEventReader {
     @Nullable
     public IPCountryResolver getIpCountryResolver() {
         return ipCountryResolver;
+    }
+
+    @Nullable
+    public SessionUserExtractor getUserExtractor() {
+        return userExtractor;
     }
 
     @Nullable
@@ -208,6 +216,12 @@ public class ActivityEventReader extends AbstractEventReader {
         aspectId = getClass().getName() + ".ASPECT@" + hashCode() + "[" + getEventInfo().getTarget() + "]";
         if (getExporterManager().containsBean(IPCountryResolver.class)) {
             ipCountryResolver = getExporterManager().getBean(IPCountryResolver.class);
+        }
+        if (SessionUserExtractor.hasExplicitUserConfig(getEventInfo()) || getExporterManager().getUserExtractor() == null) {
+            userExtractor = SessionUserExtractor.create(
+                    getExporterManager(), getEventInfo(), getEventInfo().getTarget());
+        } else {
+            userExtractor = getExporterManager().getUserExtractor();
         }
         ProfilingConfig profilingConfig = getEventInfo().getProfilingConfig();
         if (profilingConfig != null && profilingConfig.hasSqlProfilingConfig()) {

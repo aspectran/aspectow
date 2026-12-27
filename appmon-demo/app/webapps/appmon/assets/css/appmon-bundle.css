@@ -1698,7 +1698,7 @@
     color: #9c4221;
 }
 .sql-traces-box .sql-reason-badge.reason-pool-wait {
-    background-color: #c6e2f5;
+    background-color: #d2edff;
     color: #075985;
 }
 .sql-traces-box .sql-reason-badge.reason-excessive-sql {
@@ -1710,8 +1710,8 @@
     color: #b91c1c;
 }
 .sql-traces-box .sql-reason-badge.reason-capture-all {
-    background-color: #c6e2f5;
-    color: #0369a1;
+    background-color: #d2edff;
+    color: #075985;
 }
 .sql-traces-box .sql-trace-right {
     display: flex;

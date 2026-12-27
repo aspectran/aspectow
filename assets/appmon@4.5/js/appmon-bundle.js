@@ -3818,6 +3818,9 @@ class DashboardViewer {
         } else if (req.translet) {
             addMetaRow("translet", req.translet, "Translet: " + req.translet);
         }
+        if (t.username) {
+            addMetaRow("user", t.username, "User: " + t.username);
+        }
 
         const statsEl = document.createElement("div");
         statsEl.className = "sql-trace-detail-stats";

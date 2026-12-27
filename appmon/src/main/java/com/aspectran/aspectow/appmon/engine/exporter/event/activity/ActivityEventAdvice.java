@@ -17,6 +17,7 @@ package com.aspectran.aspectow.appmon.engine.exporter.event.activity;
 
 import com.aspectran.aspectow.appmon.common.support.IPCountryResolver;
 import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
+import com.aspectran.aspectow.appmon.engine.exporter.event.SessionUserExtractor;
 import com.aspectran.aspectow.appmon.engine.exporter.event.sql.SqlTrace;
 import com.aspectran.core.activity.Activity;
 import com.aspectran.core.activity.Translet;
@@ -173,8 +174,9 @@ public class ActivityEventAdvice {
 
             boolean captureAll = activityEventReader.isCaptureAllSqlEnabled();
             if (sqlSummary != null && (sqlSummary.isAbnormal() || (captureAll && sqlSummary.hasActivity()))) {
+                String username = resolveUsername(activity, sessionId);
                 ActivitySqlCollector.TraceContext context = buildTraceContext(
-                        activity, elapsedTime, hasUnhandledError, threadName, sessionId);
+                        activity, elapsedTime, hasUnhandledError, threadName, sessionId, username);
                 activityEventReader.submitSqlTrace(sqlCollector, context, sqlSummary, captureAll);
             }
 
@@ -192,12 +194,25 @@ public class ActivityEventAdvice {
         }
     }
 
+    @Nullable
+    private String resolveUsername(@NonNull Activity activity, @Nullable String sessionId) {
+        if (sessionId == null || !activity.hasSessionAdapter()) {
+            return null;
+        }
+        SessionUserExtractor extractor = activityEventReader.getUserExtractor();
+        if (extractor == null) {
+            return null;
+        }
+        return extractor.extractUsername(activity.getSessionAdapter());
+    }
+
     private ActivitySqlCollector.@NonNull TraceContext buildTraceContext(
             @NonNull Activity activity,
             long elapsedTime,
             boolean hasUnhandledError,
             String threadName,
-            @Nullable String sessionId) {
+            @Nullable String sessionId,
+            @Nullable String username) {
         String requestMethod = null;
         String requestName = null;
         String transletName = null;
@@ -215,6 +230,7 @@ public class ActivityEventAdvice {
                 hasUnhandledError,
                 threadName,
                 sessionId,
+                username,
                 requestMethod,
                 requestName,
                 transletName

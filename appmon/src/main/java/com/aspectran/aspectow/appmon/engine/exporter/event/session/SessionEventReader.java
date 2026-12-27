@@ -21,6 +21,7 @@ import com.aspectran.aspectow.appmon.common.support.SessionUserResolver;
 import com.aspectran.aspectow.appmon.engine.config.EventInfo;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterManager;
 import com.aspectran.aspectow.appmon.engine.exporter.event.AbstractEventReader;
+import com.aspectran.aspectow.appmon.engine.exporter.event.SessionUserExtractor;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCount;
 import com.aspectran.core.component.session.Session;
 import com.aspectran.core.component.session.SessionListener;
@@ -29,10 +30,7 @@ import com.aspectran.core.component.session.SessionManagerProvider;
 import com.aspectran.core.component.session.SessionSnapshot;
 import com.aspectran.core.component.session.SessionStatistics;
 import com.aspectran.core.context.ActivityContext;
-import com.aspectran.utils.BeanUtils;
-import com.aspectran.utils.ClassUtils;
 import com.aspectran.utils.StringUtils;
-import com.aspectran.utils.apon.Parameters;
 import com.aspectran.utils.json.JsonBuilder;
 import com.aspectran.utils.json.JsonString;
 import com.aspectran.utils.lifecycle.LifeCycle;
@@ -77,13 +75,7 @@ public class SessionEventReader extends AbstractEventReader {
 
     private String contextName;
 
-    private SessionUserResolver userResolver;
-
-    private String usernameAttribute;
-
-    private String rootAttributeName;
-
-    private String nestedPropertyPath;
+    private SessionUserExtractor userExtractor;
 
     private LifeCycle serverLifeCycle;
 
@@ -161,41 +153,7 @@ public class SessionEventReader extends AbstractEventReader {
             setupSessionManager(server);
         }
 
-        if (getEventInfo().hasParameters()) {
-            Parameters params = getEventInfo().getParameters();
-            String userResolverParam = params.getString(PARAMETER_USER_RESOLVER);
-            if (StringUtils.hasText(userResolverParam)) {
-                if (getExporterManager().containsBean(userResolverParam)) {
-                    userResolver = getExporterManager().getBean(userResolverParam);
-                } else {
-                    Class<?> resolverType = ClassUtils.classForName(userResolverParam);
-                    userResolver = (SessionUserResolver)ClassUtils.createInstance(resolverType);
-                }
-            } else if (getExporterManager().containsBean(SessionUserResolver.class)) {
-                userResolver = getExporterManager().getBean(SessionUserResolver.class);
-            }
-
-            usernameAttribute = params.getString(PARAMETER_USERNAME_ATTRIBUTE);
-            if (StringUtils.hasText(usernameAttribute)) {
-                int dotIdx = usernameAttribute.indexOf('.');
-                if (dotIdx > 0) {
-                    rootAttributeName = usernameAttribute.substring(0, dotIdx);
-                    nestedPropertyPath = usernameAttribute.substring(dotIdx + 1);
-                } else {
-                    rootAttributeName = usernameAttribute;
-                    nestedPropertyPath = null;
-                }
-            } else {
-                rootAttributeName = USER_NAME;
-                nestedPropertyPath = null;
-            }
-        } else {
-            if (getExporterManager().containsBean(SessionUserResolver.class)) {
-                userResolver = getExporterManager().getBean(SessionUserResolver.class);
-            }
-            rootAttributeName = USER_NAME;
-            nestedPropertyPath = null;
-        }
+        userExtractor = SessionUserExtractor.create(getExporterManager(), getEventInfo(), contextName);
     }
 
     private void setupSessionManager(@NonNull SessionManagerProvider server) {
@@ -383,7 +341,7 @@ public class SessionEventReader extends AbstractEventReader {
     }
 
     void attributeAdded(Session session, String name) {
-        if ((rootAttributeName != null && rootAttributeName.equals(name)) || USER_NAME.equals(name)) {
+        if (userExtractor != null && userExtractor.isUsernameAttribute(name)) {
             if (resolveUsername(session) != null) {
                 sessionCreated(session);
             }
@@ -391,7 +349,7 @@ public class SessionEventReader extends AbstractEventReader {
     }
 
     void attributeUpdated(Session session, String name) {
-        if ((rootAttributeName != null && rootAttributeName.equals(name)) || USER_NAME.equals(name)) {
+        if (userExtractor != null && userExtractor.isUsernameAttribute(name)) {
             sessionCreated(session);
         }
     }
@@ -576,39 +534,7 @@ public class SessionEventReader extends AbstractEventReader {
 
     @Nullable
     private String resolveUsername(@NonNull Session session) {
-        if (userResolver != null) {
-            try {
-                String username = userResolver.resolveUsername(contextName, session);
-                if (StringUtils.hasLength(username)) {
-                    return username;
-                }
-            } catch (Exception e) {
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Failed to resolve username using userResolver for context {}", contextName, e);
-                }
-            }
-        }
-        if (StringUtils.hasText(usernameAttribute)) {
-            try {
-                Object rootObj = session.getAttribute(rootAttributeName);
-                if (rootObj != null) {
-                    if (nestedPropertyPath != null) {
-                        Object propVal = BeanUtils.getProperty(rootObj, nestedPropertyPath);
-                        if (propVal != null) {
-                            return propVal.toString();
-                        }
-                    } else {
-                        return rootObj.toString();
-                    }
-                }
-            } catch (Exception e) {
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Failed to resolve username attribute '{}' for context {}", usernameAttribute, contextName, e);
-                }
-            }
-        }
-        Object username = session.getAttribute(USER_NAME);
-        return (username != null ? username.toString() : null);
+        return (userExtractor != null ? userExtractor.extractUsername(session) : null);
     }
 
     @NonNull

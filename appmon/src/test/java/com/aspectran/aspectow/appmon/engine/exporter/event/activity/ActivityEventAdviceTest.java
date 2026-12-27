@@ -23,9 +23,13 @@ import com.aspectran.aspectow.appmon.engine.config.SqlProfilingConfig;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterManager;
 import com.aspectran.aspectow.appmon.engine.exporter.ExporterType;
 import com.aspectran.aspectow.appmon.engine.exporter.event.EventExporter;
+import com.aspectran.aspectow.appmon.engine.exporter.event.SessionUserExtractor;
+import com.aspectran.aspectow.appmon.engine.exporter.event.session.SessionEventReader;
 import com.aspectran.aspectow.appmon.engine.exporter.event.sql.SqlCommandType;
 import com.aspectran.aspectow.appmon.engine.exporter.event.sql.SqlTrace;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCount;
+import com.aspectran.utils.apon.Parameters;
+import com.aspectran.utils.apon.VariableParameters;
 import com.aspectran.core.activity.Activity;
 import com.aspectran.core.adapter.DefaultSessionAdapter;
 import com.aspectran.core.adapter.SessionAdapter;
@@ -262,6 +266,91 @@ class ActivityEventAdviceTest {
         assertEquals(2, replayed.size());
         assertTrue(replayed.get(0).startsWith("node1:jpetstore:event:activity:"));
         assertTrue(replayed.get(1).startsWith("node1:jpetstore:event/trace:activity:"));
+    }
+
+    @Test
+    void testSqlTraceIncludesNonIntrusiveUsernameWithoutCreatingStatelessSession() throws Exception {
+        List<String> broadcasted = new ArrayList<>();
+        ExporterManager exporterManager = new ExporterManager(ExporterType.EVENT, null, "jpetstore") {
+            @Override
+            public String getNodeId() {
+                return "node1";
+            }
+
+            @Override
+            public void broadcast(String message) {
+                broadcasted.add(message);
+            }
+
+            @Override
+            public boolean containsBean(Class<?> type) {
+                return false;
+            }
+        };
+
+        EventInfo sessionEventInfo = new EventInfo();
+        sessionEventInfo.setEventId("session");
+        sessionEventInfo.setTarget("tow.server/jpetstore");
+        Parameters sessionParams = new VariableParameters();
+        sessionParams.putValue(SessionEventReader.PARAMETER_USERNAME_ATTRIBUTE, "user.username");
+        sessionEventInfo.setParameters(sessionParams);
+        exporterManager.setUserExtractor(
+                SessionUserExtractor.create(exporterManager, sessionEventInfo, "jpetstore"));
+
+        EventInfo activityEventInfo = new EventInfo();
+        activityEventInfo.setEventId("activity");
+        activityEventInfo.setTarget("jpetstore");
+        SqlProfilingConfig sqlConfig = new SqlProfilingConfig();
+        sqlConfig.setEnabled(true);
+        sqlConfig.setSlowSqlMillis(20L);
+        ProfilingConfig profilingConfig = new ProfilingConfig();
+        profilingConfig.setSqlProfilingConfig(sqlConfig);
+        activityEventInfo.setProfilingConfig(profilingConfig);
+
+        ActivityEventReader reader = new ActivityEventReader(exporterManager, activityEventInfo, new EventCount());
+        reader.init();
+        EventExporter exporter = new EventExporter(exporterManager, activityEventInfo, reader);
+        exporterManager.addExporter(exporter);
+
+        // 1. Authenticated session includes extracted username on abnormal SQL trace
+        SessionAdapter authAdapter = new DefaultSessionAdapter(new SessionAgent(sessionManager));
+        authAdapter.setAttribute("user", new TestUser("j2ee"));
+        Activity authActivity = createMockActivity(authAdapter);
+
+        ActivityEventAdvice authAdvice = new ActivityEventAdvice(reader);
+        authAdvice.before(authActivity);
+        SqlTrace.recordSql(SqlCommandType.SELECT, "AccountMapper.getAccount",
+                "select * from account where userid = ?", TimeUnit.MILLISECONDS.toNanos(50), 1, false);
+        String activityJson = authAdvice.after(authActivity);
+        assertFalse(activityJson.contains("\"username\""));
+
+        assertEquals(1, broadcasted.size());
+        assertTrue(broadcasted.get(0).contains("\"username\":\"j2ee\""));
+
+        // 2. Stateless request emits trace without username and without creating session
+        SessionAdapter anonAdapter = new DefaultSessionAdapter(new SessionAgent(sessionManager));
+        Activity anonActivity = createMockActivity(anonAdapter);
+        ActivityEventAdvice anonAdvice = new ActivityEventAdvice(reader);
+        anonAdvice.before(anonActivity);
+        SqlTrace.recordSql(SqlCommandType.SELECT, "ProductMapper.list",
+                "select * from product", TimeUnit.MILLISECONDS.toNanos(50), 1, false);
+        anonAdvice.after(anonActivity);
+
+        assertFalse(anonAdapter.isValid());
+        assertEquals(2, broadcasted.size());
+        assertFalse(broadcasted.get(1).contains("\"username\""));
+    }
+
+    public static class TestUser {
+        private final String username;
+
+        TestUser(String username) {
+            this.username = username;
+        }
+
+        public String getUsername() {
+            return username;
+        }
     }
 
 }

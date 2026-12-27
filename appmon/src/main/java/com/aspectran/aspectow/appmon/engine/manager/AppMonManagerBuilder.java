@@ -28,6 +28,7 @@ import com.aspectran.aspectow.appmon.engine.exporter.event.ChartDataExporter;
 import com.aspectran.aspectow.appmon.engine.exporter.event.ChartDataExporterBuilder;
 import com.aspectran.aspectow.appmon.engine.exporter.event.EventExporter;
 import com.aspectran.aspectow.appmon.engine.exporter.event.EventExporterBuilder;
+import com.aspectran.aspectow.appmon.engine.exporter.event.SessionUserExtractor;
 import com.aspectran.aspectow.appmon.engine.exporter.event.session.SessionEventReader;
 import com.aspectran.aspectow.appmon.engine.exporter.log.LogExporter;
 import com.aspectran.aspectow.appmon.engine.exporter.log.LogExporterBuilder;
@@ -43,7 +44,9 @@ import com.aspectran.aspectow.node.manager.NodeManager;
 import com.aspectran.aspectow.node.manager.NodeRegistryListener;
 import com.aspectran.core.context.ActivityContext;
 import com.aspectran.utils.Assert;
+import com.aspectran.utils.StringUtils;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
@@ -169,6 +172,16 @@ public abstract class AppMonManagerBuilder {
             @NonNull List<EventInfo> eventInfoList) throws Exception {
         ExporterManager eventExporterManager = new ExporterManager(ExporterType.EVENT, appMonManager, appId);
         ExporterManager dataExporterManager = new ExporterManager(ExporterType.DATA, appMonManager, appId);
+        EventInfo sessionEventInfo = findSessionEventInfo(eventInfoList);
+        if (sessionEventInfo != null) {
+            String[] targetParts = StringUtils.divide(sessionEventInfo.getTarget(), "/");
+            String sessionContextName = (targetParts[1] != null ? targetParts[1] : appId);
+            eventExporterManager.setUserExtractor(
+                    SessionUserExtractor.create(eventExporterManager, sessionEventInfo, sessionContextName));
+        } else {
+            eventExporterManager.setUserExtractor(
+                    SessionUserExtractor.create(eventExporterManager, null, appId));
+        }
         for (EventInfo eventInfo : eventInfoList) {
             eventInfo.validateRequiredParameters();
 
@@ -193,6 +206,16 @@ public abstract class AppMonManagerBuilder {
         }
         appMonManager.getMessageRelayManager().addExporterManager(eventExporterManager);
         appMonManager.getMessageRelayManager().addExporterManager(dataExporterManager);
+    }
+
+    @Nullable
+    private static EventInfo findSessionEventInfo(@NonNull List<EventInfo> eventInfoList) {
+        for (EventInfo eventInfo : eventInfoList) {
+            if ("session".equals(eventInfo.getEventId())) {
+                return eventInfo;
+            }
+        }
+        return null;
     }
 
     private static void buildMetricExporters(

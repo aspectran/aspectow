@@ -16,6 +16,7 @@
 package com.aspectran.aspectow.appmon.engine.exporter;
 
 import com.aspectran.aspectow.appmon.engine.exporter.event.EventExporter;
+import com.aspectran.aspectow.appmon.engine.exporter.event.SessionUserExtractor;
 import com.aspectran.aspectow.appmon.engine.exporter.event.activity.ActivityEventReader;
 import com.aspectran.aspectow.appmon.engine.exporter.log.LogExporter;
 import com.aspectran.aspectow.appmon.engine.manager.AppMonManager;
@@ -24,6 +25,7 @@ import com.aspectran.core.activity.InstantAction;
 import com.aspectran.utils.scheduling.ScheduledExecutorScheduler;
 import com.aspectran.utils.scheduling.Scheduler;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,6 +50,8 @@ public class ExporterManager {
     private final AppMonManager appMonManager;
 
     private final String appId;
+
+    private SessionUserExtractor userExtractor;
 
     private Scheduler scheduler;
 
@@ -93,6 +97,23 @@ public class ExporterManager {
      */
     public String getAppId() {
         return appId;
+    }
+
+    /**
+     * Gets the shared session user extractor configured for this application.
+     * @return the session user extractor, or {@code null} if not configured
+     */
+    @Nullable
+    public SessionUserExtractor getUserExtractor() {
+        return userExtractor;
+    }
+
+    /**
+     * Sets the shared session user extractor configured for this application.
+     * @param userExtractor the session user extractor
+     */
+    public void setUserExtractor(@Nullable SessionUserExtractor userExtractor) {
+        this.userExtractor = userExtractor;
     }
 
     /**

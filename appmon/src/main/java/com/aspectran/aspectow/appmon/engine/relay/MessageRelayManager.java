@@ -744,8 +744,9 @@ public class MessageRelayManager {
         if (message.contains("::app:sqlParams:")) {
             return null;
         }
-        if (message.contains(":event/trace:") && message.contains("\"params\"")) {
-            return stripSqlTraceParams(message);
+        if (message.contains(":event/trace:")
+                && (message.contains("\"params\"") || message.contains("\"username\""))) {
+            return sanitizeSqlTraceForDemo(message);
         }
         return message;
     }
@@ -766,7 +767,7 @@ public class MessageRelayManager {
 
     @Nullable
     @SuppressWarnings("unchecked")
-    private String stripSqlTraceParams(@NonNull String message) {
+    private String sanitizeSqlTraceForDemo(@NonNull String message) {
         int jsonStart = message.indexOf('{');
         if (jsonStart == -1) {
             return null;
@@ -777,16 +778,18 @@ public class MessageRelayManager {
                 return null;
             }
             Map<String, Object> root = (Map<String, Object>) rawRoot;
+            root.remove("username");
             Object stmtsObj = root.get("statements");
             if (stmtsObj instanceof List<?> statements) {
                 for (Object item : statements) {
                     if (item instanceof Map<?, ?> rawStmt) {
                         Map<String, Object> stmt = (Map<String, Object>) rawStmt;
-                        stmt.remove("params");
-                        Object sqlObj = stmt.get("sql");
-                        if (sqlObj instanceof String sql) {
-                            stmt.put("sql", SqlTextNormalizer.normalize(
-                                    sql, SqlProfilingConfig.DEFAULT_MAX_SQL_LENGTH, true));
+                        if (stmt.remove("params") != null) {
+                            Object sqlObj = stmt.get("sql");
+                            if (sqlObj instanceof String sql) {
+                                stmt.put("sql", SqlTextNormalizer.normalize(
+                                        sql, SqlProfilingConfig.DEFAULT_MAX_SQL_LENGTH, true));
+                            }
                         }
                     }
                 }
@@ -798,7 +801,7 @@ public class MessageRelayManager {
                     .toString();
             return message.substring(0, jsonStart) + sanitizedJson;
         } catch (Exception e) {
-            logger.warn("Failed to strip SQL trace params for demo session; dropping trace", e);
+            logger.warn("Failed to sanitize SQL trace for demo session; dropping trace", e);
             return null;
         }
     }

@@ -277,26 +277,36 @@ class AppToggleControlTest {
         assertTrue(allExpiresAt instanceof Long && ((Long) allExpiresAt) > System.currentTimeMillis());
         assertTrue(paramsExpiresAt instanceof Long && ((Long) paramsExpiresAt) > System.currentTimeMillis());
 
-        String rawTrace = "{\"id\":\"t1\",\"reasons\":[\"capture-all\"]," +
+        String rawTrace = "{\"id\":\"t1\",\"username\":\"j2ee\",\"reasons\":[\"capture-all\"]," +
                 "\"statements\":[{\"sql\":\"SELECT * FROM OWNERS WHERE STATUS = 'OK' AND LAST_NAME = ?\"," +
                 "\"type\":\"select\",\"count\":1,\"params\":[[\"'secretUser'\"]]}]}";
         eventExporter.broadcast("trace", rawTrace);
 
-        String adminTrace = adminMessages.stream()
-                .filter(m -> m.contains(":event/trace:"))
-                .findFirst().orElse(null);
-        String demoTrace = demoMessages.stream()
-                .filter(m -> m.contains(":event/trace:"))
-                .findFirst().orElse(null);
+        String usernameOnlyTrace = "{\"id\":\"t2\",\"username\":\"alice\",\"reasons\":[\"slow-sql\"]," +
+                "\"statements\":[{\"sql\":\"SELECT * FROM PETS\",\"type\":\"select\",\"count\":1}]}";
+        eventExporter.broadcast("trace", usernameOnlyTrace);
 
-        assertNotNull(adminTrace);
-        assertTrue(adminTrace.contains("'secretUser'"));
-        assertTrue(adminTrace.contains("\"params\""));
+        List<String> adminTraces = adminMessages.stream()
+                .filter(m -> m.contains(":event/trace:"))
+                .toList();
+        List<String> demoTraces = demoMessages.stream()
+                .filter(m -> m.contains(":event/trace:"))
+                .toList();
 
-        assertNotNull(demoTrace);
-        assertFalse(demoTrace.contains("secretUser"));
-        assertFalse(demoTrace.contains("\"params\""));
-        assertTrue(demoTrace.contains("STATUS = '?'"));
+        assertEquals(2, adminTraces.size());
+        assertTrue(adminTraces.get(0).contains("'secretUser'"));
+        assertTrue(adminTraces.get(0).contains("\"params\""));
+        assertTrue(adminTraces.get(0).contains("\"username\":\"j2ee\""));
+        assertTrue(adminTraces.get(1).contains("\"username\":\"alice\""));
+
+        assertEquals(2, demoTraces.size());
+        assertFalse(demoTraces.get(0).contains("secretUser"));
+        assertFalse(demoTraces.get(0).contains("\"params\""));
+        assertFalse(demoTraces.get(0).contains("\"username\""));
+        assertFalse(demoTraces.get(0).contains("j2ee"));
+        assertTrue(demoTraces.get(0).contains("STATUS = '?'"));
+        assertFalse(demoTraces.get(1).contains("\"username\""));
+        assertFalse(demoTraces.get(1).contains("alice"));
         assertFalse(demoMessages.stream().anyMatch(m -> m.contains("::app:sqlParams:")));
 
         // Disabling SQL profiling automatically clears capture-all and params modes
