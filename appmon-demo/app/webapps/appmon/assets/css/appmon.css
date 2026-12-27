@@ -1499,7 +1499,7 @@
 }
 
 .sql-traces-box {
-    background-color: #f8f9fa;
+    background-color: #f8fbfd;
     border: 1px solid #c9d8e2;
     overflow: hidden;
 }
@@ -1635,11 +1635,8 @@
     border-left-color: #a9b7b6;
 }
 .sql-traces-box .sql-trace-item.selected {
-    background-color: #dfeaf3;
+    background-color: #e6f7ec;
     border-left-color: #2b7a78;
-}
-.sql-traces-box .sql-trace-item:last-child {
-    border-bottom: none;
 }
 .sql-traces-box .sql-trace-summary {
     display: flex;
@@ -1685,7 +1682,7 @@
 .sql-traces-box .sql-reason-badge {
     font-size: 0.65rem;
     font-weight: 700;
-    padding: 1px 5px;
+    padding: 1px 4px;
     border-radius: 3px;
     background-color: #e2e8f0;
     color: #334155;
@@ -1701,7 +1698,7 @@
     color: #9c4221;
 }
 .sql-traces-box .sql-reason-badge.reason-pool-wait {
-    background-color: #e0f2fe;
+    background-color: #c6e2f5;
     color: #075985;
 }
 .sql-traces-box .sql-reason-badge.reason-excessive-sql {
@@ -1713,7 +1710,7 @@
     color: #b91c1c;
 }
 .sql-traces-box .sql-reason-badge.reason-capture-all {
-    background-color: #e0f2fe;
+    background-color: #c6e2f5;
     color: #0369a1;
 }
 .sql-traces-box .sql-trace-right {
@@ -1742,7 +1739,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 4px 5px;
-    background-color: #f1f6fa;
+    background-color: #ebf1f6;
     border-bottom: 1px solid #dce6ee;
     font-size: 0.72rem;
 }
@@ -1824,9 +1821,6 @@
 }
 .sql-traces-box .sql-statements-table tr.sql-detail-row td {
     padding: 1px 5px 5px 5px;
-}
-.sql-traces-box .sql-statements-table tr:last-child td {
-    border-bottom: none;
 }
 .sql-traces-box .sql-statements-table tr.has-error td {
     background-color: rgba(239, 68, 68, 0.06);
