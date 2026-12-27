@@ -17,31 +17,45 @@ package com.aspectran.aspectow.console.common.service;
 
 import com.aspectran.aspectow.console.common.db.mapper.SystemSettingMapper;
 import com.aspectran.aspectow.console.common.model.SystemSetting;
-import com.aspectran.core.activity.InstantActivitySupport;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Component;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionDefinition;
 import com.aspectran.utils.StringUtils;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Implementation of {@link SystemSettingService}.
- * Extends {@link InstantActivitySupport} so settings can be safely accessed from both
- * web request activities and background monitoring threads.
+ * Uses {@link SqlSessionTransactionTemplate} so settings can be safely accessed
+ * within lightweight transaction boundaries from both web request activities and
+ * background monitoring threads.
  *
  * <p>Created: 2026-12-12</p>
  */
 @Component
-public class SystemSettingServiceImpl extends InstantActivitySupport implements SystemSettingService {
+public class SystemSettingServiceImpl implements SystemSettingService {
 
     private final SystemSettingMapper systemSettingMapper;
 
-    @Autowired
-    public SystemSettingServiceImpl(SystemSettingMapper systemSettingMapper) {
+    @Nullable
+    private final SqlSessionTransactionTemplate txTemplate;
+
+    public SystemSettingServiceImpl(@NonNull SystemSettingMapper systemSettingMapper) {
+        this(systemSettingMapper, null);
+    }
+
+    @Autowired(required = false)
+    public SystemSettingServiceImpl(@NonNull SystemSettingMapper systemSettingMapper,
+                                    @Nullable SqlSessionTransactionTemplate txTemplate) {
         this.systemSettingMapper = Objects.requireNonNull(systemSettingMapper, "systemSettingMapper must not be null");
+        this.txTemplate = txTemplate;
     }
 
     @Override
@@ -49,7 +63,7 @@ public class SystemSettingServiceImpl extends InstantActivitySupport implements 
         if (!StringUtils.hasText(key)) {
             return null;
         }
-        return executeInActivity(() -> systemSettingMapper.getSetting(key));
+        return executeRead(() -> systemSettingMapper.getSetting(key));
     }
 
     @Override
@@ -95,7 +109,7 @@ public class SystemSettingServiceImpl extends InstantActivitySupport implements 
 
     @Override
     public List<SystemSetting> getAllSettings() {
-        return executeInActivity(systemSettingMapper::getAllSettings);
+        return executeRead(systemSettingMapper::getAllSettings);
     }
 
     @Override
@@ -103,7 +117,7 @@ public class SystemSettingServiceImpl extends InstantActivitySupport implements 
         if (!StringUtils.hasText(prefix)) {
             return Collections.emptyList();
         }
-        return executeInActivity(() -> systemSettingMapper.getSettingsByPrefix(prefix));
+        return executeRead(() -> systemSettingMapper.getSettingsByPrefix(prefix));
     }
 
     @Override
@@ -116,7 +130,7 @@ public class SystemSettingServiceImpl extends InstantActivitySupport implements 
         if (!StringUtils.hasText(key)) {
             throw new IllegalArgumentException("Setting key must not be empty");
         }
-        executeInActivity(() -> {
+        executeWrite(() -> {
             SystemSetting existing = systemSettingMapper.getSetting(key);
             Instant now = Instant.now();
             if (existing == null) {
@@ -135,7 +149,6 @@ public class SystemSettingServiceImpl extends InstantActivitySupport implements 
                 existing.setUpdatedAt(now);
                 systemSettingMapper.updateSetting(existing);
             }
-            return null;
         });
     }
 
@@ -144,10 +157,23 @@ public class SystemSettingServiceImpl extends InstantActivitySupport implements 
         if (!StringUtils.hasText(key)) {
             return;
         }
-        executeInActivity(() -> {
-            systemSettingMapper.deleteSetting(key);
-            return null;
-        });
+        executeWrite(() -> systemSettingMapper.deleteSetting(key));
+    }
+
+    @Nullable
+    private <T> T executeRead(@NonNull Supplier<T> action) {
+        if (txTemplate != null) {
+            return txTemplate.execute(TransactionDefinition.readOnly(), status -> action.get());
+        }
+        return action.get();
+    }
+
+    private void executeWrite(@NonNull Runnable action) {
+        if (txTemplate != null) {
+            txTemplate.executeWithoutResult(status -> action.run());
+            return;
+        }
+        action.run();
     }
 
 }

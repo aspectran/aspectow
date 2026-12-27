@@ -33,24 +33,13 @@ public class ConsoleSqlMapperProvider implements SqlMapperProvider {
 
     private final SqlSession consoleSqlSession;
 
-    private final SqlSession consoleBatchSqlSession;
-
-    private final SqlSession consoleReuseSqlSession;
-
     /**
      * Constructs a new ConsoleSqlMapperProvider.
      * @param consoleSqlSession the console simple SQL session
-     * @param consoleBatchSqlSession the console batch SQL session
-     * @param consoleReuseSqlSession the console reuse SQL session
      */
     @Autowired
-    public ConsoleSqlMapperProvider(
-            ConsoleSqlSession consoleSqlSession,
-            ConsoleBatchSqlSession consoleBatchSqlSession,
-            ConsoleReuseSqlSession consoleReuseSqlSession) {
+    public ConsoleSqlMapperProvider(ConsoleSqlSession consoleSqlSession) {
         this.consoleSqlSession = consoleSqlSession;
-        this.consoleBatchSqlSession = consoleBatchSqlSession;
-        this.consoleReuseSqlSession = consoleReuseSqlSession;
     }
 
     /**
@@ -60,24 +49,6 @@ public class ConsoleSqlMapperProvider implements SqlMapperProvider {
     @Override
     public SqlSession getSimpleSqlSession() {
         return consoleSqlSession;
-    }
-
-    /**
-     * Returns the batch SQL session agent.
-     * @return the batch SQL session
-     */
-    @Override
-    public SqlSession getBatchSqlSession() {
-        return consoleBatchSqlSession;
-    }
-
-    /**
-     * Returns the reuse SQL session agent.
-     * @return the reuse SQL session
-     */
-    @Override
-    public SqlSession getReuseSqlSession() {
-        return consoleReuseSqlSession;
     }
 
 }

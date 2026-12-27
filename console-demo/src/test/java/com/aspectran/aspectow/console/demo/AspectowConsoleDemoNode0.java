@@ -56,7 +56,7 @@ public class AspectowConsoleDemoNode0 {
             System.setProperty("netty.context.console.session.cookieName", "JSESSIONID_8082");
             System.setProperty("aspectow.console.config.db.h2.path_explicit", "~/aspectow-console-demo");
             System.setProperty("aspectran.profiles.active", "dev,gateway,console.custom-ui");
-            System.setProperty("aspectran.profiles.base.console", "dev,h2,console.custom-ui");
+            System.setProperty("aspectran.profiles.base.console", "dev,h2,console.custom-ui,console.sql-profiling");
 
             JLineAspectranShell.main(new String[] { baseDir.getCanonicalPath(), "config/aspectran-config.apon" });
         } catch (IOException e) {

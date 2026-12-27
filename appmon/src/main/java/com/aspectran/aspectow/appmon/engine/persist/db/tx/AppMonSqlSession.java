@@ -21,8 +21,8 @@ import com.aspectran.core.component.bean.annotation.Profile;
 import com.aspectran.mybatis.DefaultSqlSessionAgent;
 
 /**
- * A {@link AppMonSqlSession} for handling simple, auto-committing database sessions.
- * This agent is advised by {@link AppMonTxAspect} to manage transactions.
+ * An {@link AppMonSqlSession} for handling simple database sessions.
+ * This agent is advised by the {@code appmonTxAspect} transaction aspect.
  *
  * <p>Created: 2025. 2. 15.</p>
  */

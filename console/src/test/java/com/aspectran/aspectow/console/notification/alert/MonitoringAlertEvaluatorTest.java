@@ -24,7 +24,6 @@ import com.aspectran.aspectow.console.common.model.UserNotificationSetting;
 import com.aspectran.aspectow.console.common.service.SystemSettingServiceImpl;
 import com.aspectran.aspectow.console.notification.NotificationActivity;
 import com.aspectran.aspectow.console.notification.NotificationService;
-import com.aspectran.core.activity.InstantAction;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.adapter.SessionAdapter;
 import com.aspectran.web.activity.response.RestResponse;
@@ -67,14 +66,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MonitoringAlertEvaluatorTest {
 
     private InMemorySystemSettingStore store;
-    private TestableSystemSettingService settingService;
+    private SystemSettingServiceImpl settingService;
     private RecordingNotificationService notificationService;
     private MonitoringAlertEvaluator evaluator;
 
     @BeforeEach
     void setUp() {
         store = new InMemorySystemSettingStore();
-        settingService = new TestableSystemSettingService(store.createMapperProxy());
+        settingService = new SystemSettingServiceImpl(store.createMapperProxy());
         notificationService = new RecordingNotificationService();
         evaluator = new MonitoringAlertEvaluator(notificationService, settingService, null);
     }
@@ -307,22 +306,6 @@ class MonitoringAlertEvaluatorTest {
                     }
                     return null;
                 });
-    }
-
-    private static class TestableSystemSettingService extends SystemSettingServiceImpl {
-
-        TestableSystemSettingService(SystemSettingMapper mapper) {
-            super(mapper);
-        }
-
-        @Override
-        protected <V> V executeInActivity(InstantAction<V> instantAction) {
-            try {
-                return instantAction.execute();
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
     }
 
     private static class InMemorySystemSettingStore {

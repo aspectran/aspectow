@@ -49,8 +49,7 @@ class WebPushDispatcher {
 
     private final NotificationMapper notificationMapper;
     private final WebPushManager webPushManager;
-    @Nullable
-    private final SqlSessionTransactionTemplate txTemplate;
+    private final @Nullable SqlSessionTransactionTemplate txTemplate;
     private final ActivityExecutor fallbackExecutor;
     private final ExecutorService executor;
 

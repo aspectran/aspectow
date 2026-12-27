@@ -55,18 +55,52 @@
         </properties>
     </bean>
 
+    <append resource="com/aspectran/aspectow/console/config/rules/db-datasource.xml" profile="!console.sql-profiling"/>
+    <append resource="com/aspectran/aspectow/console/config/rules/db-datasource-tracing.xml" profile="console.sql-profiling"/>
+
     <bean id="consoleSqlSessionFactory" class="com.aspectran.mybatis.SqlSessionFactoryBean" lazyDestroy="true">
         <description>
             FactoryBean that creates a MyBatis SqlSessionFactory using default MyBatis Configuration.
         </description>
-        <properties>
-            <item name="configLocation" value="classpath:com/aspectran/aspectow/console/config/db/mybatis-config.xml"/>
-            <item name="environmentId" value="default"/>
-            <item name="variables" type="properties">
-                <entry name="driver">#{consoleDBProperties^driver}</entry>
-                <entry name="url">#{consoleDBProperties^url}</entry>
-                <entry name="username">#{consoleDBProperties^username}</entry>
-                <entry name="password">#{consoleDBProperties^password}</entry>
+        <property name="dataSource">#{consoleDataSource}</property>
+        <property name="environmentId">default</property>
+        <property name="configuration">
+            <bean class="org.apache.ibatis.session.Configuration">
+                <!--
+                    In a multi-node cluster environment sharing a database, caching must be disabled:
+                    1) cacheEnabled=false: Disables global secondary (L2) cache to prevent cross-node cache inconsistencies.
+                    2) localCacheScope=STATEMENT: Disables session-level (L1) caching so every query executes directly
+                       against the database, ensuring immediately visible updates written by other cluster nodes.
+                -->
+                <property name="cacheEnabled" valueType="boolean">false</property>
+                <property name="localCacheScope">#{class:org.apache.ibatis.session.LocalCacheScope^STATEMENT}</property>
+                <property name="lazyLoadingEnabled" valueType="boolean">false</property>
+                <property name="useColumnLabel" valueType="boolean">true</property>
+                <property name="useGeneratedKeys" valueType="boolean">false</property>
+                <property name="defaultExecutorType">#{class:org.apache.ibatis.session.ExecutorType^SIMPLE}</property>
+                <property name="defaultStatementTimeout" valueType="int">25000</property>
+                <property name="mapUnderscoreToCamelCase" valueType="boolean">true</property>
+                <property name="jdbcTypeForNull">#{class:org.apache.ibatis.type.JdbcType^VARCHAR}</property>
+            </bean>
+        </property>
+        <property name="databaseIdProvider">
+            <bean class="org.apache.ibatis.mapping.VendorDatabaseIdProvider">
+                <property name="properties" type="properties">
+                    <entry name="H2" value="h2"/>
+                    <entry name="MariaDB" value="mysql"/>
+                    <entry name="MySQL" value="mysql"/>
+                    <entry name="PostgreSQL" value="postgresql"/>
+                    <entry name="Oracle" value="oracle"/>
+                </property>
+            </bean>
+        </property>
+        <property name="mapperLocations" type="array">
+            <value>classpath:com/aspectran/aspectow/appmon/config/db/mapper/EventCountMapper.xml</value>
+            <value>classpath:com/aspectran/aspectow/console/config/db/mapper/*.xml</value>
+        </property>
+        <properties profile="console.sql-profiling">
+            <item name="plugins" type="array">
+                <bean class="com.aspectran.aspectow.appmon.engine.support.mybatis.AppMonMyBatisInterceptor"/>
             </item>
         </properties>
     </bean>

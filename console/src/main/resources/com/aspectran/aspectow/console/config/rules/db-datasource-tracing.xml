@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE aspectran PUBLIC "-//ASPECTRAN//DTD Aspectran 9.0//EN"
+        "https://aspectran.com/dtd/aspectran-9.dtd">
+<aspectran>
+
+    <bean id="consoleTargetDataSource" class="org.apache.ibatis.datasource.pooled.PooledDataSource"
+          destroyMethod="forceCloseAll" lazyDestroy="true">
+        <property name="driver">#{consoleDBProperties^driver}</property>
+        <property name="url">#{consoleDBProperties^url}</property>
+        <property name="username">#{consoleDBProperties^username}</property>
+        <property name="password">#{consoleDBProperties^password}</property>
+        <property name="poolPingEnabled" valueType="boolean">true</property>
+        <property name="poolPingQuery">select 1</property>
+        <property name="poolPingConnectionsNotUsedFor" valueType="int">1000</property>
+    </bean>
+
+    <bean id="consoleDataSource" class="com.aspectran.aspectow.appmon.engine.support.jdbc.TracingDataSource"
+          lazyDestroy="true">
+        <argument>#{consoleTargetDataSource}</argument>
+        <property name="statisticsEnabled" valueType="boolean">true</property>
+        <property name="statisticsName">console</property>
+        <property name="slowThresholdMillis" valueType="long">200</property>
+    </bean>
+
+</aspectran>

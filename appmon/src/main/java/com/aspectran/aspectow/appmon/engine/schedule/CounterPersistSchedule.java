@@ -21,6 +21,7 @@ import com.aspectran.aspectow.appmon.engine.persist.counter.EventCount;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCountVO;
 import com.aspectran.aspectow.appmon.engine.persist.counter.EventCounter;
 import com.aspectran.aspectow.appmon.engine.persist.db.mapper.EventCountMapper;
+import com.aspectran.core.activity.InstantAction;
 import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Bean;
 import com.aspectran.core.component.bean.annotation.Component;
@@ -31,7 +32,10 @@ import com.aspectran.core.component.bean.annotation.Job;
 import com.aspectran.core.component.bean.annotation.Request;
 import com.aspectran.core.component.bean.annotation.Schedule;
 import com.aspectran.core.context.rule.ScheduleRule;
+import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
+import com.aspectran.mybatis.tx.TransactionDefinition;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -75,13 +79,24 @@ public class CounterPersistSchedule {
 
     private final EventCountMapper dao;
 
-    @Autowired
+    @Nullable
+    private final SqlSessionTransactionTemplate txTemplate;
+
     public CounterPersistSchedule(@NonNull AppMonManager appMonManager, EventCountMapper dao) {
+        this(appMonManager, dao, null);
+    }
+
+    @Autowired(required = false)
+    public CounterPersistSchedule(
+            @NonNull AppMonManager appMonManager,
+            EventCountMapper dao,
+            @Nullable SqlSessionTransactionTemplate txTemplate) {
         this.appMonManager = appMonManager;
         this.nodeId = appMonManager.getNodeId();
         this.groupId = appMonManager.getGroupId();
         this.counterPersist = appMonManager.getPersistManager().getCounterPersist();
         this.dao = dao;
+        this.txTemplate = txTemplate;
     }
 
     /**
@@ -90,18 +105,8 @@ public class CounterPersistSchedule {
      */
     @Initialize
     public void initialize() throws Exception {
-        appMonManager.executeInActivity(() -> {
-            for (EventCounter eventCounter : counterPersist.getEventCounterList()) {
-                EventCountVO vo = dao.getLastEventCount(
-                        nodeId, eventCounter.getAppId(), eventCounter.getEventId());
-                if (vo != null) {
-                    eventCounter.reset(vo.getDatetime(), vo.getTotal(), vo.getDelta(), vo.getAux());
-                } else {
-                    LocalDateTime datetime = getDatetime(false);
-                    eventCounter.reset(datetime, 0L, 0L, 0L);
-                }
-                eventCounter.initialize();
-            }
+        executeTransaction(TransactionDefinition.readOnly(), () -> {
+            loadLastEventCounts();
             return null;
         });
 
@@ -123,7 +128,7 @@ public class CounterPersistSchedule {
     @Destroy
     public void destroy() {
         try {
-            appMonManager.executeInActivity(() -> {
+            executeTransaction(TransactionDefinition.defaults(), () -> {
                 rollupAndSave(false);
                 return null;
             });
@@ -137,7 +142,33 @@ public class CounterPersistSchedule {
      */
     @Request("appmon/persist/counter/rollup.job")
     public void rollup() {
-        rollupAndSave(true);
+        if (txTemplate != null) {
+            txTemplate.executeWithoutResult(status -> rollupAndSave(true));
+        } else {
+            rollupAndSave(true);
+        }
+    }
+
+    private void executeTransaction(@NonNull TransactionDefinition definition, @NonNull InstantAction<Void> action) {
+        if (txTemplate != null) {
+            txTemplate.execute(definition, status -> action.execute());
+        } else {
+            appMonManager.executeInActivity(action);
+        }
+    }
+
+    private void loadLastEventCounts() throws Exception {
+        for (EventCounter eventCounter : counterPersist.getEventCounterList()) {
+            EventCountVO vo = dao.getLastEventCount(
+                    nodeId, eventCounter.getAppId(), eventCounter.getEventId());
+            if (vo != null) {
+                eventCounter.reset(vo.getDatetime(), vo.getTotal(), vo.getDelta(), vo.getAux());
+            } else {
+                LocalDateTime datetime = getDatetime(false);
+                eventCounter.reset(datetime, 0L, 0L, 0L);
+            }
+            eventCounter.initialize();
+        }
     }
 
     private void rollupAndSave(boolean scheduled) {

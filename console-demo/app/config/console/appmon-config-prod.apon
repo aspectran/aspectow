@@ -12,15 +12,36 @@ app: {
     event: {
         id: activity
         target: console
-        parameters: {
+        pointcut: {
             +: /**
             -: /nodes/**/ping        # Ignore ping requests
             -: /nodes/**/polling/**  # Ignore polling requests
+        }
+        profiling: {
+            sql: {
+                slowActivityMillis: 500
+                slowSqlMillis: 200
+                poolWaitWarnMillis: 100
+                sqlCountThreshold: 30
+                repeatThreshold: 5
+                enabled: true
+            }
         }
     }
     event: {
         id: session
         target: netty.server/console
+    }
+    metric: {
+        id: console-sql
+        title: Console SQL
+        description: Shows SQL execution rate, latency and slow queries
+        reader: com.aspectran.aspectow.appmon.engine.exporter.metric.jdbc.SqlStatisticsMetricReader
+        parameters: {
+            statistics: console
+        }
+        sampleInterval: 1000
+        exportInterval: 1000
     }
     log: {
         id: app
@@ -41,7 +62,7 @@ app: {
     event: {
         id: activity
         target: root
-        parameters: {
+        pointcut: {
             +: /**
             -: /nodes/**/ping        # Ignore ping requests
             -: /nodes/**/polling/**  # Ignore polling requests

@@ -54,7 +54,7 @@ public class AspectowConsoleDemoUndertowNode2 {
             System.setProperty("tow.context.console.session.cookieName", "JSESSIONID_8092");
             System.setProperty("aspectow.console.config.db.h2.path_explicit", "~/aspectow-console-demo");
             System.setProperty("aspectran.profiles.active", "dev,gateway,undertow");
-            System.setProperty("aspectran.profiles.base.console", "dev,h2,undertow");
+            System.setProperty("aspectran.profiles.base.console", "dev,h2,console.sql-profiling,undertow");
 
             JLineAspectranShell.main(new String[] { baseDir.getCanonicalPath(), "config/aspectran-config.apon" });
         } catch (IOException e) {

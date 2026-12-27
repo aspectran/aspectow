@@ -24,7 +24,7 @@ if [ "$SERVER_ENGINE" = "undertow" ]; then
   PROC_NAME="${PROC_NAME}-undertow"
   SERVER_OPTS="
 -Daspectran.profiles.active=dev,gateway,console.custom-ui,undertow
--Daspectran.profiles.base.console=dev,h2,console.custom-ui,undertow
+-Daspectran.profiles.base.console=dev,h2,console.custom-ui,console.sql-profiling,undertow
 -Dtow.server.listener.http.port=$PORT
 -Dtow.context.root.session.cookieName=JSESSIONID_$PORT
 -Dtow.context.console.session.cookieName=JSESSIONID_$PORT
@@ -32,7 +32,7 @@ if [ "$SERVER_ENGINE" = "undertow" ]; then
 else
   SERVER_OPTS="
 -Daspectran.profiles.active=dev,gateway,console.custom-ui
--Daspectran.profiles.base.console=dev,h2,console.custom-ui
+-Daspectran.profiles.base.console=dev,h2,console.custom-ui,console.sql-profiling
 -Dnetty.server.listener.http.port=$PORT
 -Dnetty.context.root.session.cookieName=JSESSIONID_$PORT
 -Dnetty.context.console.session.cookieName=JSESSIONID_$PORT
