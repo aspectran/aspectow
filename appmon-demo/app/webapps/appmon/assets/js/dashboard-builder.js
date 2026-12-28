@@ -1465,40 +1465,11 @@ class DashboardBuilder {
 
         onAll(".console-box .expand-switch", "click", (e) => {
             const btn = e.currentTarget;
-            const icon = btn.querySelector(".icon");
             const consoleBox = btn.closest(".console-box");
             if (!consoleBox) return;
 
             const isMaximized = consoleBox.classList.contains("maximized");
-            const newMaximizedState = !isMaximized;
-
-            consoleBox.classList.toggle("maximized", newMaximizedState);
-            btn.classList.toggle("on", newMaximizedState);
-
-            const wideSwitch = consoleBox.querySelector(".wide-switch");
-            if (newMaximizedState) {
-                btn.setAttribute("title", btn.dataset.titleCompress || "");
-                if (icon) {
-                    if (icon.dataset.iconExpand) icon.classList.remove(icon.dataset.iconExpand);
-                    if (icon.dataset.iconCompress) icon.classList.add(icon.dataset.iconCompress);
-                }
-                if (wideSwitch) {
-                    wideSwitch.classList.remove("d-lg-inline-block");
-                    wideSwitch.style.display = "none";
-                }
-                document.body.style.overflow = "hidden";
-            } else {
-                btn.setAttribute("title", btn.dataset.titleExpand || "");
-                if (icon) {
-                    if (icon.dataset.iconCompress) icon.classList.remove(icon.dataset.iconCompress);
-                    if (icon.dataset.iconExpand) icon.classList.add(icon.dataset.iconExpand);
-                }
-                if (wideSwitch) {
-                    wideSwitch.classList.add("d-lg-inline-block");
-                    wideSwitch.style.display = "";
-                }
-                document.body.style.overflow = "";
-            }
+            this.setConsoleMaximized(consoleBox, !isMaximized);
         });
 
         onAll(".console-box .clear-screen", "click", (e) => {
@@ -1939,6 +1910,10 @@ class DashboardBuilder {
         const maximizedSqlBoxes = document.querySelectorAll(".sql-traces-box.maximized");
         for (let i = 0; i < maximizedSqlBoxes.length; i++) {
             this.setSqlTracesMaximized(maximizedSqlBoxes[i], false);
+        }
+        const maximizedConsoleBoxes = document.querySelectorAll(".console-box.maximized");
+        for (let i = 0; i < maximizedConsoleBoxes.length; i++) {
+            this.setConsoleMaximized(maximizedConsoleBoxes[i], false);
         }
         this.hideAll(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .app-bar .app-controls, .dashboard-grid");
         this.removeAll(
@@ -2897,6 +2872,55 @@ class DashboardBuilder {
         }
     }
 
+    syncPageScrollLock() {
+        if (typeof document === "undefined") return;
+        const hasMaximized = !!document.querySelector(".dashboard-grid .maximized");
+        const overflowValue = hasMaximized ? "hidden" : "";
+        if (document.documentElement && document.documentElement.style) {
+            document.documentElement.style.overflow = overflowValue;
+        }
+        if (document.body && document.body.style) {
+            document.body.style.overflow = overflowValue;
+        }
+    }
+
+    setConsoleMaximized(consoleBox, maximized) {
+        if (!consoleBox) return;
+        const isMaximized = !!maximized;
+        consoleBox.classList.toggle("maximized", isMaximized);
+
+        const btn = consoleBox.querySelector(".expand-switch");
+        if (btn) {
+            btn.classList.toggle("on", isMaximized);
+            const icon = btn.querySelector(".icon");
+            if (isMaximized) {
+                btn.setAttribute("title", btn.dataset.titleCompress || "");
+                if (icon) {
+                    if (icon.dataset.iconExpand) icon.classList.remove(icon.dataset.iconExpand);
+                    if (icon.dataset.iconCompress) icon.classList.add(icon.dataset.iconCompress);
+                }
+            } else {
+                btn.setAttribute("title", btn.dataset.titleExpand || "");
+                if (icon) {
+                    if (icon.dataset.iconCompress) icon.classList.remove(icon.dataset.iconCompress);
+                    if (icon.dataset.iconExpand) icon.classList.add(icon.dataset.iconExpand);
+                }
+            }
+        }
+
+        const wideSwitch = consoleBox.querySelector(".wide-switch");
+        if (wideSwitch) {
+            if (isMaximized) {
+                wideSwitch.classList.remove("d-lg-inline-block");
+                wideSwitch.style.display = "none";
+            } else {
+                wideSwitch.classList.add("d-lg-inline-block");
+                wideSwitch.style.display = "";
+            }
+        }
+        this.syncPageScrollLock();
+    }
+
     setSqlTracesMaximized(sqlTracesBox, maximized) {
         if (!sqlTracesBox) return;
         sqlTracesBox.classList.toggle("maximized", !!maximized);
@@ -2921,9 +2945,7 @@ class DashboardBuilder {
         if (collapseBtn) {
             collapseBtn.style.display = maximized ? "none" : "";
         }
-        if (typeof document !== "undefined" && document.body && document.body.style) {
-            document.body.style.overflow = maximized ? "hidden" : "";
-        }
+        this.syncPageScrollLock();
     }
 
     showEl(el, display = "") {
@@ -2941,6 +2963,9 @@ class DashboardBuilder {
         if (el) {
             if (el.classList && el.classList.contains("sql-traces-box") && el.classList.contains("maximized")) {
                 this.setSqlTracesMaximized(el, false);
+            }
+            if (el.classList && el.classList.contains("console-box") && el.classList.contains("maximized")) {
+                this.setConsoleMaximized(el, false);
             }
             el.style.display = "none";
         }
