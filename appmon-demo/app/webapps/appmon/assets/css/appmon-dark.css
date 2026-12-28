@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-26
+ * @last-modified 2026-12-28
  */
 
 [data-bs-theme=dark] {
@@ -420,7 +420,7 @@
         background-color: #394a54;
     }
     .console-box .status-bar a {
-        color: #94a3b8;
+        color: #a2afc2;
     }
     .console-box .status-bar a:hover {
         color: #d1b605;
