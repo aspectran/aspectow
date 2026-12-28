@@ -2,6 +2,7 @@
 <html lang="en" xmlns:th="https://www.thymeleaf.org">
 <!-- Early initialization script (theme, sidebar state, PWA detection, smart popup navigation) - should be placed as high as possible in <head> -->
 <th:block th:fragment="init-script">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
     <script>
         (() => {
             const getStoredTheme = () => localStorage.getItem('theme');
@@ -159,7 +160,6 @@
 
 <!-- Common external assets -->
 <th:block th:fragment="common-assets">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
     <meta name="color-scheme" content="light dark"/>
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"/>
     <meta name="theme-color" content="#212529" media="(prefers-color-scheme: dark)"/>
@@ -321,7 +321,7 @@
         <script th:src="|https://cdn.jsdelivr.net/gh/aspectran/aspectow@main/assets/console@4.5/js/console-bundle.min.js|"></script>
     </th:block>
     <th:block th:if="${#{currentEnvironment}.matchesProfiles('(!cdn-assets, !dev)')}">
-        <link rel="stylesheet" th:href="@{/assets/css/console-bundle.min.css?v=20261211}"/>
+        <link rel="stylesheet" th:href="@{/assets/css/console-bundle.min.css?v=20261228}"/>
         <script th:src="@{/assets/js/console-bundle.min.js?v=20261211}"></script>
     </th:block>
     <th:block th:if="${#{currentEnvironment}.matchesProfiles('dev')}">

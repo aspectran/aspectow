@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-11
+ * @last-modified 2026-12-28
  */
 
 :root {
@@ -27,6 +27,9 @@
 }
 html {
     background-color: var(--bs-body-bg);
+    overflow-x: hidden;
+    overflow-x: clip;
+    max-width: 100%;
 }
 [data-bs-theme="light"] {
     color-scheme: light;
@@ -297,6 +300,8 @@ body:has(#sidebar) {
 }
 #content-area {
     flex: 1;
+    width: 100%;
+    min-width: 0;
     overflow: visible;
     background: var(--bs-body-bg);
 }
@@ -519,7 +524,7 @@ html.in-app-popup #popup-header .aspectran-symbol {
 /* Cluster Build & Deployment */
 .build-page .build-container {
     display: grid;
-    grid-template-columns: 420px 1fr;
+    grid-template-columns: 420px minmax(0, 1fr);
     gap: 1rem;
     height: calc(100vh - 320px);
     min-height: 650px;
@@ -528,11 +533,15 @@ html.in-app-popup #popup-header .aspectran-symbol {
     display: flex;
     flex-direction: column;
     gap: 1rem;
+    min-width: 0;
+    width: 100%;
     overflow-y: auto;
 }
 .build-page .terminal-panel {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    width: 100%;
     overflow: hidden;
     height: 100%;
     min-height: 550px;
@@ -705,7 +714,7 @@ html.in-app-popup #popup-header .aspectran-symbol {
 }
 @media (max-width: 992px) {
     .build-page .build-container {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         height: auto;
         min-height: auto;
         gap: 15px;
@@ -854,17 +863,21 @@ html.in-app-popup #popup-header .aspectran-symbol {
 /* Cluster Scheduler Manager */
 .scheduler-page #dashboard-view-container {
     display: grid;
-    grid-template-columns: 420px 1fr;
+    grid-template-columns: 420px minmax(0, 1fr);
     gap: 1rem;
 }
 .scheduler-page .control-panel {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    width: 100%;
     overflow-y: auto;
 }
 .scheduler-page .terminal-panel {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    width: 100%;
     overflow: hidden;
 }
 @media (min-width: 992px) {
@@ -1040,7 +1053,7 @@ html.in-app-popup #popup-header .aspectran-symbol {
 }
 @media (max-width: 992px) {
     .scheduler-page #dashboard-view-container {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         height: auto;
         min-height: auto;
         gap: 15px;
