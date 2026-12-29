@@ -231,6 +231,8 @@ public class RemoteCommandManager implements InitializableBean, DisposableBean, 
                         result = localCommandService.executeAnatomy(commandParameters);
                     } else if ("components".equalsIgnoreCase(commandName)) {
                         result = localCommandService.executeComponents(commandParameters);
+                    } else if ("logging".equalsIgnoreCase(commandName)) {
+                        result = localCommandService.executeLogging(commandParameters);
                     } else {
                         result = localCommandService.execute(commandParameters);
                     }
@@ -291,6 +293,8 @@ public class RemoteCommandManager implements InitializableBean, DisposableBean, 
                 return localCommandService.executeComponents(commandParameters);
             } else if ("anatomy".equalsIgnoreCase(commandName)) {
                 return localCommandService.executeAnatomy(commandParameters);
+            } else if ("logging".equalsIgnoreCase(commandName)) {
+                return localCommandService.executeLogging(commandParameters);
             } else {
                 return localCommandService.execute(commandParameters);
             }

@@ -81,7 +81,7 @@ public class NotificationServiceImpl extends NotificationSupport implements Noti
         this.webPushManager = webPushManager;
         this.txTemplate = txTemplate;
         this.webPushDispatcher = new WebPushDispatcher(
-                this.notificationMapper, webPushManager, txTemplate, this::executeInActivity);
+                this.notificationMapper, webPushManager, txTemplate, this::executeInActivity, this::getLoggingGroup);
     }
 
     @Override

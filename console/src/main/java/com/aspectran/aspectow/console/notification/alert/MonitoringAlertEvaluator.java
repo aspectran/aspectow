@@ -25,6 +25,7 @@ import com.aspectran.aspectow.node.manager.NodeManager;
 import com.aspectran.core.component.bean.ablility.DisposableBean;
 import com.aspectran.core.component.bean.ablility.InitializableBean;
 import com.aspectran.core.component.bean.annotation.Autowired;
+import com.aspectran.utils.logging.LoggingGroupHelper;
 import com.sun.management.OperatingSystemMXBean;
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -134,11 +135,11 @@ public class MonitoringAlertEvaluator extends NotificationSupport
     /**
      * Samples local JVM CPU and heap memory metrics and evaluates them against global thresholds.
      */
-    private void sampleLocalMetrics() {
+    protected void sampleLocalMetrics() {
         if (!isNotificationEnabled()) {
             return;
         }
-        try {
+        try (LoggingGroupHelper.Scope ignored = LoggingGroupHelper.scope(getLoggingGroup())) {
             String nodeId = nodeManager != null ? nodeManager.getNodeId() : "console";
 
             // 1. JVM Process CPU Load
@@ -178,19 +179,21 @@ public class MonitoringAlertEvaluator extends NotificationSupport
         if (!isNotificationEnabled()) {
             return;
         }
-        logger.warn("Cluster node offline detected: {}", nodeId);
-        if (acquireClusterEventLock("nodeLeft", nodeId)) {
-            if (notificationService != null) {
-                notificationService.dispatchNotification(
-                        "MONITORING",
-                        "CRITICAL",
-                        "Cluster Node Offline",
-                        "Node '" + nodeId + "' has disconnected from the cluster.",
-                        "/cluster/nodes/"
-                );
+        try (LoggingGroupHelper.Scope ignored = scopeFallbackLoggingGroup()) {
+            logger.warn("Cluster node offline detected: {}", nodeId);
+            if (acquireClusterEventLock("nodeLeft", nodeId)) {
+                if (notificationService != null) {
+                    notificationService.dispatchNotification(
+                            "MONITORING",
+                            "CRITICAL",
+                            "Cluster Node Offline",
+                            "Node '" + nodeId + "' has disconnected from the cluster.",
+                            "/cluster/nodes/"
+                    );
+                }
+            } else {
+                logger.debug("Skipping duplicate offline notification for node '{}' (already handled by another node)", nodeId);
             }
-        } else {
-            logger.debug("Skipping duplicate offline notification for node '{}' (already handled by another node)", nodeId);
         }
     }
 
@@ -199,21 +202,32 @@ public class MonitoringAlertEvaluator extends NotificationSupport
         if (!isNotificationEnabled()) {
             return;
         }
-        String nodeId = nodeInfo.getId();
-        logger.info("Cluster node joined/reconnected: {}", nodeId);
-        if (acquireClusterEventLock("nodeJoined", nodeId)) {
-            if (notificationService != null) {
-                notificationService.dispatchNotification(
-                        "MONITORING",
-                        "RESOLVED",
-                        "Cluster Node Connected",
-                        "Node '" + nodeId + "' has joined/reconnected to the cluster.",
-                        "/cluster/nodes/"
-                );
+        try (LoggingGroupHelper.Scope ignored = scopeFallbackLoggingGroup()) {
+            String nodeId = nodeInfo.getId();
+            logger.info("Cluster node joined/reconnected: {}", nodeId);
+            if (acquireClusterEventLock("nodeJoined", nodeId)) {
+                if (notificationService != null) {
+                    notificationService.dispatchNotification(
+                            "MONITORING",
+                            "RESOLVED",
+                            "Cluster Node Connected",
+                            "Node '" + nodeId + "' has joined/reconnected to the cluster.",
+                            "/cluster/nodes/"
+                    );
+                }
+            } else {
+                logger.debug("Skipping duplicate joined notification for node '{}' (already handled by another node)", nodeId);
             }
-        } else {
-            logger.debug("Skipping duplicate joined notification for node '{}' (already handled by another node)", nodeId);
         }
+    }
+
+    @SuppressWarnings("resource")
+    private LoggingGroupHelper.Scope scopeFallbackLoggingGroup() {
+        if (LoggingGroupHelper.get() != null) {
+            return null;
+        }
+        String group = getLoggingGroup();
+        return (group != null ? LoggingGroupHelper.scope(group) : null);
     }
 
     /**

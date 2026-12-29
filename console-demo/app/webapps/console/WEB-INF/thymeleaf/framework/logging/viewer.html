@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"
+      xmlns:th="https://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{templates/default}">
+<head>
+    <title>Framework Logging - Aspectow Console</title>
+</head>
+<body>
+    <th:block layout:fragment="content">
+        <script id="initial-state" type="application/json" th:inline="javascript">
+            {
+                "myNodeId": [[${page.myNodeId}]],
+                "myGroupId": [[${page.myGroupId}]],
+                "groups": [[${page.groups}]],
+                "nodes": [[${page.nodes}]],
+                "selectedGroup": [[${page.selectedGroup}]],
+                "selectedNodeId": [[${page.selectedNodeId}]],
+                "readOnly": [[${page.readOnly}]]
+            }
+        </script>
+        <th:block th:replace="~{templates/fragments/loading :: loading('Loading Framework Logging...')}"></th:block>
+    </th:block>
+</body>
+</html>

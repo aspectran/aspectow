@@ -32,11 +32,19 @@
         </property>
         <property name="requestHandlerFactory">
             <bean class="com.aspectran.undertow.server.handler.ServletRequestHandlerFactory">
-                <property name="handlerChainWrappers" type="array">
-                    <value>#{tow.server.handler.encodingHandlerWrapper}</value>
-                    <value>#{tow.server.handler.accessLogHandlerWrapper}</value>
-                    <value>#{tow.server.handler.loggingGroupHandlerWrapper}</value>
-                </property>
+                <properties profile="prod">
+                    <item name="handlerChainWrappers" type="array">
+                        <value>#{tow.server.handler.encodingHandlerWrapper}</value>
+                        <value>#{tow.server.handler.accessLogHandlerWrapper}</value>
+                    </item>
+                </properties>
+                <properties profile="!prod">
+                    <item name="handlerChainWrappers" type="array">
+                        <value>#{tow.server.handler.encodingHandlerWrapper}</value>
+                        <value>#{tow.server.handler.accessLogHandlerWrapper}</value>
+                        <value>#{tow.server.handler.loggingGroupHandlerWrapper}</value>
+                    </item>
+                </properties>
             </bean>
         </property>
     </bean>
@@ -69,36 +77,15 @@
         </property>
     </bean>
 
+    <!-- Context-based logging group separation is automatic via ContextBasedLoggingGroupHandler.
+         Only sub-path overrides within a context need PathBasedLoggingGroupHandlerWrapper. -->
     <bean id="tow.server.handler.loggingGroupHandlerWrapper"
           class="com.aspectran.undertow.server.handler.logging.PathBasedLoggingGroupHandlerWrapper"
           scope="prototype">
         <properties profile="!prod">
             <item name="pathPatternsByGroupName" type="map">
-                <entry name="appmon">
-                    +: /appmon/**
-                </entry>
-                <entry name="jpetstore">
-                    +: /jpetstore/**
-                </entry>
-                <entry name="demo">
-                    +: /demo/**
-                    -: /demo/examples/gs-rest-service/**
-                </entry>
                 <entry name="demo2">
                     +: /demo/examples/gs-rest-service/**
-                </entry>
-            </item>
-        </properties>
-        <properties profile="prod">
-            <item name="pathPatternsByGroupName" type="map">
-                <entry name="appmon">
-                    +: /appmon/**
-                </entry>
-                <entry name="jpetstore">
-                    +: /jpetstore/**
-                </entry>
-                <entry name="demo">
-                    +: /demo/**
                 </entry>
             </item>
         </properties>

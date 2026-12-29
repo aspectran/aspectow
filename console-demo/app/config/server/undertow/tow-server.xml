@@ -36,7 +36,6 @@
                 <property name="handlerChainWrappers" type="array">
                     <value>#{tow.server.handler.encodingHandlerWrapper}</value>
                     <value>#{tow.server.handler.accessLogHandlerWrapper}</value>
-                    <value>#{tow.server.handler.loggingGroupHandlerWrapper}</value>
                 </property>
             </bean>
         </property>
@@ -68,25 +67,6 @@
                 </property>
             </bean>
         </property>
-    </bean>
-
-    <bean id="tow.server.handler.loggingGroupHandlerWrapper"
-          class="com.aspectran.undertow.server.handler.logging.PathBasedLoggingGroupHandlerWrapper"
-          scope="prototype">
-        <properties profile="!prod">
-            <item name="pathPatternsByGroupName" type="map">
-                <entry name="console">
-                    +: /console/**
-                </entry>
-            </item>
-        </properties>
-        <properties profile="prod">
-            <item name="pathPatternsByGroupName" type="map">
-                <entry name="console">
-                    +: /console/**
-                </entry>
-            </item>
-        </properties>
     </bean>
 
     <bean id="tow.server.handler.accessLogHandlerWrapper"

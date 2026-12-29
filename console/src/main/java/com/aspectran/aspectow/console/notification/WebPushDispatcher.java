@@ -20,6 +20,7 @@ import com.aspectran.aspectow.console.common.model.PushSubscription;
 import com.aspectran.core.activity.ActivityExecutor;
 import com.aspectran.mybatis.tx.SqlSessionTransactionTemplate;
 import com.aspectran.mybatis.tx.TransactionDefinition;
+import com.aspectran.utils.logging.LoggingGroupHelper;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -36,6 +37,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * Handles Web Push payload formatting, asynchronous dispatching, and
@@ -51,16 +53,27 @@ class WebPushDispatcher {
     private final WebPushManager webPushManager;
     private final @Nullable SqlSessionTransactionTemplate txTemplate;
     private final ActivityExecutor fallbackExecutor;
+    @Nullable
+    private final Supplier<String> loggingGroupSupplier;
     private final ExecutorService executor;
 
     WebPushDispatcher(@NonNull NotificationMapper notificationMapper,
                       @Nullable WebPushManager webPushManager,
                       @Nullable SqlSessionTransactionTemplate txTemplate,
                       @NonNull ActivityExecutor fallbackExecutor) {
+        this(notificationMapper, webPushManager, txTemplate, fallbackExecutor, null);
+    }
+
+    WebPushDispatcher(@NonNull NotificationMapper notificationMapper,
+                      @Nullable WebPushManager webPushManager,
+                      @Nullable SqlSessionTransactionTemplate txTemplate,
+                      @NonNull ActivityExecutor fallbackExecutor,
+                      @Nullable Supplier<String> loggingGroupSupplier) {
         this.notificationMapper = notificationMapper;
         this.webPushManager = webPushManager;
         this.txTemplate = txTemplate;
         this.fallbackExecutor = fallbackExecutor;
+        this.loggingGroupSupplier = loggingGroupSupplier;
         this.executor = Executors.newFixedThreadPool(4, r -> {
             Thread t = new Thread(r, "WebPushDispatcher");
             t.setDaemon(true);
@@ -69,7 +82,7 @@ class WebPushDispatcher {
     }
 
     void submit(@NonNull Runnable task) {
-        executor.submit(task);
+        executor.submit(wrapWithLoggingGroup(task));
     }
 
     void shutdown() {
@@ -93,7 +106,23 @@ class WebPushDispatcher {
         if (webPushManager == null || subscriptions.isEmpty()) {
             return;
         }
-        executor.submit(() -> sendToSubscriptions(subscriptions, notificationIdsByUser, title, message, targetUrl, tag));
+        executor.submit(wrapWithLoggingGroup(
+                () -> sendToSubscriptions(subscriptions, notificationIdsByUser, title, message, targetUrl, tag)));
+    }
+
+    @NonNull
+    private Runnable wrapWithLoggingGroup(@NonNull Runnable task) {
+        String callerGroup = LoggingGroupHelper.get();
+        String targetGroup = (callerGroup != null ? callerGroup :
+                (loggingGroupSupplier != null ? loggingGroupSupplier.get() : null));
+        if (targetGroup == null) {
+            return task;
+        }
+        return () -> {
+            try (LoggingGroupHelper.Scope ignored = LoggingGroupHelper.scope(targetGroup)) {
+                task.run();
+            }
+        };
     }
 
     /**

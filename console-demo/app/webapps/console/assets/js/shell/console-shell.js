@@ -127,6 +127,13 @@ const ROUTES = [
         loadingMessage: 'Loading Framework Components...'
     },
     {
+        id: 'framework-logging',
+        pattern: /^\/framework\/logging\/?$/,
+        paramNames: [],
+        module: '@console/apps/framework-logging-app.js',
+        loadingMessage: 'Loading Framework Logging...'
+    },
+    {
         id: 'framework-wildcard',
         pattern: /^\/framework\/wildcard\/?$/,
         paramNames: [],

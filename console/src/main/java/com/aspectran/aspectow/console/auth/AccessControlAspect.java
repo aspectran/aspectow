@@ -129,6 +129,18 @@ public class AccessControlAspect {
                     userInfo.hasRole("SUPER_ADMIN") ||
                     userInfo.hasRole("ADMIN") ||
                     userInfo.hasRole("DEMO"));
+        } else if (requestName.startsWith("/framework/logging/")) {
+            if (requestName.equals("/framework/logging/level") ||
+                    requestName.equals("/framework/logging/group-level") ||
+                    requestName.equals("/framework/logging/group-reset")) {
+                hasAccess = ((userInfo.hasRole("SUPER_ADMIN") || userInfo.hasRole("ADMIN")) &&
+                        !userInfo.hasRole("DEMO"));
+            } else {
+                hasAccess = (userInfo.hasRole("SUPER_ADMIN") ||
+                        userInfo.hasRole("ADMIN") ||
+                        userInfo.hasRole("VIEWER") ||
+                        userInfo.hasRole("DEMO"));
+            }
         } else if (requestName.startsWith("/framework")) {
             hasAccess = (userInfo.hasRole("SUPER_ADMIN") ||
                     userInfo.hasRole("ADMIN") ||

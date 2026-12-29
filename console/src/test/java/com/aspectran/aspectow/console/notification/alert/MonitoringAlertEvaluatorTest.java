@@ -26,6 +26,8 @@ import com.aspectran.aspectow.console.notification.NotificationActivity;
 import com.aspectran.aspectow.console.notification.NotificationService;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.adapter.SessionAdapter;
+import com.aspectran.core.context.ActivityContext;
+import com.aspectran.utils.logging.LoggingGroupHelper;
 import com.aspectran.web.activity.response.RestResponse;
 import com.aspectran.web.support.rest.response.ResponsePayload;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
@@ -37,6 +39,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.h2.tools.RunScript;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +79,11 @@ class MonitoringAlertEvaluatorTest {
         settingService = new SystemSettingServiceImpl(store.createMapperProxy());
         notificationService = new RecordingNotificationService();
         evaluator = new MonitoringAlertEvaluator(notificationService, settingService, null);
+    }
+
+    @AfterEach
+    void tearDown() {
+        LoggingGroupHelper.clear();
     }
 
     @Test
@@ -139,6 +147,24 @@ class MonitoringAlertEvaluatorTest {
         evaluator.evaluateMetric("node-1", "CPU", 82.0);
         assertEquals(MonitoringAlertEvaluator.AlertState.NORMAL, evaluator.getAlertState("node-1", "CPU"));
         assertEquals(2, notificationService.events.size());
+    }
+
+    @Test
+    void testSampleLocalMetricsUsesActivityContextLoggingGroup() {
+        LoggingGroupHelper.clear();
+        assertNull(LoggingGroupHelper.get());
+
+        ActivityContext activityContext = (ActivityContext) Proxy.newProxyInstance(
+                ActivityContext.class.getClassLoader(),
+                new Class<?>[] { ActivityContext.class },
+                (proxy, method, args) -> "getName".equals(method.getName()) ? "console" : null);
+        evaluator.setActivityContext(activityContext);
+
+        evaluator.sampleLocalMetrics();
+
+        assertFalse(store.loggingGroupsOnGetSetting.isEmpty());
+        assertTrue(store.loggingGroupsOnGetSetting.stream().allMatch("console"::equals));
+        assertNull(LoggingGroupHelper.get());
     }
 
     @Test
@@ -311,13 +337,17 @@ class MonitoringAlertEvaluatorTest {
     private static class InMemorySystemSettingStore {
 
         private final Map<String, SystemSetting> settings = new ConcurrentHashMap<>();
+        final List<String> loggingGroupsOnGetSetting = new ArrayList<>();
 
         SystemSettingMapper createMapperProxy() {
             return (SystemSettingMapper) Proxy.newProxyInstance(
                     SystemSettingMapper.class.getClassLoader(),
                     new Class<?>[] { SystemSettingMapper.class },
                     (proxy, method, args) -> switch (method.getName()) {
-                        case "getSetting" -> settings.get((String) args[0]);
+                        case "getSetting" -> {
+                            loggingGroupsOnGetSetting.add(LoggingGroupHelper.get());
+                            yield settings.get((String) args[0]);
+                        }
                         case "getAllSettings" -> settings.values().stream()
                                 .sorted(Comparator.comparing(SystemSetting::getSettingKey))
                                 .toList();

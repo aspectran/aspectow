@@ -18,6 +18,7 @@ package com.aspectran.aspectow.node.management.commands;
 import com.aspectran.aspectow.node.management.anatomy.AnatomyDataService;
 import com.aspectran.aspectow.node.management.components.ComponentDetails;
 import com.aspectran.aspectow.node.management.components.ComponentInspectorService;
+import com.aspectran.aspectow.node.management.logging.LoggingControlService;
 import com.aspectran.aspectow.node.manager.NodeManager;
 import com.aspectran.core.activity.request.ParameterMap;
 import com.aspectran.core.context.ActivityContext;
@@ -47,6 +48,8 @@ public class LocalCommandService {
     private final AnatomyDataService anatomyDataService = new AnatomyDataService();
 
     private final ComponentInspectorService componentInspectorService = new ComponentInspectorService();
+
+    private final LoggingControlService loggingControlService = new LoggingControlService();
 
     private DefaultDaemonService daemonService;
 
@@ -261,6 +264,56 @@ public class LocalCommandService {
         } catch (Exception e) {
             logger.error("Failed to execute components command", e);
             return new CommandResult(false, null, "Failed to execute components command: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Executes a logging inspection or dynamic level control command on the local node.
+     * @param commandParameters the command parameters
+     * @return the execution result with JSON payload
+     */
+    public CommandResult executeLogging(CommandParameters commandParameters) {
+        if (commandParameters == null) {
+            return new CommandResult(false, null, "Command parameters must not be null");
+        }
+        try {
+            ParameterMap parameterMap = commandParameters.getParameterMap();
+            String mode = (parameterMap != null ? parameterMap.getParameter("mode") : null);
+            if (mode == null || mode.isEmpty()) {
+                mode = "data";
+            }
+            Map<String, Object> data;
+            switch (mode.toLowerCase()) {
+                case "data" -> {
+                    String filter = (parameterMap != null ? parameterMap.getParameter("filter") : null);
+                    boolean configuredOnly = (parameterMap == null ||
+                            !"false".equalsIgnoreCase(parameterMap.getParameter("configuredOnly")));
+                    data = loggingControlService.inspectData(filter, configuredOnly);
+                }
+                case "set-level" -> {
+                    String loggerName = parameterMap.getParameter("loggerName");
+                    String level = parameterMap.getParameter("level");
+                    data = loggingControlService.setLoggerLevel(loggerName, level);
+                }
+                case "set-group-level" -> {
+                    String groupName = parameterMap.getParameter("groupName");
+                    String loggerName = parameterMap.getParameter("loggerName");
+                    String level = parameterMap.getParameter("level");
+                    data = loggingControlService.setGroupLoggerLevel(groupName, loggerName, level);
+                }
+                case "reset-group" -> {
+                    String groupName = parameterMap.getParameter("groupName");
+                    data = loggingControlService.resetGroupLoggerLevels(groupName);
+                }
+                default -> {
+                    return new CommandResult(false, null, "Unsupported logging command mode: " + mode);
+                }
+            }
+            JsonBuilder jsonBuilder = new JsonBuilder().nullWritable(true).put(data);
+            return new CommandResult(true, jsonBuilder.toString());
+        } catch (Exception e) {
+            logger.error("Failed to execute logging command", e);
+            return new CommandResult(false, null, "Failed to execute logging command: " + e.getMessage());
         }
     }
 

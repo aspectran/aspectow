@@ -135,7 +135,7 @@ public class NodeMessageSubscriber extends RedisPubSubAdapter<String, String> im
         scheduleDrain(channel, taskQueue);
     }
 
-    private void scheduleDrain(String channel, ChannelTaskQueue taskQueue) {
+    private void scheduleDrain(String channel, @NonNull ChannelTaskQueue taskQueue) {
         if (taskQueue.running.compareAndSet(false, true)) {
             try {
                 executorService.submit(() -> drainChannelQueue(channel, taskQueue));
@@ -146,7 +146,7 @@ public class NodeMessageSubscriber extends RedisPubSubAdapter<String, String> im
         }
     }
 
-    private void drainChannelQueue(String channel, ChannelTaskQueue taskQueue) {
+    private void drainChannelQueue(String channel, @NonNull ChannelTaskQueue taskQueue) {
         while (true) {
             String msg = taskQueue.queue.poll();
             if (msg != null) {

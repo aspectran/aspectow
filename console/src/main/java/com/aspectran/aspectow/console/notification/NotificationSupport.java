@@ -74,11 +74,25 @@ public abstract class NotificationSupport extends InstantActivitySupport {
         this.sseEnabled = sseEnabled;
     }
 
-    public String getWebPushSubject() {
+    protected String getWebPushSubject() {
         if (webPushSubject != null && !webPushSubject.isBlank()) {
             return webPushSubject;
         }
         return getProperty(WEBPUSH_SUBJECT_PROPERTY, DEFAULT_VAPID_SUBJECT);
+    }
+
+    /**
+     * Returns the logging group name derived from the injected {@code ActivityContext} name,
+     * or {@code null} if the context has not been injected.
+     * @return the context logging group name, or {@code null}
+     */
+    @Nullable
+    protected String getLoggingGroup() {
+        try {
+            return getActivityContext().getName();
+        } catch (IllegalStateException e) {
+            return null;
+        }
     }
 
     private String getProperty(String name, String defaultValue) {
