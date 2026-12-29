@@ -59,16 +59,15 @@
         <description>
             FactoryBean that creates a MyBatis SqlSessionFactory using default MyBatis Configuration.
         </description>
-        <properties>
-            <item name="configLocation" value="classpath:com/aspectran/aspectow/appmon/config/db/mybatis-config.xml"/>
-            <item name="environmentId" value="default"/>
-            <item name="variables" type="properties">
-                <entry name="driver">#{appmonDBProperties^driver}</entry>
-                <entry name="url">#{appmonDBProperties^url}</entry>
-                <entry name="username">#{appmonDBProperties^username}</entry>
-                <entry name="password">#{appmonDBProperties^password}</entry>
-            </item>
-        </properties>
+        <property name="configLocation" value="classpath:com/aspectran/aspectow/appmon/config/db/mybatis-config.xml"/>
+        <property name="environmentId" value="default"/>
+        <property name="variables" type="properties">
+            <entry name="driver">#{appmonDBProperties^driver}</entry>
+            <entry name="url">#{appmonDBProperties^url}</entry>
+            <entry name="username">#{appmonDBProperties^username}</entry>
+            <entry name="password">#{appmonDBProperties^password}</entry>
+        </property>
+        <property name="queryMonitorEnabled" valueType="boolean">true</property>
     </bean>
 
     <bean id="sqlSessionTransactionTemplate" class="com.aspectran.mybatis.tx.SqlSessionTransactionTemplate"/>

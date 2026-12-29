@@ -94,6 +94,7 @@
                 </property>
             </bean>
         </property>
+        <property name="queryMonitorEnabled" valueType="boolean">true</property>
         <property name="mapperLocations" type="array">
             <value>classpath:com/aspectran/aspectow/appmon/config/db/mapper/EventCountMapper.xml</value>
             <value>classpath:com/aspectran/aspectow/console/config/db/mapper/*.xml</value>
