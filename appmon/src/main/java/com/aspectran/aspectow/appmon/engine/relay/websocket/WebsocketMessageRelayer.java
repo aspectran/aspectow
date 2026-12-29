@@ -27,6 +27,7 @@ import com.aspectran.core.component.bean.annotation.Autowired;
 import com.aspectran.core.component.bean.annotation.Component;
 import com.aspectran.utils.Assert;
 import com.aspectran.utils.StringUtils;
+import com.aspectran.utils.json.JsonBuilder;
 import com.aspectran.utils.security.InvalidPBTokenException;
 import com.aspectran.web.websocket.jsr356.AspectranConfigurator;
 import com.aspectran.web.websocket.jsr356.SimplifiedEndpoint;
@@ -37,6 +38,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Map;
 
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_ESTABLISHED;
 import static com.aspectran.aspectow.appmon.engine.relay.CommandOptions.COMMAND_FOCUS;
@@ -67,6 +69,7 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
 
     private static final String RESPONSE_PONG = "pong:";
     private static final String RESPONSE_SUBSCRIBED = "subscribed:";
+    private static final String RESPONSE_APP_STATES = "app:states:";
 
     private final AppMonManager appMonManager;
 
@@ -191,6 +194,14 @@ public class WebsocketMessageRelayer extends SimplifiedEndpoint implements Messa
             if (appIds.length > 0) {
                 relaySession.setSubscribedApps(appIds);
             }
+            Map<String, Map<String, Object>> appStates =
+                    appMonManager.getAppToggleStates(appInfoList, appIds, relaySession.isDemo());
+            String statesJson = new JsonBuilder()
+                    .nullWritable(false)
+                    .prettyPrint(false)
+                    .put(appStates)
+                    .toString();
+            relay(relaySession, appMonManager.getNodeId() + "::" + RESPONSE_APP_STATES + statesJson);
             relay(relaySession, appMonManager.getNodeId() + "::" + RESPONSE_SUBSCRIBED + "alive");
             if (messageRelayManager.isGatewayMode()) {
                 if (isExplicitNode) {

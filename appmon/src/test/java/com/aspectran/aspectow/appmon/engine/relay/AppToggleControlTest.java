@@ -277,6 +277,15 @@ class AppToggleControlTest {
         assertTrue(allExpiresAt instanceof Long && ((Long) allExpiresAt) > System.currentTimeMillis());
         assertTrue(paramsExpiresAt instanceof Long && ((Long) paramsExpiresAt) > System.currentTimeMillis());
 
+        Map<String, Map<String, Object>> demoStates = appMonManager.getAppToggleStates(
+                List.of(appInfo), new String[] { "petclinic" }, true);
+        assertEquals(Boolean.TRUE, demoStates.get("petclinic").get("sqlEnabled"));
+        assertEquals(Boolean.TRUE, demoStates.get("petclinic").get("sqlCaptureAll"));
+        assertFalse(demoStates.get("petclinic").containsKey("sqlCaptureParams"));
+        assertFalse(demoStates.get("petclinic").containsKey("sqlCaptureParamsExpiresAt"));
+        assertTrue(appMonManager.getAppToggleStates(
+                List.of(appInfo), new String[] { "other" }, false).isEmpty());
+
         String rawTrace = "{\"id\":\"t1\",\"username\":\"j2ee\",\"reasons\":[\"capture-all\"]," +
                 "\"statements\":[{\"sql\":\"SELECT * FROM OWNERS WHERE STATUS = 'OK' AND LAST_NAME = ?\"," +
                 "\"type\":\"select\",\"count\":1,\"params\":[[\"'secretUser'\"]]}]}";

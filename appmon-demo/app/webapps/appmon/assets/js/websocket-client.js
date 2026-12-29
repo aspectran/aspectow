@@ -19,7 +19,7 @@
  * In Gateway Mode, it manages a single physical connection for the entire cluster.
  *
  * @version 4.5
- * @last-modified 2026-12-26
+ * @last-modified 2026-12-29
  */
 class WebsocketClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode) {
@@ -150,6 +150,18 @@ class WebsocketClient extends BaseClient {
                 }
                 const alive = message.endsWith(":alive");
                 this.establish(nodeId, alive);
+                return;
+            }
+
+            if (message.startsWith(":app:states:")) {
+                try {
+                    const states = JSON.parse(message.substring(12));
+                    if (this.onAppStatesSynced) {
+                        this.onAppStatesSynced(states);
+                    }
+                } catch (e) {
+                    console.error("Failed to parse app:states message:", message, e);
+                }
                 return;
             }
 

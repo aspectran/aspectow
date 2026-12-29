@@ -164,6 +164,7 @@ public class PollingMessageRelayer implements MessageRelayer {
         data.put("appsToSubscribe", StringUtils.join(appIds, ","));
         data.put("pollingInterval", relaySession.getPollingInterval());
         data.put("nodeAliveMap", nodeAliveMap);
+        data.put("appStates", appMonManager.getAppToggleStates(appInfoList, appIds, relaySession.isDemo()));
         return data;
     }
 

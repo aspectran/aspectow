@@ -46,10 +46,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The main manager for Aspectow AppMon.
@@ -366,6 +369,34 @@ public class AppMonManager extends InstantActivitySupport {
         } else {
             return new String[0];
         }
+    }
+
+    /**
+     * Resolves the effective SQL profiling and log streaming enabled states for the specified
+     * verified application IDs, optionally omitting sensitive capture parameters for demo sessions.
+     * @param appInfoList the available application definitions
+     * @param verifiedAppIds the verified application IDs to include
+     * @param isDemo whether the caller is a demo session
+     * @return a map of {@code appId -> toggle states}
+     */
+    @NonNull
+    public Map<String, Map<String, Object>> getAppToggleStates(
+            @Nullable List<AppInfo> appInfoList, @Nullable String[] verifiedAppIds, boolean isDemo) {
+        if (appInfoList == null || appInfoList.isEmpty() || verifiedAppIds == null || verifiedAppIds.length == 0) {
+            return Collections.emptyMap();
+        }
+        Set<String> idSet = new HashSet<>(Arrays.asList(verifiedAppIds));
+        List<AppInfo> filtered = appInfoList.stream()
+                .filter(app -> app.getAppId() != null && idSet.contains(app.getAppId()))
+                .toList();
+        Map<String, Map<String, Object>> states = getAppToggleStates(filtered);
+        if (isDemo && !states.isEmpty()) {
+            for (Map<String, Object> appState : states.values()) {
+                appState.remove("sqlCaptureParams");
+                appState.remove("sqlCaptureParamsExpiresAt");
+            }
+        }
+        return states;
     }
 
     /**

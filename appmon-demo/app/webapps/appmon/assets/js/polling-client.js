@@ -18,7 +18,7 @@
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-12-26
+ * @last-modified 2026-12-29
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
@@ -148,6 +148,10 @@ class PollingClient extends BaseClient {
                         this.setConnectedNodeId(data.nodeId);
                     }
 
+                    if (data.appStates && this.onAppStatesSynced) {
+                        this.onAppStatesSynced(data.appStates);
+                    }
+
                     if (this.isGatewayMode) {
                         for (let id in this.clusterNodes) {
                             this.establish(id, data.nodeAliveMap && data.nodeAliveMap[id]);
@@ -257,6 +261,18 @@ class PollingClient extends BaseClient {
 
                 const nodeId = msg.substring(0, idx);
                 const message = msg.substring(idx + 1);
+
+                if (message.startsWith(":app:states:")) {
+                    try {
+                        const states = JSON.parse(message.substring(12));
+                        if (this.onAppStatesSynced) {
+                            this.onAppStatesSynced(states);
+                        }
+                    } catch (e) {
+                        console.error("Failed to parse app:states message:", message, e);
+                    }
+                    return;
+                }
 
                 if (message.startsWith(":app:")) {
                     const parts = message.split(":");

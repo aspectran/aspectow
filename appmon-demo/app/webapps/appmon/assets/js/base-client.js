@@ -19,7 +19,7 @@
  * Provides common functionality for connection management and retries.
  *
  * @version 4.5
- * @last-modified 2026-12-26
+ * @last-modified 2026-12-29
  */
 class BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode) {
@@ -34,6 +34,7 @@ class BaseClient {
         this.onNodeStatusChanged = null;
         this.onNodeLeft = null;
         this.onAppStateChanged = null;
+        this.onAppStatesSynced = null;
         this.onRequireRebuild = null;
         this.isGatewayMode = isGatewayMode;
         this.viewerResolver = null;

@@ -34,6 +34,7 @@ class BaseClient {
         this.onNodeStatusChanged = null;
         this.onNodeLeft = null;
         this.onAppStateChanged = null;
+        this.onAppStatesSynced = null;
         this.onRequireRebuild = null;
         this.isGatewayMode = isGatewayMode;
         this.viewerResolver = null;
@@ -496,6 +497,18 @@ class WebsocketClient extends BaseClient {
                 return;
             }
 
+            if (message.startsWith(":app:states:")) {
+                try {
+                    const states = JSON.parse(message.substring(12));
+                    if (this.onAppStatesSynced) {
+                        this.onAppStatesSynced(states);
+                    }
+                } catch (e) {
+                    console.error("Failed to parse app:states message:", message, e);
+                }
+                return;
+            }
+
             if (message.startsWith(":app:")) {
                 const parts = message.split(":");
                 if (parts.length >= 5 && this.onAppStateChanged) {
@@ -829,6 +842,10 @@ class PollingClient extends BaseClient {
                         this.setConnectedNodeId(data.nodeId);
                     }
 
+                    if (data.appStates && this.onAppStatesSynced) {
+                        this.onAppStatesSynced(data.appStates);
+                    }
+
                     if (this.isGatewayMode) {
                         for (let id in this.clusterNodes) {
                             this.establish(id, data.nodeAliveMap && data.nodeAliveMap[id]);
@@ -938,6 +955,18 @@ class PollingClient extends BaseClient {
 
                 const nodeId = msg.substring(0, idx);
                 const message = msg.substring(idx + 1);
+
+                if (message.startsWith(":app:states:")) {
+                    try {
+                        const states = JSON.parse(message.substring(12));
+                        if (this.onAppStatesSynced) {
+                            this.onAppStatesSynced(states);
+                        }
+                    } catch (e) {
+                        console.error("Failed to parse app:states message:", message, e);
+                    }
+                    return;
+                }
 
                 if (message.startsWith(":app:")) {
                     const parts = message.split(":");
@@ -6920,6 +6949,8 @@ class DashboardBuilder {
         this.selectedNodeIdByGroup = {};
         this.metricsExpandedByGroup = {};
         this.currentFetchController = null;
+        this.reconnectConfigSyncController = null;
+        this.appStateMutationSeq = 0;
         this.eventsAbortController = null;
         this.nodeJoinedTimer = null;
         this.refreshTimer = null;
@@ -6950,6 +6981,10 @@ class DashboardBuilder {
         if (this.currentFetchController) {
             this.currentFetchController.abort();
             this.currentFetchController = null;
+        }
+        if (this.reconnectConfigSyncController) {
+            this.reconnectConfigSyncController.abort();
+            this.reconnectConfigSyncController = null;
         }
 
         this.suspendMonitoring();
@@ -7217,6 +7252,9 @@ class DashboardBuilder {
                 console.log("connecting next node:", nextNodeIndex);
                 this.connect(nextNodeIndex);
             }
+            if (node.subscribeAttempts > 1 && (primary || this.nodes.length === 1)) {
+                this.syncConfigOnReconnect();
+            }
         };
 
         const onClosed = (node) => {
@@ -7249,6 +7287,7 @@ class DashboardBuilder {
                     client.setMetricsViewer(this.metricsViewer);
                     client.onAppStateChanged = (appId, feature, enabled, expiresAt) =>
                         this.handleAppStateChanged(appId, feature, enabled, expiresAt);
+                    client.onAppStatesSynced = (states) => this.syncAppStates(states);
                     this.configureViewerResolver(client);
                     if (this.isGatewayMode) {
                         this.nodes.forEach(n => {
@@ -7333,6 +7372,7 @@ class DashboardBuilder {
         client.setMetricsViewer(this.metricsViewer);
         client.onAppStateChanged = (appId, feature, enabled, expiresAt) =>
             this.handleAppStateChanged(appId, feature, enabled, expiresAt);
+        client.onAppStatesSynced = (states) => this.syncAppStates(states);
         this.configureViewerResolver(client);
         if (this.isGatewayMode) {
             this.nodes.forEach(n => {
@@ -9409,6 +9449,10 @@ class DashboardBuilder {
             this.currentFetchController.abort();
             this.currentFetchController = null;
         }
+        if (this.reconnectConfigSyncController) {
+            this.reconnectConfigSyncController.abort();
+            this.reconnectConfigSyncController = null;
+        }
         if (this.uptimeTimer) {
             clearInterval(this.uptimeTimer);
             this.uptimeTimer = null;
@@ -9655,14 +9699,232 @@ class DashboardBuilder {
         }
     }
 
+    syncSqlBoxes(appId, enabled) {
+        const escApp = this.esc(appId);
+        const boxes = document.querySelectorAll(`.sql-traces-box.available[data-app-id="${escApp}"]`);
+        for (let i = 0; i < boxes.length; i++) {
+            const box = boxes[i];
+            box.dataset.sqlDisabled = (!enabled ? "true" : "false");
+            if (!enabled) {
+                const groupId = box.dataset.groupId;
+                const nodeIndex = box.dataset.nodeIndex;
+                const eventId = box.dataset.eventId || "activity";
+                const viewer = (groupId && this.groupViewers[groupId]) ||
+                    (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                if (viewer && typeof viewer.clearSqlTraces === "function") {
+                    viewer.clearSqlTraces(appId, eventId);
+                }
+                if (box.classList.contains("maximized")) {
+                    this.setSqlTracesMaximized(box, false);
+                }
+            }
+        }
+    }
+
+    syncConsoleBoxes(appId, resolveEnabled) {
+        const escApp = this.esc(appId);
+        const boxes = document.querySelectorAll(`.console-box.available[data-app-id="${escApp}"]`);
+        for (let i = 0; i < boxes.length; i++) {
+            const box = boxes[i];
+            const itemEnabled = resolveEnabled(box);
+            box.dataset.logDisabled = (!itemEnabled ? "true" : "false");
+            if (!itemEnabled) {
+                const consoleEl = box.querySelector(".console");
+                const groupId = box.dataset.groupId;
+                const nodeIndex = box.dataset.nodeIndex;
+                const viewer = (groupId && this.groupViewers[groupId]) ||
+                    (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
+                if (consoleEl) {
+                    if (viewer && typeof viewer.clearConsole === "function") {
+                        viewer.clearConsole(consoleEl);
+                    } else {
+                        consoleEl.textContent = "";
+                    }
+                }
+            }
+        }
+    }
+
+    syncAppStates(newAppStates) {
+        if (!newAppStates || typeof newAppStates !== "object" || this.destroyed) {
+            return;
+        }
+        const activeApp = this.apps.find(a => a.active);
+        const activeAppId = activeApp ? activeApp.id : null;
+
+        this.apps.forEach(app => {
+            const appId = app.id;
+            const prevSqlEnabled = this.isAppSqlEnabled(appId);
+            const prevLogEnabled = this.isAppLogEnabled(appId);
+
+            const nextRaw = newAppStates[appId];
+            if (nextRaw && typeof nextRaw === "object") {
+                this.appStates[appId] = JSON.parse(JSON.stringify(nextRaw));
+            } else {
+                delete this.appStates[appId];
+            }
+
+            const nextSqlEnabled = this.isAppSqlEnabled(appId);
+            const nextLogEnabled = this.isAppLogEnabled(appId);
+            const st = this.appStates[appId];
+            const forceAllLogsOn = !!(st && st.logEnabled === true && !st.logOverridden &&
+                Array.isArray(app.logs) && app.logs.length > 0 &&
+                app.logs.every(l => l.enabled === false));
+
+            this.syncSqlBoxes(appId, nextSqlEnabled);
+            this.syncConsoleBoxes(appId, (box) => {
+                if (forceAllLogsOn) return true;
+                const logId = box.dataset.logId;
+                const logInfo = (app.logs && logId) ? app.logs.find(l => l.id === logId) : null;
+                return this.isLogItemEnabled(appId, logInfo);
+            });
+
+            if (appId === activeAppId) {
+                if (prevSqlEnabled !== nextSqlEnabled || prevLogEnabled !== nextLogEnabled) {
+                    this.updateVisibility(appId);
+                    if (nextLogEnabled && !prevLogEnabled) {
+                        setTimeout(() => {
+                            if (!this.destroyed) {
+                                this.refreshData(appId, true);
+                            }
+                        }, 50);
+                    }
+                } else {
+                    this.updateAppControls(appId);
+                }
+            }
+        });
+        this.syncSqlCaptureTimer();
+    }
+
+    hasStructuralConfigChange(data) {
+        if (this.isDemo !== Boolean(data.demo)) {
+            return true;
+        }
+        const rawNodes = Array.isArray(data.nodes)
+            ? data.nodes.filter(n => !this.nodeToSubscribe || n.id === this.nodeToSubscribe)
+            : [];
+        if (rawNodes.length !== this.nodes.length) {
+            return true;
+        }
+        for (let i = 0; i < rawNodes.length; i++) {
+            if (!this.nodes.some(n => n.id === rawNodes[i].id)) {
+                return true;
+            }
+        }
+        const rawApps = Array.isArray(data.apps) ? data.apps : [];
+        if (rawApps.length !== this.apps.length) {
+            return true;
+        }
+        const hasSqlProfiling = (app) => !!(app && Array.isArray(app.events) &&
+            app.events.some(ev => ev.id === "activity" && ev.profiling && ev.profiling.sql));
+        const getLogIdsKey = (app) => (app && Array.isArray(app.logs))
+            ? app.logs.map(l => l.id).join(",")
+            : "";
+        for (let i = 0; i < rawApps.length; i++) {
+            const freshApp = rawApps[i];
+            const existing = this.apps.find(a => a.id === freshApp.id);
+            if (!existing) {
+                return true;
+            }
+            if (hasSqlProfiling(existing) !== hasSqlProfiling(freshApp)) {
+                return true;
+            }
+            if (getLogIdsKey(existing) !== getLogIdsKey(freshApp)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    syncConfigOnReconnect() {
+        if (this.destroyed || !this.baseUrl) {
+            return;
+        }
+        if (this.reconnectConfigSyncController) {
+            this.reconnectConfigSyncController.abort();
+        }
+        const abortController = new AbortController();
+        this.reconnectConfigSyncController = abortController;
+        const startSeq = this.appStateMutationSeq;
+
+        const params = new URLSearchParams();
+        if (this.nodeToSubscribe) {
+            params.append("nodeToSubscribe", this.nodeToSubscribe);
+        }
+        if (this.appsToSubscribe) {
+            params.append("appsToSubscribe", this.appsToSubscribe);
+        }
+        const qs = params.toString();
+        const url = this.baseUrl + "/appmon/config/data" + (qs ? "?" + qs : "");
+
+        fetch(url, {
+            method: "GET",
+            headers: { "Accept": "application/json" },
+            signal: abortController.signal
+        })
+            .then(async (response) => {
+                if (response.status === 403) {
+                    alert("Authentication has expired. You will be redirected to the main page.");
+                    window.location.href = this.baseUrl;
+                    return null;
+                }
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                const text = await response.text();
+                return text ? JSON.parse(text) : null;
+            })
+            .then((data) => {
+                if (this.reconnectConfigSyncController === abortController) {
+                    this.reconnectConfigSyncController = null;
+                }
+                if (this.destroyed || !data) {
+                    return;
+                }
+                if (this.hasStructuralConfigChange(data)) {
+                    this.rebuild();
+                    return;
+                }
+                if (data.token) {
+                    this.nodes.forEach(node => {
+                        if (node.endpoint) {
+                            node.endpoint.token = data.token;
+                        }
+                    });
+                }
+                if (Array.isArray(data.apps)) {
+                    data.apps.forEach(freshApp => {
+                        const existing = this.apps.find(a => a.id === freshApp.id);
+                        if (existing) {
+                            existing.events = freshApp.events;
+                            existing.logs = freshApp.logs;
+                        }
+                    });
+                }
+                if (this.appStateMutationSeq === startSeq) {
+                    this.syncAppStates(data.appStates || {});
+                }
+            })
+            .catch((error) => {
+                if (this.reconnectConfigSyncController === abortController) {
+                    this.reconnectConfigSyncController = null;
+                }
+                if (error && error.name === "AbortError") {
+                    return;
+                }
+                console.warn("Failed to sync AppMon config data after reconnect:", error);
+            });
+    }
+
     handleAppStateChanged(appId, feature, enabled, expiresAt) {
         if (!appId) return;
+        this.appStateMutationSeq++;
         if (!this.appStates[appId]) {
             this.appStates[appId] = {};
         }
         const activeApp = this.apps.find(a => a.active);
         const isActiveApp = !!(activeApp && activeApp.id === appId);
-        const escApp = this.esc(appId);
 
         if (feature === "sql") {
             const prev = this.appStates[appId].sqlEnabled;
@@ -9673,32 +9935,11 @@ class DashboardBuilder {
                 this.appStates[appId].sqlCaptureParams = false;
                 this.appStates[appId].sqlCaptureParamsExpiresAt = 0;
             }
-            const boxes = document.querySelectorAll(`.sql-traces-box.available[data-app-id="${escApp}"]`);
-            for (let i = 0; i < boxes.length; i++) {
-                const box = boxes[i];
-                box.dataset.sqlDisabled = (!enabled ? "true" : "false");
-                if (!enabled) {
-                    const groupId = box.dataset.groupId;
-                    const nodeIndex = box.dataset.nodeIndex;
-                    const eventId = box.dataset.eventId || "activity";
-                    const viewer = (groupId && this.groupViewers[groupId]) ||
-                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                    if (viewer && typeof viewer.clearSqlTraces === "function") {
-                        viewer.clearSqlTraces(appId, eventId);
-                    }
-                }
-            }
+            this.syncSqlBoxes(appId, !!enabled);
             if (isActiveApp && prev !== !!enabled) {
                 this.updateVisibility(appId);
             } else if (isActiveApp) {
                 this.updateAppControls(appId);
-            }
-            if (!enabled) {
-                for (let i = 0; i < boxes.length; i++) {
-                    if (boxes[i].classList.contains("maximized")) {
-                        this.setSqlTracesMaximized(boxes[i], false);
-                    }
-                }
             }
         } else if (feature === "sqlAll") {
             if (this.isDemo) return;
@@ -9714,25 +9955,7 @@ class DashboardBuilder {
             const prev = this.appStates[appId].logEnabled;
             this.appStates[appId].logEnabled = !!enabled;
             this.appStates[appId].logOverridden = true;
-            const boxes = document.querySelectorAll(`.console-box.available[data-app-id="${escApp}"]`);
-            for (let i = 0; i < boxes.length; i++) {
-                const box = boxes[i];
-                box.dataset.logDisabled = (!enabled ? "true" : "false");
-                if (!enabled) {
-                    const consoleEl = box.querySelector(".console");
-                    const groupId = box.dataset.groupId;
-                    const nodeIndex = box.dataset.nodeIndex;
-                    const viewer = (groupId && this.groupViewers[groupId]) ||
-                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                    if (consoleEl) {
-                        if (viewer && typeof viewer.clearConsole === "function") {
-                            viewer.clearConsole(consoleEl);
-                        } else {
-                            consoleEl.textContent = "";
-                        }
-                    }
-                }
-            }
+            this.syncConsoleBoxes(appId, () => !!enabled);
             if (isActiveApp) {
                 this.updateVisibility(appId);
                 if (enabled && prev === false) {
