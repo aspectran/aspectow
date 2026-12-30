@@ -561,9 +561,16 @@ export function mount(container, routeContext) {
                                     <tr v-else-if="filteredLoggers.length === 0">
                                         <td :colspan="readOnly ? 4 : 5" class="text-center py-4 text-muted">No matching loggers found.</td>
                                     </tr>
-                                    <tr v-else v-for="item in filteredLoggers" :key="item.name">
+                                    <tr v-else v-for="item in filteredLoggers" :key="item.name"
+                                        :class="{ 'table-warning': isLevelModified(item) }">
                                         <td class="small text-break ps-2">
-                                            <span class="font-monospace" :class="{ 'fw-semibold': isLevelModified(item) }">{{ item.name }}</span>
+                                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                                <span class="font-monospace" :class="{ 'fw-semibold': isLevelModified(item) }">{{ item.name }}</span>
+                                                <span v-if="isLevelModified(item)"
+                                                      class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                                                      style="font-size: 0.65rem;"
+                                                      :title="resetButtonTitle(item)">Modified</span>
+                                            </div>
                                         </td>
                                         <td>
                                             <span v-if="item.initialLevel" class="badge" :class="levelBadgeClass(item.initialLevel)">{{ item.initialLevel }}</span>
