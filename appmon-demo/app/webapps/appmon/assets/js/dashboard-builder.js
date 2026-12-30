@@ -19,7 +19,7 @@
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-27
+ * @last-modified 2026-12-30
  */
 class DashboardBuilder {
     constructor(options = {}) {
@@ -239,16 +239,26 @@ class DashboardBuilder {
                 }
 
                 if (this.nodes.length) {
-                    let initialNodeIndex = 0;
-                    if (this.isGatewayMode && data.myNodeId) {
-                        const myIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
-                        if (myIndex !== -1) {
-                            initialNodeIndex = myIndex;
-                        }
-                    }
                     console.log("cluster mode:", this.clusterMode);
-                    console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
-                    this.connect(initialNodeIndex);
+                    if (this.isGatewayMode) {
+                        let initialNodeIndex = -1;
+                        if (data.myNodeId) {
+                            initialNodeIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
+                        }
+                        if (initialNodeIndex === -1) {
+                            initialNodeIndex = this.nodes.findIndex(n => n.alive);
+                        }
+                        if (initialNodeIndex === -1) {
+                            initialNodeIndex = 0;
+                        }
+                        console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
+                        this.connect(initialNodeIndex);
+                    } else {
+                        this.nodes.forEach((node) => {
+                            console.log("endpoint mode:", node.endpoint.mode);
+                            this.connect(node.index);
+                        });
+                    }
                 }
             })
             .catch((error) => {
@@ -328,7 +338,7 @@ class DashboardBuilder {
             if (activeApp) {
                 this.updateVisibility(activeApp.id);
                 const client = this.clients[node.index];
-                if (client && client.focus) {
+                if (client && client.focus && node.alive) {
                     client.focus(activeApp.id, node.id);
                 }
                 const groupId = this.currentGroupId;
@@ -337,17 +347,14 @@ class DashboardBuilder {
                 const selectedNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : this.selectedNodeIdByGroup[groupId];
                 const isGroupView = !isSingleNodeGroup && !selectedNodeId;
 
-                const shouldRefresh = (isGroupView && (!node.group || node.group === groupId)) ||
+                const shouldRefresh = node.alive && (
+                    (isGroupView && (!node.group || node.group === groupId)) ||
                     (!isGroupView && node.id === selectedNodeId) ||
-                    (this.nodes.length === 1);
+                    (this.nodes.length === 1)
+                );
                 if (shouldRefresh) {
                     this.refreshData(activeApp.id, true);
                 }
-            }
-            if (!this.isGatewayMode && node.subscribeAttempts === 1 && node.index + 1 < this.nodes.length) {
-                const nextNodeIndex = node.index + 1;
-                console.log("connecting next node:", nextNodeIndex);
-                this.connect(nextNodeIndex);
             }
             if (node.subscribeAttempts > 1 && (primary || this.nodes.length === 1)) {
                 this.syncConfigOnReconnect();
@@ -366,6 +373,7 @@ class DashboardBuilder {
         };
 
         const onFailed = (node) => {
+            node.alive = false;
             this.changeNodeState(node, true);
             if (node.endpoint.mode === "polling" && node.subscribeAttempts < 1) {
                 const currentClient = this.clients[node.index];
@@ -429,7 +437,20 @@ class DashboardBuilder {
             const existing = this.nodes.find(n => n.id === node.id);
             if (existing) {
                 existing.status = node.status;
+                const isOffline = (node.status && node.status.toLowerCase() === "offline");
+                existing.alive = !isOffline;
                 this.changeNodeState(existing);
+                if (existing.alive) {
+                    this.viewers[existing.index].setEnable(true);
+                    if (existing.group && this.groupViewers[existing.group]) {
+                        this.groupViewers[existing.group].setEnable(true);
+                    }
+                } else {
+                    this.viewers[existing.index].setEnable(false);
+                    if (existing.group && this.groupViewers[existing.group]) {
+                        this.groupViewers[existing.group].onNodeLeft(existing.id);
+                    }
+                }
             }
         };
 
@@ -873,7 +894,8 @@ class DashboardBuilder {
                     this.scrollTabIntoView(tabTitle);
                 }
                 exists = true;
-                const activeNode = this.nodes.find(n => n.primary) || this.nodes.find(n => n.subscribed);
+                const activeNode = this.nodes.find(n => n.primary && n.alive) ||
+                    this.nodes.find(n => n.alive && n.subscribed);
                 if (activeNode) {
                     const client = this.clients[activeNode.index];
                     if (client && client.focus) {
@@ -1734,25 +1756,30 @@ class DashboardBuilder {
 
             if (isGroupView) {
                 const groupViewer = this.groupViewers[groupId];
-                if (groupViewer) groupViewer.setLoading(appId, true);
-
-                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && (n.alive || n.subscribed));
+                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && n.alive && n.subscribed);
                 if (aliveNodesInGroup.length > 0) {
+                    if (groupViewer) groupViewer.setLoading(appId, true);
                     const repNode = aliveNodesInGroup.find(n => n.primary) || aliveNodesInGroup[0];
                     const chartOptions = [...options];
                     const repClient = this.clients[repNode.index];
                     if (repClient) {
                         repClient.refresh(chartOptions, repNode.id, "group");
+                    } else if (groupViewer) {
+                        groupViewer.setLoading(appId, false);
                     }
+                } else if (groupViewer) {
+                    groupViewer.setLoading(appId, false);
                 }
             } else {
                 const selectedNode = this.nodes.find(n => n.id === selectedNodeId);
-                if (selectedNode) {
-                    this.viewers[selectedNode.index].setLoading(appId, true);
-                    const nodeOptions = [...options];
+                if (selectedNode && this.viewers[selectedNode.index]) {
                     const client = this.clients[selectedNode.index];
-                    if (client) {
+                    if (client && selectedNode.alive && selectedNode.subscribed) {
+                        this.viewers[selectedNode.index].setLoading(appId, true);
+                        const nodeOptions = [...options];
                         client.refresh(nodeOptions, selectedNode.id);
+                    } else {
+                        this.viewers[selectedNode.index].setLoading(appId, false);
                     }
                 }
             }
@@ -1816,18 +1843,20 @@ class DashboardBuilder {
 
             if (isGroupView) {
                 const groupViewer = this.groupViewers[groupId];
-                if (groupViewer) groupViewer.setLoading(appId, true);
                 if (refreshWithLogs && groupViewer) {
                     groupViewer.clearAllConsoles();
                 }
 
-                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && (n.alive || n.subscribed));
+                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && n.alive && n.subscribed);
                 if (aliveNodesInGroup.length > 0) {
+                    if (groupViewer) groupViewer.setLoading(appId, true);
                     const repNode = aliveNodesInGroup.find(n => n.primary) || aliveNodesInGroup[0];
                     const chartOptions = [...options];
                     const repClient = this.clients[repNode.index];
                     if (repClient) {
                         repClient.refresh(chartOptions, repNode.id, "group");
+                    } else if (groupViewer) {
+                        groupViewer.setLoading(appId, false);
                     }
                     aliveNodesInGroup.forEach(node => {
                         if (node.id !== repNode.id) {
@@ -1838,17 +1867,21 @@ class DashboardBuilder {
                             }
                         }
                     });
+                } else if (groupViewer) {
+                    groupViewer.setLoading(appId, false);
                 }
             } else {
                 const selectedNode = this.nodes.find(n => n.id === selectedNodeId);
                 if (selectedNode && this.viewers[selectedNode.index]) {
-                    this.viewers[selectedNode.index].setLoading(appId, true);
                     if (refreshWithLogs) this.clearConsole(selectedNode.index);
-                    const nodeOptions = [...options];
-                    if (refreshWithLogs) nodeOptions.push("withLogs:true");
                     const client = this.clients[selectedNode.index];
-                    if (client) {
+                    if (client && selectedNode.alive && selectedNode.subscribed) {
+                        this.viewers[selectedNode.index].setLoading(appId, true);
+                        const nodeOptions = [...options];
+                        if (refreshWithLogs) nodeOptions.push("withLogs:true");
                         client.refresh(nodeOptions, selectedNode.id);
+                    } else {
+                        this.viewers[selectedNode.index].setLoading(appId, false);
                     }
                 }
             }
