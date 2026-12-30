@@ -20,8 +20,21 @@ system: {
 logging: {
     console: false
     level: {
-        com.aspectran: debug
-        com.aspectran.aspectow.demo: debug
+        com.aspectran.aspectow.appmon.engine.persist.db.mapper: error
+    }
+    profiles: {
+        dev: {
+            level: {
+                com.aspectran: debug
+            }
+        }
+        prod: {
+            console: false
+            level: {
+                root: info
+                com.aspectran: info
+            }
+        }
     }
 }
 context: {
