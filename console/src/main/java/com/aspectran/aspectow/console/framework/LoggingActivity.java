@@ -100,6 +100,10 @@ public class LoggingActivity {
     public RestResponse data(String group, String nodeId, String filter, Boolean configuredOnly) {
         boolean configured = (configuredOnly == null || configuredOnly);
         String targetNodeId = resolveTargetNodeId(group, nodeId);
+        if (targetNodeId == null && StringUtils.hasText(group) && !isLocalGroup(group)) {
+            return new FailureResponse()
+                    .setError("error", "No active command-capable node found in group: " + group);
+        }
 
         if (isLocalNode(targetNodeId)) {
             try {
@@ -249,10 +253,25 @@ public class LoggingActivity {
         List<Map<String, Object>> nodes = getAvailableNodes();
         String myNodeId = getLocalNodeId();
         String myGroupId = (nodeManager != null ? nodeManager.getGroupId() : null);
-        String resolvedNodeId = resolveTargetNodeId(group, nodeId);
-        if (resolvedNodeId == null) {
-            resolvedNodeId = myNodeId;
+        String resolvedGroup = group;
+        if (!StringUtils.hasText(resolvedGroup) && StringUtils.hasText(nodeId)) {
+            for (Map<String, Object> node : nodes) {
+                if (nodeId.equals(node.get("id"))) {
+                    resolvedGroup = (String)node.get("group");
+                    break;
+                }
+            }
         }
+        if (!StringUtils.hasText(resolvedGroup) && !groups.isEmpty()) {
+            boolean hasMyGroup = StringUtils.hasText(myGroupId) &&
+                    groups.stream().anyMatch(g -> myGroupId.equals(g.get("name")));
+            if (hasMyGroup) {
+                resolvedGroup = myGroupId;
+            } else {
+                resolvedGroup = (String)groups.getFirst().get("name");
+            }
+        }
+        String resolvedNodeId = (StringUtils.hasText(nodeId) ? nodeId : null);
 
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("title", "Framework Logging");
@@ -262,7 +281,7 @@ public class LoggingActivity {
         model.put("myGroupId", myGroupId);
         model.put("groups", groups);
         model.put("nodes", nodes);
-        model.put("selectedGroup", group);
+        model.put("selectedGroup", resolvedGroup);
         model.put("selectedNodeId", resolvedNodeId);
         model.put("readOnly", isReadOnly(translet));
         return model;
@@ -274,16 +293,23 @@ public class LoggingActivity {
                                              String scope,
                                              @NonNull CommandParameters command,
                                              @NonNull LocalAction localAction) throws Exception {
-        String normalizedScope = (StringUtils.hasText(scope) ? scope.trim().toLowerCase() : "node");
+        String normalizedScope = (StringUtils.hasText(scope) ? scope.trim().toLowerCase() :
+                (StringUtils.hasText(nodeId) || !StringUtils.hasText(group) ? "node" : "group"));
         if ("node".equals(normalizedScope)) {
             String targetNodeId = resolveTargetNodeId(group, nodeId);
+            if (targetNodeId == null && StringUtils.hasText(group) && !isLocalGroup(group)) {
+                throw new IllegalStateException("No active command-capable node found in group: " + group);
+            }
             if (isLocalNode(targetNodeId)) {
                 return localAction.execute();
             }
             return executeRemoteJson(targetNodeId, command);
         }
+        if (!"group".equals(normalizedScope)) {
+            throw new IllegalArgumentException("Unsupported apply scope: " + normalizedScope);
+        }
 
-        List<String> targetNodes = resolveTargetNodesForBroadcast(normalizedScope, group, nodeId);
+        List<String> targetNodes = resolveTargetNodesForBroadcast(group, nodeId);
         if (targetNodes.isEmpty()) {
             throw new IllegalStateException("No active target nodes found for scope: " + normalizedScope);
         }
@@ -318,8 +344,7 @@ public class LoggingActivity {
     }
 
     @NonNull
-    private List<String> resolveTargetNodesForBroadcast(@NonNull String scope,
-                                                        @Nullable String group,
+    private List<String> resolveTargetNodesForBroadcast(@Nullable String group,
                                                         @Nullable String nodeId) {
         List<Map<String, Object>> nodes = getAvailableNodes();
         if (nodes.isEmpty()) {
@@ -327,7 +352,7 @@ public class LoggingActivity {
             return (localId != null ? List.of(localId) : Collections.emptyList());
         }
         String targetGroup = group;
-        if ("group".equals(scope) && !StringUtils.hasText(targetGroup)) {
+        if (!StringUtils.hasText(targetGroup)) {
             String effectiveNodeId = resolveTargetNodeId(null, nodeId);
             for (Map<String, Object> node : nodes) {
                 if (effectiveNodeId != null && effectiveNodeId.equals(node.get("id"))) {
@@ -352,7 +377,10 @@ public class LoggingActivity {
             if (!alive || !hasCmd) {
                 continue;
             }
-            if ("cluster".equals(scope) || (targetGroup != null && targetGroup.equals(node.get("group")))) {
+            boolean sameGroup = (targetGroup != null
+                    ? targetGroup.equals(node.get("group"))
+                    : node.get("group") == null);
+            if (sameGroup) {
                 targets.add(id);
             }
         }
@@ -391,10 +419,19 @@ public class LoggingActivity {
         if (StringUtils.hasText(nodeId)) {
             return nodeId;
         }
-        if (StringUtils.hasText(group) && nodeConsoleHelper != null) {
-            return nodeConsoleHelper.findRepresentativeNodeId(group);
+        if (StringUtils.hasText(group)) {
+            if (isLocalGroup(group) && getLocalNodeId() != null) {
+                return getLocalNodeId();
+            }
+            if (nodeConsoleHelper != null) {
+                return nodeConsoleHelper.findRepresentativeNodeId(group);
+            }
         }
         return getLocalNodeId();
+    }
+
+    private boolean isLocalGroup(@Nullable String group) {
+        return (StringUtils.hasText(group) && nodeManager != null && group.equals(nodeManager.getGroupId()));
     }
 
     private boolean isLocalNode(@Nullable String targetNodeId) {

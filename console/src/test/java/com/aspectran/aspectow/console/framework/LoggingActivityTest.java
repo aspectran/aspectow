@@ -97,6 +97,18 @@ class LoggingActivityTest {
     }
 
     @Test
+    void testClusterScopeIsRejected() {
+        LoggingActivity activity = new LoggingActivity(Optional.empty(), Optional.empty(), Optional.empty());
+        Translet adminTranslet = createTransletWithRole("admin", "ADMIN");
+
+        RestResponse levelRes = activity.setLevel(null, null, "cluster", TEST_LOGGER, "DEBUG", adminTranslet);
+        assertEquals(HttpStatus.BAD_REQUEST.value(), levelRes.getStatus());
+
+        RestResponse groupRes = activity.setGroupLevel(null, null, "cluster", "jpetstore", TEST_LOGGER, "TRACE", adminTranslet);
+        assertEquals(HttpStatus.BAD_REQUEST.value(), groupRes.getStatus());
+    }
+
+    @Test
     void testIndexMappingSupportsTrailingSlash() throws NoSuchMethodException {
         Component component = LoggingActivity.class.getAnnotation(Component.class);
         assertNotNull(component);

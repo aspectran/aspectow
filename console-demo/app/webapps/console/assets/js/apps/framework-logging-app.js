@@ -59,9 +59,9 @@ export function mount(container, routeContext) {
             const nodes = ref([]);
             const selectedGroup = ref(routeContext.query?.group || '');
             const selectedNodeId = ref(routeContext.query?.nodeId || '');
+            const inspectedNodeId = ref('');
             const readOnly = ref(false);
 
-            const applyScope = ref('node');
             const configuredOnly = ref(true);
             const searchKeyword = ref('');
             const levelFilter = ref('');
@@ -87,6 +87,10 @@ export function mount(container, routeContext) {
                 }
                 return list.filter(n => n.group === selectedGroup.value);
             });
+
+            const isGroupBroadcast = computed(() => !selectedNodeId.value && visibleNodes.value.length > 1);
+
+            const effectiveScope = computed(() => (isGroupBroadcast.value ? 'group' : 'node'));
 
             const filteredLoggers = computed(() => {
                 const q = searchKeyword.value.trim().toLowerCase();
@@ -139,9 +143,7 @@ export function mount(container, routeContext) {
                     if (res.ok && data.status) {
                         loggingStatus.value = data.status;
                         loggers.value = data.loggers || [];
-                        if (data.nodeId && !selectedNodeId.value) {
-                            selectedNodeId.value = data.nodeId;
-                        }
+                        inspectedNodeId.value = data.nodeId || selectedNodeId.value || myNodeId.value || '';
                         statusBadge.value = { text: 'READY', badgeClass: 'bg-success' };
                     } else {
                         errorMessage.value = data.error?.message || data.error || 'Failed to load logging status.';
@@ -157,8 +159,9 @@ export function mount(container, routeContext) {
             };
 
             const onGroupChange = async () => {
-                const matching = visibleNodes.value;
-                selectedNodeId.value = matching.length > 0 ? matching[0].id : '';
+                selectedNodeId.value = '';
+                errorMessage.value = '';
+                noticeMessage.value = '';
                 await loadLoggingData();
             };
 
@@ -195,6 +198,21 @@ export function mount(container, routeContext) {
                 return data;
             };
 
+            const formatTargetSummary = (data) => {
+                if (isGroupBroadcast.value && Array.isArray(data?.broadcastResults)) {
+                    const total = data.broadcastResults.length;
+                    const succeeded = data.broadcastResults.filter(r => r.success).length;
+                    const failed = data.broadcastResults.filter(r => !r.success);
+                    if (failed.length > 0) {
+                        errorMessage.value = 'Some nodes failed to update: ' +
+                            failed.map(r => `${r.nodeId} (${r.error || 'error'})`).join(', ');
+                    }
+                    return `group '${selectedGroup.value}' (${succeeded}/${total} nodes)`;
+                }
+                const target = inspectedNodeId.value || selectedNodeId.value || myNodeId.value || 'local';
+                return `node '${target}'`;
+            };
+
             const changeLoggerLevel = async (loggerName, level) => {
                 if (readOnly.value) return;
                 savingKey.value = loggerName;
@@ -204,16 +222,17 @@ export function mount(container, routeContext) {
                     const data = await postForm('/framework/logging/level', {
                         group: selectedGroup.value || '',
                         nodeId: selectedNodeId.value || '',
-                        scope: applyScope.value,
+                        scope: effectiveScope.value,
                         loggerName,
                         level: level || 'INHERIT'
                     });
                     if (data.status) {
                         loggingStatus.value = data.status;
                     }
+                    const targetSummary = formatTargetSummary(data);
                     noticeMessage.value = level
-                        ? `Updated ${loggerName} -> ${level} (scope: ${applyScope.value})`
-                        : `Reset ${loggerName} to inherited level (scope: ${applyScope.value})`;
+                        ? `Updated ${loggerName} -> ${level} on ${targetSummary}`
+                        : `Reset ${loggerName} to inherited level on ${targetSummary}`;
                     await loadLoggingData();
                 } catch (err) {
                     errorMessage.value = err?.message || 'Failed to update logger level.';
@@ -237,7 +256,7 @@ export function mount(container, routeContext) {
                     const data = await postForm('/framework/logging/group-level', {
                         group: selectedGroup.value || '',
                         nodeId: selectedNodeId.value || '',
-                        scope: applyScope.value,
+                        scope: effectiveScope.value,
                         groupName: gName,
                         loggerName: lName,
                         level: newGroupLevel.value
@@ -245,7 +264,7 @@ export function mount(container, routeContext) {
                     if (data.status) {
                         loggingStatus.value = data.status;
                     }
-                    noticeMessage.value = `Applied group override [${gName}] ${lName} -> ${newGroupLevel.value}`;
+                    noticeMessage.value = `Applied group override [${gName}] ${lName} -> ${newGroupLevel.value} on ${formatTargetSummary(data)}`;
                     newGroupLogger.value = '';
                 } catch (err) {
                     errorMessage.value = err?.message || 'Failed to apply group override.';
@@ -258,11 +277,12 @@ export function mount(container, routeContext) {
                 if (readOnly.value) return;
                 savingKey.value = `group:${groupName}:${loggerName}`;
                 errorMessage.value = '';
+                noticeMessage.value = '';
                 try {
                     const data = await postForm('/framework/logging/group-level', {
                         group: selectedGroup.value || '',
                         nodeId: selectedNodeId.value || '',
-                        scope: applyScope.value,
+                        scope: effectiveScope.value,
                         groupName,
                         loggerName,
                         level: 'INHERIT'
@@ -270,6 +290,7 @@ export function mount(container, routeContext) {
                     if (data.status) {
                         loggingStatus.value = data.status;
                     }
+                    noticeMessage.value = `Removed group override [${groupName}] ${loggerName} on ${formatTargetSummary(data)}`;
                 } catch (err) {
                     errorMessage.value = err?.message || 'Failed to remove group override.';
                 } finally {
@@ -281,19 +302,21 @@ export function mount(container, routeContext) {
                 if (readOnly.value) return;
                 savingKey.value = `reset:${groupName || 'ALL'}`;
                 errorMessage.value = '';
+                noticeMessage.value = '';
                 try {
                     const data = await postForm('/framework/logging/group-reset', {
                         group: selectedGroup.value || '',
                         nodeId: selectedNodeId.value || '',
-                        scope: applyScope.value,
+                        scope: effectiveScope.value,
                         groupName: groupName || ''
                     });
                     if (data.status) {
                         loggingStatus.value = data.status;
                     }
+                    const targetSummary = formatTargetSummary(data);
                     noticeMessage.value = groupName
-                        ? `Cleared overrides for group '${groupName}'.`
-                        : 'Cleared all logging group overrides.';
+                        ? `Cleared overrides for group '${groupName}' on ${targetSummary}.`
+                        : `Cleared all logging group overrides on ${targetSummary}.`;
                 } catch (err) {
                     errorMessage.value = err?.message || 'Failed to reset group overrides.';
                 } finally {
@@ -319,7 +342,7 @@ export function mount(container, routeContext) {
                     groups.value = state.groups || [];
                     nodes.value = state.nodes || [];
                     selectedGroup.value = state.selectedGroup || '';
-                    selectedNodeId.value = state.selectedNodeId || state.myNodeId || '';
+                    selectedNodeId.value = state.selectedNodeId || '';
                     readOnly.value = Boolean(state.readOnly);
                 }
                 await loadLoggingData();
@@ -333,8 +356,9 @@ export function mount(container, routeContext) {
                 visibleNodes,
                 selectedGroup,
                 selectedNodeId,
+                inspectedNodeId,
+                isGroupBroadcast,
                 readOnly,
-                applyScope,
                 configuredOnly,
                 searchKeyword,
                 levelFilter,
@@ -382,26 +406,17 @@ export function mount(container, routeContext) {
                         <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-1 gap-sm-2">
                             <label for="log-target-group" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Group</label>
                             <select id="log-target-group" v-model="selectedGroup" @change="onGroupChange" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
-                                <option value="">All / Local ({{ myGroupId || 'default' }})</option>
+                                <option v-if="!myGroupId" value="">Local ({{ myNodeId || 'default' }})</option>
                                 <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }} ({{ g.nodeCount }})</option>
                             </select>
                         </div>
                     </div>
-                    <div v-if="visibleNodes.length > 0" class="col-12 col-md-6 col-lg-auto">
+                    <div v-if="visibleNodes.length > 1" class="col-12 col-md-6 col-lg-auto">
                         <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-1 gap-sm-2">
-                            <label for="log-target-node" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Node</label>
+                            <label for="log-target-node" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Target</label>
                             <select id="log-target-node" v-model="selectedNodeId" @change="onNodeChange" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
-                                <option v-for="n in visibleNodes" :key="n.id" :value="n.id">{{ n.title || n.id }} ({{ n.status }})</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div v-if="!readOnly && visibleNodes.length > 1" class="col-12 col-sm-6 col-lg-auto">
-                        <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-1 gap-sm-2">
-                            <label for="log-apply-scope" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Apply Scope</label>
-                            <select id="log-apply-scope" v-model="applyScope" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
-                                <option value="node">Selected Node</option>
-                                <option value="group">Target Group</option>
-                                <option value="cluster">Entire Cluster</option>
+                                <option value="">All Nodes in Group ({{ visibleNodes.length }})</option>
+                                <option v-for="n in visibleNodes" :key="n.id" :value="n.id" :disabled="n.status === 'dead'">{{ n.title || n.id }} ({{ n.status }})</option>
                             </select>
                         </div>
                     </div>
@@ -412,7 +427,16 @@ export function mount(container, routeContext) {
                         </button>
                     </div>
                     <div class="col text-end">
-                        <span class="badge status-pill" :class="statusBadge.badgeClass">{{ statusBadge.text }}</span>
+                        <div class="d-flex flex-wrap align-items-sm-center justify-content-end gap-1 gap-md-2">
+                            <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">
+                                <i class="bi me-1" :class="isGroupBroadcast ? 'bi-broadcast' : 'bi-hdd'"></i>
+                                <span>Viewing: <strong>{{ inspectedNodeId }}</strong></span>
+                                <span v-if="!readOnly && visibleNodes.length > 1" class="ms-1 opacity-75">
+                                    ({{ isGroupBroadcast ? 'Applies to Group' : 'Single Node' }})
+                                </span>
+                            </span>
+                            <span class="badge status-pill" :class="statusBadge.badgeClass">{{ statusBadge.text }}</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -485,10 +509,10 @@ export function mount(container, routeContext) {
                             <table class="table table-hover table-sm align-middle mb-0">
                                 <thead class="sticky-top bg-body">
                                     <tr>
-                                        <th>Logger</th>
-                                        <th style="width: 100px;">Configured</th>
-                                        <th style="width: 80px;">Effective</th>
-                                        <th v-if="!readOnly" class="text-nowrap" style="width: 170px;">Adjust Level</th>
+                                        <th class="text-muted small text-uppercase ps-2">Logger</th>
+                                        <th class="text-muted small text-uppercase" style="width: 100px;">Configured</th>
+                                        <th class="text-muted small text-uppercase" style="width: 80px;">Effective</th>
+                                        <th v-if="!readOnly" class="text-nowrap text-muted small text-uppercase" style="width: 170px;">Adjust Level</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -499,7 +523,7 @@ export function mount(container, routeContext) {
                                         <td :colspan="readOnly ? 3 : 4" class="text-center py-4 text-muted">No matching loggers found.</td>
                                     </tr>
                                     <tr v-else v-for="item in filteredLoggers" :key="item.name">
-                                        <td class="font-monospace small text-break">{{ item.name }}</td>
+                                        <td class="font-monospace small text-break ps-2">{{ item.name }}</td>
                                         <td>
                                             <span v-if="item.configuredLevel" class="badge" :class="levelBadgeClass(item.configuredLevel)">{{ item.configuredLevel }}</span>
                                             <span v-else class="text-muted small">(inherit)</span>
@@ -507,7 +531,7 @@ export function mount(container, routeContext) {
                                         <td>
                                             <span class="badge" :class="levelBadgeClass(item.effectiveLevel)">{{ item.effectiveLevel }}</span>
                                         </td>
-                                        <td v-if="!readOnly">
+                                        <td v-if="!readOnly" class="pe-2">
                                             <!-- Compact dropdown + Reset for medium/laptop viewports -->
                                             <div class="d-flex d-xl-none align-items-center gap-1">
                                                 <select class="form-select form-select-sm py-0"
@@ -589,7 +613,7 @@ export function mount(container, routeContext) {
 
                 <div class="col-xl-4 mb-3">
                     <div class="card shadow-sm">
-                        <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <span class="fw-bold small d-flex align-items-center gap-2">
                                 <span><i class="bi bi-funnel me-1"></i> Per-Group Tracing (TurboFilter)</span>
                                 <span v-if="totalGroupRuleCount > 0"
@@ -599,7 +623,7 @@ export function mount(container, routeContext) {
                             </span>
                             <button v-if="!readOnly && groupOverrideEntries.length > 0"
                                     type="button"
-                                    class="btn btn-sm btn-outline-danger py-0 text-nowrap"
+                                    class="btn btn-xs btn-outline-danger py-0 text-nowrap ms-auto"
                                     @click="resetGroup('')">Reset All</button>
                         </div>
                         <div class="card-body">
