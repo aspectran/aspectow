@@ -183,7 +183,8 @@ public abstract class NodeManagerBuilder {
 
         // Forcefully set the base path for node endpoint
         for (NodeInfo info : nodeInfoHolder.getNodeInfoList()) {
-            info.touchEndpointConfig().setPath(NodeMessageProtocol.NODES_BASE_PATH + "/" + nodeId);
+            String endpointNodeId = (clusterConfig.isGatewayMode() ? nodeId : info.getId());
+            info.touchEndpointConfig().setPath(NodeMessageProtocol.NODES_BASE_PATH + "/" + endpointNodeId);
         }
 
         // Auto-detect host if not specified

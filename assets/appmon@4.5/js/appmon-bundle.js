@@ -787,6 +787,7 @@ class PollingClient extends BaseClient {
                 "Accept": "application/json"
             },
             body: params ? params.toString() : undefined,
+            credentials: "include",
             cache: "no-store",
             signal
         });

@@ -18,7 +18,7 @@
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-12-29
+ * @last-modified 2026-12-30
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
@@ -93,6 +93,7 @@ class PollingClient extends BaseClient {
                 "Accept": "application/json"
             },
             body: params ? params.toString() : undefined,
+            credentials: "include",
             cache: "no-store",
             signal
         });
