@@ -110,6 +110,14 @@ export function mount(container, routeContext) {
                 }));
             });
 
+            const totalGroupRuleCount = computed(() =>
+                groupOverrideEntries.value.reduce((sum, grp) => sum + grp.rules.length, 0)
+            );
+
+            const knownLoggerNames = computed(() =>
+                (loggers.value || []).map(item => item.name)
+            );
+
             const loadLoggingData = async () => {
                 statusBadge.value = { text: 'LOADING...', badgeClass: 'bg-warning' };
                 loading.value = loggers.value.length === 0;
@@ -162,6 +170,15 @@ export function mount(container, routeContext) {
                 if (configuredOnly.value === only) return;
                 configuredOnly.value = only;
                 await loadLoggingData();
+            };
+
+            const clearSearch = () => {
+                searchKeyword.value = '';
+            };
+
+            const onSelectLoggerLevel = (loggerName, event) => {
+                const value = event?.target?.value || '';
+                changeLoggerLevel(loggerName, value || null);
             };
 
             const postForm = async (path, payload) => {
@@ -324,6 +341,8 @@ export function mount(container, routeContext) {
                 loggingStatus,
                 filteredLoggers,
                 groupOverrideEntries,
+                totalGroupRuleCount,
+                knownLoggerNames,
                 loading,
                 refreshing,
                 savingKey,
@@ -338,6 +357,8 @@ export function mount(container, routeContext) {
                 onGroupChange,
                 onNodeChange,
                 toggleConfiguredOnly,
+                clearSearch,
+                onSelectLoggerLevel,
                 changeLoggerLevel,
                 addOrUpdateGroupRule,
                 removeGroupRule,
@@ -345,10 +366,10 @@ export function mount(container, routeContext) {
             };
         },
         template: `
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
+            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-2 gap-md-3 mb-3">
                 <div>
-                    <div class="d-flex align-items-center gap-2 mb-1">
-                        <h3 class="fw-bold mb-0"><i class="bi bi-journal-text me-2"></i> Framework Logging</h3>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <h3 class="fw-bold mb-0"><i class="bi bi-journal-text me-2"></i>Framework Logging</h3>
                         <span v-if="readOnly" class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">READ-ONLY (DEMO/VIEWER)</span>
                     </div>
                     <p class="text-muted mb-0 small">Inspect runtime logging engine status and dynamically adjust global or per-group logger levels</p>
@@ -357,30 +378,37 @@ export function mount(container, routeContext) {
 
             <div class="card target-selector mb-3">
                 <div class="row align-items-center g-2">
-                    <div v-if="groups.length > 0" class="col-12 col-md-auto">
-                        <label for="log-target-group" class="fw-bold small text-muted text-uppercase me-2">Group</label>
-                        <select id="log-target-group" v-model="selectedGroup" @change="onGroupChange" class="form-select form-select-sm d-inline-block w-auto">
-                            <option value="">All / Local ({{ myGroupId || 'default' }})</option>
-                            <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }} ({{ g.nodeCount }})</option>
-                        </select>
+                    <div v-if="groups.length > 0" class="col-12 col-md-6 col-lg-auto">
+                        <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-1 gap-sm-2">
+                            <label for="log-target-group" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Group</label>
+                            <select id="log-target-group" v-model="selectedGroup" @change="onGroupChange" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
+                                <option value="">All / Local ({{ myGroupId || 'default' }})</option>
+                                <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }} ({{ g.nodeCount }})</option>
+                            </select>
+                        </div>
                     </div>
-                    <div v-if="visibleNodes.length > 0" class="col-12 col-md-auto">
-                        <label for="log-target-node" class="fw-bold small text-muted text-uppercase me-2">Node</label>
-                        <select id="log-target-node" v-model="selectedNodeId" @change="onNodeChange" class="form-select form-select-sm d-inline-block w-auto">
-                            <option v-for="n in visibleNodes" :key="n.id" :value="n.id">{{ n.title || n.id }} ({{ n.status }})</option>
-                        </select>
+                    <div v-if="visibleNodes.length > 0" class="col-12 col-md-6 col-lg-auto">
+                        <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-1 gap-sm-2">
+                            <label for="log-target-node" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Node</label>
+                            <select id="log-target-node" v-model="selectedNodeId" @change="onNodeChange" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
+                                <option v-for="n in visibleNodes" :key="n.id" :value="n.id">{{ n.title || n.id }} ({{ n.status }})</option>
+                            </select>
+                        </div>
                     </div>
-                    <div v-if="!readOnly && visibleNodes.length > 1" class="col-12 col-md-auto">
-                        <label for="log-apply-scope" class="fw-bold small text-muted text-uppercase me-2">Apply Scope</label>
-                        <select id="log-apply-scope" v-model="applyScope" class="form-select form-select-sm d-inline-block w-auto">
-                            <option value="node">Selected Node</option>
-                            <option value="group">Target Group</option>
-                            <option value="cluster">Entire Cluster</option>
-                        </select>
+                    <div v-if="!readOnly && visibleNodes.length > 1" class="col-12 col-sm-6 col-lg-auto">
+                        <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-1 gap-sm-2">
+                            <label for="log-apply-scope" class="fw-bold small text-muted text-uppercase text-nowrap mb-0">Apply Scope</label>
+                            <select id="log-apply-scope" v-model="applyScope" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
+                                <option value="node">Selected Node</option>
+                                <option value="group">Target Group</option>
+                                <option value="cluster">Entire Cluster</option>
+                            </select>
+                        </div>
                     </div>
                     <div class="col-auto">
                         <button type="button" class="btn btn-sm btn-outline-secondary" title="Refresh Logging State" @click="loadLoggingData">
                             <i class="bi bi-arrow-clockwise" :class="{ spin: refreshing }"></i>
+                            <span class="d-sm-none ms-1">Refresh</span>
                         </button>
                     </div>
                     <div class="col text-end">
@@ -389,66 +417,78 @@ export function mount(container, routeContext) {
                 </div>
             </div>
 
-            <div v-if="errorMessage" class="alert alert-danger py-2 px-3 small mb-3">
+            <div v-if="errorMessage" class="alert alert-danger alert-dismissible small mb-3" role="alert">
                 <i class="bi bi-exclamation-octagon-fill me-1"></i> {{ errorMessage }}
+                <button type="button" class="btn-close" aria-label="Close" @click="errorMessage = ''"></button>
             </div>
-            <div v-if="noticeMessage" class="alert alert-success py-2 px-3 small mb-3">
+            <div v-if="noticeMessage" class="alert alert-success alert-dismissible small mb-3" role="alert">
                 <i class="bi bi-check-circle-fill me-1"></i> {{ noticeMessage }}
+                <button type="button" class="btn-close" aria-label="Close" @click="noticeMessage = ''"></button>
             </div>
 
             <div v-if="loggingStatus" class="card shadow-sm mb-3">
                 <div class="card-body py-2 px-3">
                     <div class="row g-2 small align-items-center">
-                        <div class="col-md-3">
-                            <span class="text-muted">Engine Mode:</span>
+                        <div class="col-6 col-xl-auto pe-xl-3">
+                            <span class="text-muted">Engine:</span>
                             <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle ms-1">{{ loggingStatus.engineMode }}</span>
                         </div>
-                        <div class="col-md-3 text-truncate" :title="loggingStatus.logsDir || ''">
-                            <span class="text-muted">Logs Dir:</span>
-                            <code class="ms-1">{{ loggingStatus.logsDir || '(default)' }}</code>
-                        </div>
-                        <div class="col-md-3">
+                        <div class="col-6 col-xl-auto pe-xl-3">
                             <span class="text-muted">Boot Replay:</span>
                             <strong class="ms-1">{{ loggingStatus.replayedBootEventCount }}</strong> events
                         </div>
-                        <div class="col-md-3">
-                            <span class="text-muted">Appenders:</span>
+                        <div class="col-12 col-md-6 col-xl d-flex align-items-baseline gap-1" style="min-width: 0;" :title="loggingStatus.logsDir || ''">
+                            <span class="text-muted text-nowrap">Logs Dir:</span>
+                            <code class="text-truncate d-inline-block" style="min-width: 0;">{{ loggingStatus.logsDir || '(default)' }}</code>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-auto d-flex flex-wrap align-items-center gap-1">
+                            <span class="text-muted me-1">Appenders:</span>
                             <span v-for="appName in loggingStatus.activeAppenders" :key="appName"
-                                  class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle ms-1">{{ appName }}</span>
+                                  class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">{{ appName }}</span>
                         </div>
                     </div>
                 </div>
             </div>
 
             <div class="row gx-3">
-                <div class="col-lg-8 mb-3">
-                    <div class="card shadow-sm">
-                        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-                            <div class="btn-group btn-group-sm">
-                                <button type="button" class="btn" :class="configuredOnly ? 'btn-primary' : 'btn-outline-secondary'"
-                                        @click="toggleConfiguredOnly(true)">Configured Only</button>
-                                <button type="button" class="btn" :class="!configuredOnly ? 'btn-primary' : 'btn-outline-secondary'"
-                                        @click="toggleConfiguredOnly(false)">All Loggers</button>
+                <div class="col-xl-8 mb-3">
+                    <div class="card shadow-sm overflow-hidden">
+                        <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-stretch align-items-md-center gap-2">
+                            <div class="d-flex align-items-center justify-content-between gap-2">
+                                <div class="btn-group btn-group-sm">
+                                    <button type="button" class="btn" :class="configuredOnly ? 'btn-primary' : 'btn-outline-secondary'"
+                                            @click="toggleConfiguredOnly(true)">Configured Only</button>
+                                    <button type="button" class="btn" :class="!configuredOnly ? 'btn-primary' : 'btn-outline-secondary'"
+                                            @click="toggleConfiguredOnly(false)">All Loggers</button>
+                                </div>
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">
+                                    {{ filteredLoggers.length }}
+                                </span>
                             </div>
-                            <div class="d-flex flex-wrap align-items-center gap-2">
-                                <select v-model="levelFilter" class="form-select form-select-sm w-auto">
+                            <div class="d-flex flex-wrap flex-sm-nowrap align-items-center gap-2 flex-grow-1 flex-md-grow-0 justify-content-md-end">
+                                <select v-model="levelFilter" class="form-select form-select-sm" style="width: auto; min-width: 110px;">
                                     <option value="">All Levels</option>
                                     <option v-for="lvl in LEVELS" :key="lvl" :value="lvl">{{ lvl }}</option>
                                 </select>
-                                <div class="input-group input-group-sm" style="width: 240px;">
+                                <div class="input-group input-group-sm flex-grow-1 flex-md-grow-0" style="min-width: 170px;">
                                     <span class="input-group-text bg-transparent"><i class="bi bi-search"></i></span>
                                     <input type="text" v-model="searchKeyword" class="form-control" placeholder="Search logger name..." @keyup.enter="loadLoggingData"/>
+                                    <button v-if="searchKeyword" type="button" class="btn btn-outline-secondary" title="Clear search" @click="clearSearch">
+                                        <i class="bi bi-x"></i>
+                                    </button>
                                 </div>
                             </div>
                         </div>
-                        <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+
+                        <!-- Desktop / Tablet Table View (>= md) -->
+                        <div class="d-none d-md-block table-responsive" style="max-height: 560px; overflow-y: auto;">
                             <table class="table table-hover table-sm align-middle mb-0">
                                 <thead class="sticky-top bg-body">
                                     <tr>
                                         <th>Logger</th>
-                                        <th style="width: 110px;">Configured</th>
-                                        <th style="width: 110px;">Effective</th>
-                                        <th v-if="!readOnly" style="width: 280px;">Adjust Level</th>
+                                        <th style="width: 100px;">Configured</th>
+                                        <th style="width: 80px;">Effective</th>
+                                        <th v-if="!readOnly" class="text-nowrap" style="width: 170px;">Adjust Level</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -468,7 +508,25 @@ export function mount(container, routeContext) {
                                             <span class="badge" :class="levelBadgeClass(item.effectiveLevel)">{{ item.effectiveLevel }}</span>
                                         </td>
                                         <td v-if="!readOnly">
-                                            <div class="btn-group btn-group-sm">
+                                            <!-- Compact dropdown + Reset for medium/laptop viewports -->
+                                            <div class="d-flex d-xl-none align-items-center gap-1">
+                                                <select class="form-select form-select-sm py-0"
+                                                        style="min-width: 105px;"
+                                                        :value="item.configuredLevel || ''"
+                                                        :disabled="savingKey === item.name"
+                                                        @change="onSelectLoggerLevel(item.name, $event)">
+                                                    <option v-if="item.name !== 'ROOT'" value="">(inherit)</option>
+                                                    <option v-for="lvl in LEVELS" :key="lvl" :value="lvl">{{ lvl }}</option>
+                                                </select>
+                                                <button v-if="item.name !== 'ROOT' && item.configuredLevel"
+                                                        type="button"
+                                                        class="btn btn-sm btn-outline-danger py-0 px-2 text-nowrap"
+                                                        title="Reset to inherited level"
+                                                        :disabled="savingKey === item.name"
+                                                        @click="changeLoggerLevel(item.name, null)">Reset</button>
+                                            </div>
+                                            <!-- Quick 1-click button group for wide screens (>= xxl) -->
+                                            <div class="d-none d-xl-flex btn-group btn-group-sm">
                                                 <button v-for="lvl in LEVELS" :key="lvl" type="button"
                                                         class="btn btn-outline-secondary py-0 px-1"
                                                         style="font-size: 0.7rem;"
@@ -488,16 +546,60 @@ export function mount(container, routeContext) {
                                 </tbody>
                             </table>
                         </div>
+
+                        <!-- Narrow / Mobile Card List View (< md) -->
+                        <div class="d-md-none" style="max-height: 62vh; overflow-y: auto;">
+                            <div v-if="loading" class="text-center py-4 text-muted small">Loading loggers...</div>
+                            <div v-else-if="filteredLoggers.length === 0" class="text-center py-4 text-muted small">No matching loggers found.</div>
+                            <div v-else class="list-group list-group-flush">
+                                <div v-for="item in filteredLoggers" :key="item.name" class="list-group-item px-3 py-2">
+                                    <div class="font-monospace small fw-semibold text-break mb-1">{{ item.name }}</div>
+                                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                        <div class="d-flex flex-wrap align-items-center gap-2 small">
+                                            <span>
+                                                <span class="text-muted me-1">Effective:</span>
+                                                <span class="badge" :class="levelBadgeClass(item.effectiveLevel)">{{ item.effectiveLevel }}</span>
+                                            </span>
+                                            <span>
+                                                <span class="text-muted me-1">Configured:</span>
+                                                <span v-if="item.configuredLevel" class="badge" :class="levelBadgeClass(item.configuredLevel)">{{ item.configuredLevel }}</span>
+                                                <span v-else class="text-muted">(inherit)</span>
+                                            </span>
+                                        </div>
+                                        <button v-if="!readOnly && item.name !== 'ROOT' && item.configuredLevel"
+                                                type="button"
+                                                class="btn btn-sm btn-outline-danger py-0 px-2"
+                                                style="font-size: 0.75rem;"
+                                                :disabled="savingKey === item.name"
+                                                @click="changeLoggerLevel(item.name, null)">Reset</button>
+                                    </div>
+                                    <div v-if="!readOnly" class="d-grid gap-1 mt-2" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+                                        <button v-for="lvl in LEVELS" :key="lvl" type="button"
+                                                class="btn btn-sm py-1"
+                                                style="font-size: 0.75rem;"
+                                                :class="item.configuredLevel === lvl ? 'btn-primary' : 'btn-outline-secondary'"
+                                                :disabled="savingKey === item.name"
+                                                @click="changeLoggerLevel(item.name, lvl)">{{ lvl }}</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="col-lg-4 mb-3">
+                <div class="col-xl-4 mb-3">
                     <div class="card shadow-sm">
-                        <div class="card-header d-flex justify-content-between align-items-center">
-                            <span class="fw-bold small"><i class="bi bi-funnel me-1"></i> Per-Group Tracing (TurboFilter)</span>
+                        <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                            <span class="fw-bold small d-flex align-items-center gap-2">
+                                <span><i class="bi bi-funnel me-1"></i> Per-Group Tracing (TurboFilter)</span>
+                                <span v-if="totalGroupRuleCount > 0"
+                                      class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
+                                    {{ totalGroupRuleCount }}
+                                </span>
+                            </span>
                             <button v-if="!readOnly && groupOverrideEntries.length > 0"
                                     type="button"
-                                    class="btn btn-sm btn-outline-danger py-0"
+                                    class="btn btn-sm btn-outline-danger py-0 text-nowrap"
                                     @click="resetGroup('')">Reset All</button>
                         </div>
                         <div class="card-body">
@@ -508,13 +610,16 @@ export function mount(container, routeContext) {
                                 </div>
                                 <div class="mb-2">
                                     <label class="form-label small text-muted mb-1">Logger / Package</label>
-                                    <input type="text" v-model="newGroupLogger" class="form-control form-control-sm" placeholder="e.g. com.aspectran.mybatis"/>
+                                    <input type="text" v-model="newGroupLogger" list="known-logger-names" class="form-control form-control-sm" placeholder="e.g. com.aspectran.mybatis"/>
+                                    <datalist id="known-logger-names">
+                                        <option v-for="name in knownLoggerNames" :key="name" :value="name"/>
+                                    </datalist>
                                 </div>
                                 <div class="d-flex gap-2">
                                     <select v-model="newGroupLevel" class="form-select form-select-sm">
                                         <option v-for="lvl in LEVELS" :key="lvl" :value="lvl">{{ lvl }}</option>
                                     </select>
-                                    <button type="button" class="btn btn-sm btn-primary text-nowrap" @click="addOrUpdateGroupRule">Apply</button>
+                                    <button type="button" class="btn btn-sm btn-primary text-nowrap px-3" @click="addOrUpdateGroupRule">Apply</button>
                                 </div>
                             </div>
 
@@ -524,17 +629,19 @@ export function mount(container, routeContext) {
                             <div v-else class="d-flex flex-column gap-2">
                                 <div v-for="grp in groupOverrideEntries" :key="grp.groupName" class="border rounded p-2">
                                     <div class="d-flex justify-content-between align-items-center mb-1">
-                                        <strong class="small">{{ grp.groupName }}</strong>
-                                        <button v-if="!readOnly" type="button" class="btn btn-link btn-sm text-danger p-0 text-decoration-none"
+                                        <strong class="small text-break">{{ grp.groupName }}</strong>
+                                        <button v-if="!readOnly" type="button" class="btn btn-link btn-sm text-danger p-0 text-decoration-none text-nowrap ms-2"
                                                 @click="resetGroup(grp.groupName)">Clear</button>
                                     </div>
                                     <div v-for="[loggerName, lvl] in grp.rules" :key="loggerName"
-                                         class="d-flex justify-content-between align-items-center small py-1 border-top">
-                                        <span class="font-monospace text-truncate me-2" :title="loggerName">{{ loggerName }}</span>
-                                        <div class="d-flex align-items-center gap-1">
+                                         class="d-flex justify-content-between align-items-center small py-1 border-top gap-2">
+                                        <span class="font-monospace text-truncate flex-grow-1" style="min-width: 0;" :title="loggerName">{{ loggerName }}</span>
+                                        <div class="d-flex align-items-center gap-1 flex-shrink-0">
                                             <span class="badge" :class="levelBadgeClass(lvl)">{{ lvl }}</span>
-                                            <button v-if="!readOnly" type="button" class="btn-close" style="font-size: 0.6rem;"
-                                                    title="Remove rule" @click="removeGroupRule(grp.groupName, loggerName)"></button>
+                                            <button v-if="!readOnly" type="button" class="btn btn-sm btn-link text-muted p-1 lh-1 text-decoration-none"
+                                                    title="Remove rule" @click="removeGroupRule(grp.groupName, loggerName)">
+                                                <i class="bi bi-x-lg" style="font-size: 0.75rem;"></i>
+                                            </button>
                                         </div>
                                     </div>
                                 </div>

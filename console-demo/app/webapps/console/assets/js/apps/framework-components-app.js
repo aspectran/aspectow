@@ -375,6 +375,7 @@ export function mount(container, routeContext) {
                     <div class="col-auto">
                         <button id="btn-refresh" type="button" class="btn btn-sm btn-outline-secondary" title="Refresh Components Data" @click="refreshData">
                             <i class="bi bi-arrow-clockwise" :class="{ spin: refreshing }"></i>
+                            <span class="d-sm-none ms-1">Refresh</span>
                         </button>
                     </div>
                     <div class="col text-end">
