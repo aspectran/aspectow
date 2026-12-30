@@ -19,6 +19,7 @@ import com.aspectran.aspectow.appmon.engine.config.PollingConfig;
 import com.aspectran.aspectow.appmon.engine.manager.AppMonManager;
 import com.aspectran.aspectow.appmon.engine.relay.MessageRelayManager;
 import com.aspectran.aspectow.appmon.engine.relay.RelaySession;
+import com.aspectran.aspectow.node.manager.NodeMessageProtocol;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.component.AbstractComponent;
 import com.aspectran.core.component.session.SessionIdGenerator;
@@ -42,9 +43,9 @@ import java.util.Map;
  */
 public class PollingSessionManager extends AbstractComponent {
 
-    private static final String SESSION_ID_COOKIE_NAME = PollingSessionManager.class.getName() + ".SESSION_ID";
+    private static final String SESSION_ID_COOKIE_PREFIX = "APPMON_PSID";
 
-    private final CookieGenerator sessionIdCookieGenerator = new CookieGenerator(SESSION_ID_COOKIE_NAME);
+    private final CookieGenerator sessionIdCookieGenerator;
 
     private final SessionIdGenerator sessionIdGenerator = new SessionIdGenerator();
 
@@ -63,6 +64,10 @@ public class PollingSessionManager extends AbstractComponent {
      * @param appMonManager the main application manager
      */
     public PollingSessionManager(@NonNull AppMonManager appMonManager) {
+        String cookieName = NodeMessageProtocol.getPollingSessionCookieName(
+                SESSION_ID_COOKIE_PREFIX, appMonManager.getNodeId());
+        this.sessionIdCookieGenerator = new CookieGenerator(cookieName);
+        this.sessionIdCookieGenerator.setCookieHttpOnly(true);
         this.messageRelayManager = appMonManager.getMessageRelayManager();
         this.pollingConfig = appMonManager.getPollingConfig();
         this.broadcastMessageBuffer = new BroadcastMessageBuffer();

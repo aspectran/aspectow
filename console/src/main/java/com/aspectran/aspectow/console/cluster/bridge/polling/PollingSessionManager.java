@@ -16,6 +16,7 @@
 package com.aspectran.aspectow.console.cluster.bridge.polling;
 
 import com.aspectran.aspectow.node.management.nodes.bridge.NodeSession;
+import com.aspectran.aspectow.node.manager.NodeMessageProtocol;
 import com.aspectran.core.activity.Translet;
 import com.aspectran.core.component.AbstractComponent;
 import com.aspectran.core.component.session.SessionIdGenerator;
@@ -35,9 +36,9 @@ import java.util.Map;
  */
 class PollingSessionManager extends AbstractComponent {
 
-    private static final String SESSION_ID_COOKIE_NAME = PollingSessionManager.class.getName() + ".SESSION_ID";
+    private static final String SESSION_ID_COOKIE_PREFIX = "CONSOLE_NODE_PSID";
 
-    private final CookieGenerator sessionIdCookieGenerator = new CookieGenerator(SESSION_ID_COOKIE_NAME);
+    private final CookieGenerator sessionIdCookieGenerator;
 
     private final SessionIdGenerator sessionIdGenerator = new SessionIdGenerator();
 
@@ -53,7 +54,11 @@ class PollingSessionManager extends AbstractComponent {
      * Instantiates a new {@code PollingSessionManager} with the specified node bridge.
      * @param bridge the polling node management bridge associated with this manager
      */
-    public PollingSessionManager(PollingNodeBridge bridge) {
+    public PollingSessionManager(@NonNull PollingNodeBridge bridge) {
+        String nodeId = (bridge.getRemoteNodeManager() != null ? bridge.getRemoteNodeManager().getNodeId() : null);
+        this.sessionIdCookieGenerator = new CookieGenerator(
+                NodeMessageProtocol.getPollingSessionCookieName(SESSION_ID_COOKIE_PREFIX, nodeId));
+        this.sessionIdCookieGenerator.setCookieHttpOnly(true);
         this.bridge = bridge;
         this.broadcastMessageBuffer = new BroadcastMessageBuffer();
     }

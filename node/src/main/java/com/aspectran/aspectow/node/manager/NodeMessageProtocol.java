@@ -17,6 +17,7 @@ package com.aspectran.aspectow.node.manager;
 
 import com.aspectran.utils.StringUtils;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Defines the Redis key structures and communication patterns used for
@@ -215,6 +216,33 @@ public abstract class NodeMessageProtocol {
     @NonNull
     public static String getRelaySubscriptionPattern(String category, String clusterId, String nodeId) {
         return KEY_PREFIX + TYPE_RELAY + ":" + category + ":" + clusterId + ":" + nodeId + ":*";
+    }
+
+    /**
+     * Builds a short, node-scoped HTTP cookie name for polling sessions.
+     * Characters outside {@code [A-Za-z0-9_-]} in the node ID are replaced with
+     * {@code '_'} to ensure RFC 6265 cookie-name compliance.
+     * @param prefix the component-specific cookie prefix
+     * @param nodeId the node ID, or {@code null} if unavailable
+     * @return the cookie name
+     */
+    @NonNull
+    public static String getPollingSessionCookieName(@NonNull String prefix, @Nullable String nodeId) {
+        if (!StringUtils.hasText(nodeId)) {
+            return prefix;
+        }
+        StringBuilder sb = new StringBuilder(prefix.length() + 1 + nodeId.length());
+        sb.append(prefix).append('_');
+        for (int i = 0; i < nodeId.length(); i++) {
+            char ch = nodeId.charAt(i);
+            if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+                sb.append(ch);
+            } else {
+                sb.append('_');
+            }
+        }
+        return sb.toString();
     }
 
 }
