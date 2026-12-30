@@ -174,6 +174,40 @@ public class LoggingActivity {
         }
     }
 
+    @RequestToPost("/reset")
+    public RestResponse resetLevel(String group,
+                                   String nodeId,
+                                   String scope,
+                                   String loggerName,
+                                   Translet translet) {
+        if (isReadOnly(translet)) {
+            return new FailureResponse().forbidden();
+        }
+        if (!StringUtils.hasText(loggerName)) {
+            return new FailureResponse().setError("error", "loggerName must be specified").badRequest();
+        }
+
+        CommandParameters command = new CommandParameters()
+                .setCommandName("logging")
+                .setParameter("mode", "reset-level")
+                .setParameter("loggerName", loggerName);
+
+        try {
+            Map<String, Object> result = applyToScope(group, nodeId, scope, command,
+                    () -> loggingControlService.resetLoggerLevel(loggerName));
+            ToStringBuilder tsb = newAuditLog(translet, scope, group, nodeId)
+                    .append("logger", loggerName)
+                    .append("action", "RESET");
+            logger.info(tsb.toString());
+            return new DefaultRestResponse(result).nullWritable(true).ok();
+        } catch (IllegalArgumentException e) {
+            return new FailureResponse().setError("error", e.getMessage()).badRequest();
+        } catch (Exception e) {
+            logger.error("Failed to reset logger level for {}", loggerName, e);
+            return new FailureResponse().setError("error", e.getMessage());
+        }
+    }
+
     @RequestToPost("/group-level")
     public RestResponse setGroupLevel(String group,
                                       String nodeId,

@@ -232,7 +232,7 @@ export function mount(container, routeContext) {
                     const targetSummary = formatTargetSummary(data);
                     noticeMessage.value = level
                         ? `Updated ${loggerName} -> ${level} on ${targetSummary}`
-                        : `Reset ${loggerName} to inherited level on ${targetSummary}`;
+                        : `Switched ${loggerName} to inherited level on ${targetSummary}`;
                     await loadLoggingData();
                 } catch (err) {
                     errorMessage.value = err?.message || 'Failed to update logger level.';
@@ -240,6 +240,41 @@ export function mount(container, routeContext) {
                     savingKey.value = '';
                 }
             };
+
+            const resetLoggerLevel = async (item) => {
+                if (readOnly.value || !item) return;
+                savingKey.value = item.name;
+                errorMessage.value = '';
+                noticeMessage.value = '';
+                try {
+                    const data = await postForm('/framework/logging/reset', {
+                        group: selectedGroup.value || '',
+                        nodeId: selectedNodeId.value || '',
+                        scope: effectiveScope.value,
+                        loggerName: item.name
+                    });
+                    if (data.status) {
+                        loggingStatus.value = data.status;
+                    }
+                    const targetSummary = formatTargetSummary(data);
+                    noticeMessage.value = item.initialLevel
+                        ? `Reset ${item.name} to initial level (${item.initialLevel}) on ${targetSummary}`
+                        : `Reset ${item.name} to inherited level on ${targetSummary}`;
+                    await loadLoggingData();
+                } catch (err) {
+                    errorMessage.value = err?.message || 'Failed to reset logger level.';
+                } finally {
+                    savingKey.value = '';
+                }
+            };
+
+            const isLevelModified = (item) =>
+                (item?.configuredLevel || null) !== (item?.initialLevel || null);
+
+            const resetButtonTitle = (item) =>
+                item?.initialLevel
+                    ? `Reset to initial level (${item.initialLevel})`
+                    : 'Reset to inherited level';
 
             const addOrUpdateGroupRule = async () => {
                 if (readOnly.value) return;
@@ -384,20 +419,23 @@ export function mount(container, routeContext) {
                 clearSearch,
                 onSelectLoggerLevel,
                 changeLoggerLevel,
+                resetLoggerLevel,
+                isLevelModified,
+                resetButtonTitle,
                 addOrUpdateGroupRule,
                 removeGroupRule,
                 resetGroup
             };
         },
         template: `
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-2 gap-md-3 mb-3">
+            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-end gap-2 gap-md-3 mb-3">
                 <div>
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                         <h3 class="fw-bold mb-0"><i class="bi bi-journal-text me-2"></i>Framework Logging</h3>
-                        <span v-if="readOnly" class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">READ-ONLY (DEMO/VIEWER)</span>
                     </div>
                     <p class="text-muted mb-0 small">Inspect runtime logging engine status and dynamically adjust global or per-group logger levels</p>
                 </div>
+                <span v-if="readOnly" class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">READ-ONLY (DEMO/VIEWER)</span>
             </div>
 
             <div class="card target-selector mb-3">
@@ -423,7 +461,7 @@ export function mount(container, routeContext) {
                     <div class="col-auto">
                         <button type="button" class="btn btn-sm btn-outline-secondary" title="Refresh Logging State" @click="loadLoggingData">
                             <i class="bi bi-arrow-clockwise" :class="{ spin: refreshing }"></i>
-                            <span class="d-sm-none ms-1">Refresh</span>
+                            <span class="d-md-none ms-1">Refresh</span>
                         </button>
                     </div>
                     <div class="col text-end">
@@ -475,7 +513,7 @@ export function mount(container, routeContext) {
             </div>
 
             <div class="row gx-3">
-                <div class="col-xl-8 mb-3">
+                <div class="col-xxl-8 mb-3">
                     <div class="card shadow-sm overflow-hidden">
                         <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-stretch align-items-md-center gap-2">
                             <div class="d-flex align-items-center justify-content-between gap-2">
@@ -510,20 +548,27 @@ export function mount(container, routeContext) {
                                 <thead class="sticky-top bg-body">
                                     <tr>
                                         <th class="text-muted small text-uppercase ps-2">Logger</th>
+                                        <th class="text-muted small text-uppercase" style="width: 90px;">Initial</th>
                                         <th class="text-muted small text-uppercase" style="width: 100px;">Configured</th>
-                                        <th class="text-muted small text-uppercase" style="width: 80px;">Effective</th>
-                                        <th v-if="!readOnly" class="text-nowrap text-muted small text-uppercase" style="width: 170px;">Adjust Level</th>
+                                        <th class="text-muted small text-uppercase" style="width: 90px;">Effective</th>
+                                        <th v-if="!readOnly" class="text-nowrap text-muted small text-uppercase" style="width: 1%;">Adjust Level</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <tr v-if="loading">
-                                        <td :colspan="readOnly ? 3 : 4" class="text-center py-4 text-muted">Loading loggers...</td>
+                                        <td :colspan="readOnly ? 4 : 5" class="text-center py-4 text-muted">Loading loggers...</td>
                                     </tr>
                                     <tr v-else-if="filteredLoggers.length === 0">
-                                        <td :colspan="readOnly ? 3 : 4" class="text-center py-4 text-muted">No matching loggers found.</td>
+                                        <td :colspan="readOnly ? 4 : 5" class="text-center py-4 text-muted">No matching loggers found.</td>
                                     </tr>
                                     <tr v-else v-for="item in filteredLoggers" :key="item.name">
-                                        <td class="font-monospace small text-break ps-2">{{ item.name }}</td>
+                                        <td class="small text-break ps-2">
+                                            <span class="font-monospace" :class="{ 'fw-semibold': isLevelModified(item) }">{{ item.name }}</span>
+                                        </td>
+                                        <td>
+                                            <span v-if="item.initialLevel" class="badge" :class="levelBadgeClass(item.initialLevel)">{{ item.initialLevel }}</span>
+                                            <span v-else class="text-muted small">(inherit)</span>
+                                        </td>
                                         <td>
                                             <span v-if="item.configuredLevel" class="badge" :class="levelBadgeClass(item.configuredLevel)">{{ item.configuredLevel }}</span>
                                             <span v-else class="text-muted small">(inherit)</span>
@@ -533,7 +578,7 @@ export function mount(container, routeContext) {
                                         </td>
                                         <td v-if="!readOnly" class="pe-2">
                                             <!-- Compact dropdown + Reset for medium/laptop viewports -->
-                                            <div class="d-flex d-xl-none align-items-center gap-1">
+                                            <div class="d-flex d-xxl-none align-items-center gap-1">
                                                 <select class="form-select form-select-sm py-0"
                                                         style="min-width: 105px;"
                                                         :value="item.configuredLevel || ''"
@@ -542,28 +587,36 @@ export function mount(container, routeContext) {
                                                     <option v-if="item.name !== 'ROOT'" value="">(inherit)</option>
                                                     <option v-for="lvl in LEVELS" :key="lvl" :value="lvl">{{ lvl }}</option>
                                                 </select>
-                                                <button v-if="item.name !== 'ROOT' && item.configuredLevel"
+                                                <button v-if="isLevelModified(item)"
                                                         type="button"
                                                         class="btn btn-sm btn-outline-danger py-0 px-2 text-nowrap"
-                                                        title="Reset to inherited level"
+                                                        :title="resetButtonTitle(item)"
                                                         :disabled="savingKey === item.name"
-                                                        @click="changeLoggerLevel(item.name, null)">Reset</button>
+                                                        @click="resetLoggerLevel(item)">Reset</button>
                                             </div>
                                             <!-- Quick 1-click button group for wide screens (>= xxl) -->
-                                            <div class="d-none d-xl-flex btn-group btn-group-sm">
+                                            <div class="d-none d-xxl-flex btn-group btn-group-sm">
                                                 <button v-for="lvl in LEVELS" :key="lvl" type="button"
                                                         class="btn btn-outline-secondary py-0 px-1"
                                                         style="font-size: 0.7rem;"
                                                         :class="{ active: item.configuredLevel === lvl }"
                                                         :disabled="savingKey === item.name"
                                                         @click="changeLoggerLevel(item.name, lvl)">{{ lvl }}</button>
-                                                <button v-if="item.name !== 'ROOT' && item.configuredLevel"
+                                                <button v-if="item.name !== 'ROOT'"
+                                                        type="button"
+                                                        class="btn btn-outline-secondary py-0 px-1"
+                                                        style="font-size: 0.7rem;"
+                                                        title="Inherit level from parent logger"
+                                                        :class="{ active: !item.configuredLevel }"
+                                                        :disabled="savingKey === item.name"
+                                                        @click="changeLoggerLevel(item.name, null)">INHERIT</button>
+                                                <button v-if="isLevelModified(item)"
                                                         type="button"
                                                         class="btn btn-outline-danger py-0 px-1"
                                                         style="font-size: 0.7rem;"
-                                                        title="Reset to inherited level"
+                                                        :title="resetButtonTitle(item)"
                                                         :disabled="savingKey === item.name"
-                                                        @click="changeLoggerLevel(item.name, null)">Reset</button>
+                                                        @click="resetLoggerLevel(item)">Reset</button>
                                             </div>
                                         </td>
                                     </tr>
@@ -576,26 +629,40 @@ export function mount(container, routeContext) {
                             <div v-if="loading" class="text-center py-4 text-muted small">Loading loggers...</div>
                             <div v-else-if="filteredLoggers.length === 0" class="text-center py-4 text-muted small">No matching loggers found.</div>
                             <div v-else class="list-group list-group-flush">
-                                <div v-for="item in filteredLoggers" :key="item.name" class="list-group-item px-3 py-2">
-                                    <div class="font-monospace small fw-semibold text-break mb-1">{{ item.name }}</div>
+                                <div v-for="item in filteredLoggers" :key="item.name"
+                                     class="list-group-item px-3 py-2"
+                                     :class="{ 'list-group-item-warning': isLevelModified(item) }">
+                                    <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                        <span class="font-monospace small fw-semibold text-break">{{ item.name }}</span>
+                                        <span v-if="isLevelModified(item)"
+                                              class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                                              style="font-size: 0.65rem;"
+                                              :title="resetButtonTitle(item)">Modified</span>
+                                    </div>
                                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                                         <div class="d-flex flex-wrap align-items-center gap-2 small">
                                             <span>
-                                                <span class="text-muted me-1">Effective:</span>
-                                                <span class="badge" :class="levelBadgeClass(item.effectiveLevel)">{{ item.effectiveLevel }}</span>
+                                                <span class="text-muted me-1">Initial:</span>
+                                                <span v-if="item.initialLevel" class="badge" :class="levelBadgeClass(item.initialLevel)">{{ item.initialLevel }}</span>
+                                                <span v-else class="text-muted">(inherit)</span>
                                             </span>
                                             <span>
                                                 <span class="text-muted me-1">Configured:</span>
                                                 <span v-if="item.configuredLevel" class="badge" :class="levelBadgeClass(item.configuredLevel)">{{ item.configuredLevel }}</span>
                                                 <span v-else class="text-muted">(inherit)</span>
                                             </span>
+                                            <span>
+                                                <span class="text-muted me-1">Effective:</span>
+                                                <span class="badge" :class="levelBadgeClass(item.effectiveLevel)">{{ item.effectiveLevel }}</span>
+                                            </span>
                                         </div>
-                                        <button v-if="!readOnly && item.name !== 'ROOT' && item.configuredLevel"
+                                        <button v-if="!readOnly && isLevelModified(item)"
                                                 type="button"
                                                 class="btn btn-sm btn-outline-danger py-0 px-2"
                                                 style="font-size: 0.75rem;"
+                                                :title="resetButtonTitle(item)"
                                                 :disabled="savingKey === item.name"
-                                                @click="changeLoggerLevel(item.name, null)">Reset</button>
+                                                @click="resetLoggerLevel(item)">Reset</button>
                                     </div>
                                     <div v-if="!readOnly" class="d-grid gap-1 mt-2" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
                                         <button v-for="lvl in LEVELS" :key="lvl" type="button"
@@ -604,6 +671,12 @@ export function mount(container, routeContext) {
                                                 :class="item.configuredLevel === lvl ? 'btn-primary' : 'btn-outline-secondary'"
                                                 :disabled="savingKey === item.name"
                                                 @click="changeLoggerLevel(item.name, lvl)">{{ lvl }}</button>
+                                        <button v-if="item.name !== 'ROOT'" type="button"
+                                                class="btn btn-sm py-1"
+                                                style="grid-column: 1 / -1; font-size: 0.75rem;"
+                                                :class="!item.configuredLevel ? 'btn-primary' : 'btn-outline-secondary'"
+                                                :disabled="savingKey === item.name"
+                                                @click="changeLoggerLevel(item.name, null)">INHERIT (from parent)</button>
                                     </div>
                                 </div>
                             </div>
@@ -611,7 +684,7 @@ export function mount(container, routeContext) {
                     </div>
                 </div>
 
-                <div class="col-xl-4 mb-3">
+                <div class="col-xxl-4 mb-3">
                     <div class="card shadow-sm">
                         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <span class="fw-bold small d-flex align-items-center gap-2">

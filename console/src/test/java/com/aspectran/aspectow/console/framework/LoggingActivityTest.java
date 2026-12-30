@@ -62,6 +62,9 @@ class LoggingActivityTest {
         RestResponse levelRes = activity.setLevel(null, null, "node", TEST_LOGGER, "DEBUG", demoTranslet);
         assertEquals(HttpStatus.FORBIDDEN.value(), levelRes.getStatus());
 
+        RestResponse levelResetRes = activity.resetLevel(null, null, "node", TEST_LOGGER, demoTranslet);
+        assertEquals(HttpStatus.FORBIDDEN.value(), levelResetRes.getStatus());
+
         RestResponse groupRes = activity.setGroupLevel(null, null, "node", "jpetstore", TEST_LOGGER, "TRACE", demoTranslet);
         assertEquals(HttpStatus.FORBIDDEN.value(), groupRes.getStatus());
 
@@ -80,6 +83,12 @@ class LoggingActivityTest {
         Translet adminTranslet = createTransletWithRole("admin", "ADMIN");
 
         RestResponse setRes = activity.setLevel(null, null, "node", TEST_LOGGER, "DEBUG", adminTranslet);
+        assertEquals(HttpStatus.OK.value(), setRes.getStatus());
+
+        RestResponse resetLevelRes = activity.resetLevel(null, null, "node", TEST_LOGGER, adminTranslet);
+        assertEquals(HttpStatus.OK.value(), resetLevelRes.getStatus());
+
+        setRes = activity.setLevel(null, null, "node", TEST_LOGGER, "DEBUG", adminTranslet);
         assertEquals(HttpStatus.OK.value(), setRes.getStatus());
 
         RestResponse dataRes = activity.data(null, null, "SampleLogger", true);

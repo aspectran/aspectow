@@ -291,17 +291,25 @@ public class LocalCommandService {
                     data = loggingControlService.inspectData(filter, configuredOnly);
                 }
                 case "set-level" -> {
+                    assert parameterMap != null;
                     String loggerName = parameterMap.getParameter("loggerName");
                     String level = parameterMap.getParameter("level");
                     data = loggingControlService.setLoggerLevel(loggerName, level);
                 }
+                case "reset-level" -> {
+                    assert parameterMap != null;
+                    String loggerName = parameterMap.getParameter("loggerName");
+                    data = loggingControlService.resetLoggerLevel(loggerName);
+                }
                 case "set-group-level" -> {
+                    assert parameterMap != null;
                     String groupName = parameterMap.getParameter("groupName");
                     String loggerName = parameterMap.getParameter("loggerName");
                     String level = parameterMap.getParameter("level");
                     data = loggingControlService.setGroupLoggerLevel(groupName, loggerName, level);
                 }
                 case "reset-group" -> {
+                    assert parameterMap != null;
                     String groupName = parameterMap.getParameter("groupName");
                     data = loggingControlService.resetGroupLoggerLevels(groupName);
                 }

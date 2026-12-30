@@ -53,15 +53,36 @@ public class LoggingControlService {
     }
 
     /**
-     * Updates or resets a logger's global level at runtime.
+     * Updates a logger's global level at runtime.
      * @param loggerName the target logger name (supports {@code "root"})
-     * @param level the target level string, or {@code null}/{@code INHERIT}/{@code RESET} to clear
+     * @param level the target level string, or {@code null}/{@code INHERIT} to inherit from parent
      * @return a map containing {@code updated}, {@code logger}, and updated {@code status}
      */
     @NonNull
     public Map<String, Object> setLoggerLevel(@NonNull String loggerName, @Nullable String level) {
         LoggingContextManager manager = requireManager();
         boolean updated = manager.setLoggerLevel(loggerName, level);
+        LoggerInfo info = manager.getLogger(loggerName);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("updated", updated);
+        if (info != null) {
+            result.put("logger", toLoggerMap(info));
+        }
+        result.put("status", toStatusMap(manager.getStatus()));
+        return result;
+    }
+
+    /**
+     * Resets a logger's global level back to its initial configured level captured at startup,
+     * or clears it to inherit from its parent if it had no initial configured level.
+     * @param loggerName the target logger name (supports {@code "root"})
+     * @return a map containing {@code updated}, {@code logger}, and updated {@code status}
+     */
+    @NonNull
+    public Map<String, Object> resetLoggerLevel(@NonNull String loggerName) {
+        LoggingContextManager manager = requireManager();
+        boolean updated = manager.resetLoggerLevel(loggerName);
         LoggerInfo info = manager.getLogger(loggerName);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -135,6 +156,7 @@ public class LoggingControlService {
     public static Map<String, Object> toLoggerMap(@NonNull LoggerInfo info) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("name", info.name());
+        map.put("initialLevel", info.initialLevel());
         map.put("configuredLevel", info.configuredLevel());
         map.put("effectiveLevel", info.effectiveLevel());
         map.put("additive", info.additive());

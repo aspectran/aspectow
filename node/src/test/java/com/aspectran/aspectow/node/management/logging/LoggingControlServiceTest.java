@@ -73,11 +73,27 @@ class LoggingControlServiceTest {
         Map<String, Object> resetGroup = service.resetGroupLoggerLevels("jpetstore");
         assertEquals(Boolean.TRUE, resetGroup.get("cleared"));
 
-        Map<String, Object> resetLogger = service.setLoggerLevel(TEST_LOGGER, null);
+        Map<String, Object> resetLogger = service.resetLoggerLevel(TEST_LOGGER);
         assertEquals(Boolean.TRUE, resetLogger.get("updated"));
         Map<String, Object> resetInfo = (Map<String, Object>)resetLogger.get("logger");
         assertNull(resetInfo.get("configuredLevel"));
+        assertNull(resetInfo.get("initialLevel"));
         assertTrue(((Map<?, ?>)resetLogger.get("status")).containsKey("engineMode"));
+
+        // ROOT logger has an initial level and can be reset back to it
+        Map<String, Object> rootBefore = service.inspectData("ROOT", true);
+        List<Map<String, Object>> rootList = (List<Map<String, Object>>)rootBefore.get("loggers");
+        String initialRootLevel = (String)rootList.stream()
+                .filter(m -> "ROOT".equals(m.get("name")))
+                .findFirst()
+                .orElseThrow()
+                .get("initialLevel");
+        assertNotNull(initialRootLevel);
+        service.setLoggerLevel("ROOT", "TRACE");
+        Map<String, Object> rootReset = service.resetLoggerLevel("ROOT");
+        assertEquals(Boolean.TRUE, rootReset.get("updated"));
+        Map<String, Object> rootResetInfo = (Map<String, Object>)rootReset.get("logger");
+        assertEquals(initialRootLevel, rootResetInfo.get("configuredLevel"));
     }
 
 }

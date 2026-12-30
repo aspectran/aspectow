@@ -140,6 +140,7 @@ public class AccessControlAspect {
                     userInfo.hasRole("DEMO"));
         } else if (requestName.startsWith("/framework/logging/")) {
             if (requestName.equals("/framework/logging/level") ||
+                    requestName.equals("/framework/logging/reset") ||
                     requestName.equals("/framework/logging/group-level") ||
                     requestName.equals("/framework/logging/group-reset")) {
                 hasAccess = ((userInfo.hasRole("SUPER_ADMIN") || userInfo.hasRole("ADMIN")) &&
