@@ -526,15 +526,15 @@ export function mount(container, routeContext = {}) {
                     <div>
                         <div class="d-flex align-items-center gap-2 mb-1">
                             <h3 class="fw-bold mb-0"><i class="bi bi-broadcast-pin text-primary me-2"></i> Push &amp; Notifications</h3>
-                            <span class="badge"
-                                  :class="webPushEnabled ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-secondary-subtle text-secondary border border-secondary-subtle'">
-                                {{ webPushEnabled ? 'Web Push Active' : 'Web Push Inactive' }}
-                            </span>
                         </div>
                         <p class="text-muted mb-0 small">RFC 8292 VAPID Infrastructure, Active Device Subscriptions &amp; Operational Diagnostics</p>
                     </div>
-                    <div class="d-flex flex-wrap flex-sm-nowrap justify-content-end align-items-center gap-2">
-                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2 fw-semibold" id="badge-total-devices">
+                    <div class="d-flex flex-wrap flex-md-column flex-sm-nowrap justify-content-end align-items-end gap-2">
+                        <span class="badge"
+                              :class="webPushEnabled ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-secondary-subtle text-secondary border border-secondary-subtle'">
+                            {{ webPushEnabled ? 'Web Push Active' : 'Web Push Inactive' }}
+                        </span>
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-md-3 py-md-2 fw-semibold" id="badge-total-devices">
                             <i class="bi bi-phone me-1"></i> <span>{{ totalSubscriptions }}</span> Active Devices
                         </span>
                     </div>
