@@ -67,16 +67,25 @@ public class AccessControlAspect {
 
     @Before
     public void checkPermission(@NonNull Translet translet) {
+        if (translet.isResponseReserved()) {
+            return;
+        }
+
         SessionAdapter sessionAdapter = translet.getSessionAdapter();
-        UserInfo userInfo = sessionAdapter.getAttribute(UserInfo.USERINFO_KEY);
+        UserInfo userInfo;
+        try {
+            userInfo = sessionAdapter.getAttribute(UserInfo.USERINFO_KEY);
+        } catch (IllegalStateException e) {
+            accessDenied(translet);
+            return;
+        }
         if (userInfo == null) {
             return;
         }
 
         // Validate Session IP Binding (Session Hijacking Protection)
         if (!isIpBindingValid(translet, userInfo)) {
-            sessionAdapter.removeAttribute(UserInfo.USERINFO_KEY);
-            sessionAdapter.invalidate();
+            LoginActivity.invalidateSession(sessionAdapter, true);
             accessDenied(translet);
             return;
         }

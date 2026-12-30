@@ -143,7 +143,7 @@ public class LoginActivity {
 
     public void doLogin(@NonNull Translet translet, @NonNull User user) {
         SessionAdapter sessionAdapter = translet.getSessionAdapter();
-        sessionAdapter.invalidate();
+        invalidateSession(sessionAdapter, false);
 
         String remoteAddr = WebUtils.getRemoteAddr(translet);
         String countryCode = null;
@@ -202,8 +202,27 @@ public class LoginActivity {
             rememberMeService.removeRememberMeToken(translet);
         }
         SessionAdapter sessionAdapter = translet.getSessionAdapter();
-        sessionAdapter.removeAttribute(UserInfo.USERINFO_KEY);
-        sessionAdapter.invalidate();
+        invalidateSession(sessionAdapter, true);
+    }
+
+    /**
+     * Safely invalidates the given session without failing if it has already
+     * been invalidated concurrently by another request.
+     * @param sessionAdapter the session adapter to invalidate
+     * @param clearUserInfo whether to remove {@link UserInfo#USERINFO_KEY} before invalidation
+     */
+    static void invalidateSession(@NonNull SessionAdapter sessionAdapter, boolean clearUserInfo) {
+        if (!sessionAdapter.isValid()) {
+            return;
+        }
+        try {
+            if (clearUserInfo) {
+                sessionAdapter.removeAttribute(UserInfo.USERINFO_KEY);
+            }
+            sessionAdapter.invalidate();
+        } catch (IllegalStateException ignored) {
+            // Session was already invalidated concurrently by another request
+        }
     }
 
     /**

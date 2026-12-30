@@ -78,7 +78,12 @@ public class UserAuthAspect {
     @Before
     public void checkAuthenticated(@NonNull Translet translet) {
         SessionAdapter sessionAdapter = translet.getSessionAdapter();
-        UserInfo userInfo = sessionAdapter.getAttribute(UserInfo.USERINFO_KEY);
+        UserInfo userInfo;
+        try {
+            userInfo = sessionAdapter.getAttribute(UserInfo.USERINFO_KEY);
+        } catch (IllegalStateException e) {
+            userInfo = null;
+        }
         if (userInfo == null) {
             if (tryAutoLogin(translet)) {
                 return;
