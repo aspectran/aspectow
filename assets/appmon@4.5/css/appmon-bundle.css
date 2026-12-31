@@ -16,7 +16,7 @@
 
 /*
  * @version 4.5
- * @last-modified 2026-12-28
+ * @last-modified 2026-12-20
  */
 
 /* For console-integrated & standalone page-content */
@@ -70,56 +70,7 @@
     border-bottom: 1px solid #ddd;
 }
 .app-bar {
-    display: flex;
-    align-items: stretch;
-    justify-content: space-between;
-    gap: 1px;
     border-bottom: 1px solid #ddd;
-}
-.app-bar > .app.tabs {
-    flex: 1 1 auto;
-    min-width: 0;
-    border-bottom: none;
-}
-.app-bar .app-controls {
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    flex-shrink: 0;
-}
-.app-bar .app-controls .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 9px;
-    font-size: 0.78rem;
-    font-weight: 600;
-    line-height: 1.2;
-    border: 0;
-    border-left: 1px solid #dddddd;
-    border-radius: 0;
-    background: transparent;
-    color: #64748b;
-    cursor: pointer;
-    transition: background-color .15s ease, color .15s ease;
-    @media screen and (max-width: 768px) {
-        padding: 3px 5px;
-    }
-}
-.app-bar .app-controls .btn:last-child {
-    border-right: 1px solid #dddddd;
-}
-.app-bar .app-controls .btn:hover {
-    background-color: rgba(0, 0, 0, .06);
-    color: #0f172a;
-}
-.app-bar .app-controls .btn.on {
-    background-color: #e0f2fe;
-    color: #0284c7;
-}
-.app-bar .app-controls .btn.on:hover {
-    background-color: #bae6fd;
-    color: #0369a1;
 }
 
 .tabs {
@@ -187,9 +138,6 @@
     text-align: right;
     white-space: nowrap;
     line-height: 1;
-}
-.metrics-bar .metric.metric-warn dl dd .value {
-    color: #c92a2a;
 }
 .metrics-bar .metric dl dd small,
 .metrics-bar .metric dl dd .unit {
@@ -483,30 +431,6 @@
 :is(.metric-popover, .metric-detail-card) .popover-details strong {
     color: #64748b;
     margin-right: 3px;
-}
-
-.dashboard-grid {
-    box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
-}
-html:has(.dashboard-grid .maximized),
-body:has(.dashboard-grid .maximized) {
-    overflow: hidden !important;
-}
-.dashboard-grid .maximized {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: 100vh;
-    height: 100dvh;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-    box-sizing: border-box;
-    display: flex !important;
-    flex-direction: column;
-    overscroll-behavior: contain;
-    z-index: 9999;
 }
 
 .control-bar {
@@ -1199,6 +1123,7 @@ body:has(.dashboard-grid .maximized) {
 
 .charts-box {
     display: none;
+    box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
 }
 .charts-box .chart-box {
     position: relative;
@@ -1387,7 +1312,7 @@ body:has(.dashboard-grid .maximized) {
     align-items: center;
     background-color: #677278;
     color: #eee;
-    padding: 0 8px;
+    padding: 0 7px 0 10px;
     height: 29px;
     box-shadow: -20px 20px 20px -20px #42494e inset;
 }
@@ -1408,12 +1333,12 @@ body:has(.dashboard-grid .maximized) {
 .console-box .status-bar a {
     display: inline-block;
     line-height: 29px;
-    color: #dcdcdc;
-    padding: 0 6px;
+    margin-left: 12px;
+    color: #fff;
     cursor: pointer;
 }
-.console-box .status-bar a:hover {
-    color: #e1cf59;
+.console-box .status-bar a:hover, .console-box .status-bar a:visited {
+    color: #d1b605;
 }
 .console-box .status-bar a.on {
     color: #ffeb00;
@@ -1504,486 +1429,26 @@ body:has(.dashboard-grid .maximized) {
     border: 1px solid #db7093;
     color: #fff;
 }
-.console-box.maximized .status-bar {
-    flex-shrink: 0;
+.console-box.maximized {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 9999;
+    background-color: #fff;
 }
 .console-box.maximized .console {
-    flex: 1 1 auto;
-    min-height: 0;
-    height: auto !important;
+    height: calc(100vh - 29px) !important;
     box-shadow: none;
 }
 .console-box.maximized .console:hover {
     box-shadow: none;
 }
 
-.sql-traces-box {
-    background-color: #f8fbfd;
-    border: 1px solid #c9d8e2;
-    overflow: hidden;
-}
-.sql-traces-box .sql-traces-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 4px 8px;
-    background-color: #dce7ef;
-    border-bottom: 1px solid #c9d8e2;
-    cursor: pointer;
-    user-select: none;
-}
-.sql-traces-box.collapsed .sql-traces-header {
-    border-bottom: none;
-}
-.sql-traces-box.collapsed .sql-traces-body {
-    display: none;
-}
-.sql-traces-box .sql-traces-title {
-    display: flex;
-    align-items: center;
-    font-size: 0.8rem;
-    font-weight: 600;
-    line-height: 1;
-    color: #2c3e50;
-}
-.sql-traces-box .sql-trace-count {
-    background-color: #517386;
-    color: #fff;
-    font-size: 0.7rem;
-    padding: 0.2em 0.55em;
-}
-.sql-traces-box .sql-trace-dropped {
-    font-size: 0.72rem;
-    font-weight: 500;
-    color: #c92a2a;
-}
-.sql-traces-box .sql-traces-actions {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-}
-.sql-traces-box .sql-traces-actions .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 6px;
-    font-size: 0.74rem;
-    font-weight: 600;
-    line-height: 1;
-    border: none;
-    background: transparent;
-    color: #4a5568;
-    border-radius: 4px;
-}
-.sql-traces-box .sql-traces-actions .btn:hover {
-    color: #000;
-    background-color: rgba(0, 0, 0, 0.08);
-}
-.sql-traces-box .sql-traces-actions .btn.on {
-    color: #0284c7;
-    background-color: #e0f2fe;
-}
-.sql-traces-box.maximized {
-    border: 0;
-    border-radius: 0;
-}
-.sql-traces-box.maximized .sql-traces-header {
-    cursor: default;
-    flex-shrink: 0;
-}
-.sql-traces-box.maximized .sql-traces-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-}
-.sql-traces-box.maximized .sql-traces-split {
-    flex: 1 1 0;
-    min-height: 0;
-    height: 100%;
-}
-.sql-traces-box.maximized .sql-traces-list-pane,
-.sql-traces-box.maximized .sql-traces-detail-pane {
-    max-height: none;
-    height: 50%;
-    min-height: 0;
-}
-@media (min-width: 992px) {
-    .sql-traces-box.maximized .sql-traces-list-pane,
-    .sql-traces-box.maximized .sql-traces-detail-pane {
-        height: 100%;
-    }
-}
-.sql-traces-box .sql-traces-body {
-    background-color: transparent;
-}
-.sql-traces-box .sql-traces-list-pane,
-.sql-traces-box .sql-traces-detail-pane {
-    max-height: 300px;
-    overflow-y: auto;
-    scrollbar-width: thin;
-}
-.sql-traces-box .sql-traces-detail-pane {
-    background-color: #f8fbfd;
-    border-top: 1px solid #c9d8e2;
-}
-@media (min-width: 992px) {
-    .sql-traces-box .sql-traces-detail-pane {
-        border-top: none;
-        border-left: 1px solid #9dc3de;
-    }
-}
-.sql-traces-box .sql-traces-empty,
-.sql-traces-box .sql-traces-detail-empty {
-    padding: 10px;
-    text-align: center;
-    font-size: 0.78rem;
-    color: #64748b;
-}
-.sql-traces-box .sql-trace-item {
-    border-bottom: 1px solid #dce6ee;
-    border-left: 3px solid transparent;
-}
-.sql-traces-box .sql-trace-item:hover {
-    border-left-color: #a9b7b6;
-}
-.sql-traces-box .sql-trace-item.selected {
-    background-color: #e6f7ec;
-    border-left-color: #2b7a78;
-}
-.sql-traces-box .sql-trace-summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 8px;
-    font-size: 0.76rem;
-    cursor: pointer;
-    transition: background-color 0.12s ease;
-}
-.sql-traces-box .sql-trace-summary:hover {
-    background-color: rgb(234 234 234 / 0.6);
-}
-.sql-traces-box .sql-trace-left {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    min-width: 0;
-    flex: 1;
-}
-.sql-traces-box .sql-trace-time {
-    color: #64748b;
-    font-variant-numeric: tabular-nums;
-    font-size: 0.72rem;
-    flex-shrink: 0;
-}
-.sql-traces-box .sql-trace-left .node-badge {
-    padding: 0 5px;
-    font-size: 0.68rem;
-    border-radius: 3px;
-    background-color: #517386;
-    color: #fff;
-    flex-shrink: 0;
-}
-.sql-traces-box .sql-trace-request {
-    font-weight: 600;
-    color: #1e293b;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.sql-traces-box .sql-reason-badge {
-    font-size: 0.65rem;
-    font-weight: 700;
-    padding: 1px 4px;
-    border-radius: 3px;
-    background-color: #e2e8f0;
-    color: #334155;
-    flex-shrink: 0;
-}
-.sql-traces-box .sql-reason-badge.reason-n-plus-one {
-    background-color: #fff3bf;
-    color: #9c4221;
-}
-.sql-traces-box .sql-reason-badge.reason-slow-sql,
-.sql-traces-box .sql-reason-badge.reason-slow-activity {
-    background-color: #ffe8cc;
-    color: #9c4221;
-}
-.sql-traces-box .sql-reason-badge.reason-pool-wait {
-    background-color: #d2edff;
-    color: #075985;
-}
-.sql-traces-box .sql-reason-badge.reason-excessive-sql {
-    background-color: #f3e8ff;
-    color: #6b21a8;
-}
-.sql-traces-box .sql-reason-badge.reason-sql-error {
-    background-color: #fee2e2;
-    color: #b91c1c;
-}
-.sql-traces-box .sql-reason-badge.reason-capture-all {
-    background-color: #d2edff;
-    color: #075985;
-}
-.sql-traces-box .sql-trace-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-}
-.sql-traces-box .sql-trace-stat {
-    color: #475569;
-    font-size: 0.72rem;
-}
-.sql-traces-box .sql-trace-stat.is-warn {
-    color: #b45309;
-    font-weight: 600;
-}
-.sql-traces-box .sql-trace-total {
-    font-weight: 700;
-    color: #0f172a;
-    min-width: 44px;
-    text-align: right;
-}
-.sql-traces-box .sql-trace-detail-header {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px 5px;
-    background-color: #ebf1f6;
-    border-bottom: 1px solid #dce6ee;
-    font-size: 0.72rem;
-}
-.sql-traces-box .sql-detail-meta-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    min-width: 0;
-    line-height: 1.35;
-}
-.sql-traces-box .sql-detail-label {
-    color: #64748b;
-    font-size: 0.68rem;
-    min-width: 44px;
-    flex-shrink: 0;
-}
-.sql-traces-box .sql-detail-value {
-    color: #334155;
-    font-family: var(--bs-font-monospace, monospace);
-    font-size: 0.7rem;
-    overflow-wrap: anywhere;
-}
-.sql-traces-box .sql-trace-detail-stats {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    margin-left: auto;
-    font-variant-numeric: tabular-nums;
-}
-.sql-traces-box .sql-detail-stat {
-    color: #475569;
-    font-size: 0.7rem;
-    white-space: nowrap;
-}
-.sql-traces-box .sql-detail-stat.is-warn {
-    color: #b45309;
-    font-weight: 600;
-}
-.sql-traces-box .sql-detail-stat.is-error {
-    color: #b91c1c;
-    font-weight: 600;
-}
-.sql-traces-box .sql-trace-detail {
-    background-color: #f8fbfd;
-}
-.sql-traces-box .sql-statements-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.72rem;
-    table-layout: fixed;
-}
-.sql-traces-box .sql-statements-table th {
-    color: #475569;
-    font-weight: 600;
-    padding: 3px 5px;
-    border-bottom: 1px solid #cbd5e1;
-    white-space: nowrap;
-}
-.sql-traces-box .sql-statements-table th:nth-child(1) { width: 64px; }
-.sql-traces-box .sql-statements-table th:nth-child(2) { width: 54px; }
-.sql-traces-box .sql-statements-table th:nth-child(3) { width: 104px; }
-.sql-traces-box .sql-statements-table th:nth-child(4),
-.sql-traces-box .sql-statements-table td.sql-statement-id-cell {
-    padding-left: 10px;
-}
-.sql-traces-box .sql-statements-table td {
-    padding: 4px 5px;
-    border-bottom: 1px solid #e2e8f0;
-    vertical-align: top;
-    font-variant-numeric: tabular-nums;
-}
-.sql-traces-box .sql-statements-table tr.sql-meta-row td {
-    padding: 5px 5px 2px 5px;
-    border-bottom: none;
-}
-.sql-traces-box .sql-statements-table tr.sql-meta-row td.sql-statement-id-cell {
-    padding-left: 10px;
-}
-.sql-traces-box .sql-statements-table tr.sql-detail-row td {
-    padding: 1px 5px 5px 5px;
-}
-.sql-traces-box .sql-statements-table tr.has-error td {
-    background-color: rgba(239, 68, 68, 0.06);
-}
-.sql-traces-box .sql-type-badge {
-    display: inline-block;
-    font-size: 0.65rem;
-    font-weight: 700;
-    padding: 1px 4px;
-    border-radius: 2px;
-    background-color: #e2e8f0;
-    color: #334155;
-}
-.sql-traces-box .sql-type-badge.type-select { background-color: #dbeafe; color: #1e40af; }
-.sql-traces-box .sql-type-badge.type-insert { background-color: #dcfce7; color: #166534; }
-.sql-traces-box .sql-type-badge.type-update { background-color: #fef3c7; color: #92400e; }
-.sql-traces-box .sql-type-badge.type-delete { background-color: #fee2e2; color: #991b1b; }
-.sql-traces-box .sql-ratio-bar {
-    height: 3px;
-    background-color: rgba(0, 0, 0, 0.08);
-    border-radius: 2px;
-    margin-top: 2px;
-    overflow: hidden;
-}
-.sql-traces-box .sql-ratio-fill {
-    height: 100%;
-    background-color: #2b7a78;
-}
-.sql-traces-box .sql-text-wrap {
-    display: flex;
-    align-items: flex-start;
-    gap: 4px;
-}
-.sql-traces-box .sql-text {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.72rem;
-    color: #0f172a;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    cursor: pointer;
-}
-.sql-traces-box .sql-text.wrapped {
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-.sql-traces-box .btn-copy-sql {
-    padding: 1px 4px;
-    font-size: 0.7rem;
-    line-height: 1;
-    color: #64748b;
-    border: none;
-    background: transparent;
-    flex-shrink: 0;
-}
-.sql-traces-box .btn-copy-sql:hover {
-    color: #0f172a;
-}
-.sql-traces-box .sql-statement-id {
-    font-size: 0.68rem;
-    color: #64748b;
-    margin-top: 1px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.sql-traces-box .sql-connection-error {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    padding: 4px 6px;
-    margin-bottom: 4px;
-    border-radius: 3px;
-    background-color: rgba(239, 68, 68, 0.08);
-    font-size: 0.71rem;
-    line-height: 1.35;
-}
-.sql-traces-box .sql-statement-error {
-    margin-top: 3px;
-    font-size: 0.7rem;
-    line-height: 1.35;
-}
-.sql-traces-box .sql-error-badge {
-    display: inline-block;
-    font-size: 0.62rem;
-    font-weight: 700;
-    padding: 1px 4px;
-    margin-right: 4px;
-    border-radius: 2px;
-    background-color: #fee2e2;
-    color: #b91c1c;
-}
-.sql-traces-box .sql-error-message {
-    color: #b91c1c;
-    font-family: var(--bs-font-monospace, monospace);
-    white-space: pre-wrap;
-    word-break: break-word;
-    min-width: 0;
-}
-.sql-traces-box .sql-params-block {
-    margin-top: 3px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-.sql-traces-box .sql-params-sample {
-    display: flex;
-    align-items: baseline;
-    gap: 5px;
-    padding: 2px 0;
-    border-radius: 3px;
-    background-color: rgba(14, 165, 233, 0.08);
-    font-size: 0.69rem;
-    line-height: 1.35;
-}
-.sql-traces-box .sql-params-badge {
-    display: inline-block;
-    font-size: 0.6rem;
-    font-weight: 700;
-    padding: 1px 4px;
-    border-radius: 2px;
-    color: #0369a1;
-    flex-shrink: 0;
-}
-.sql-traces-box .sql-params-values {
-    flex: 1;
-    min-width: 0;
-    color: #0f172a;
-    font-family: var(--bs-font-monospace, monospace);
-    font-size: 0.69rem;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-.sql-traces-box .btn-copy-runnable-sql {
-    padding: 1px 4px;
-    font-size: 0.68rem;
-    line-height: 1;
-    color: #0369a1;
-    border: none;
-    background: transparent;
-    flex-shrink: 0;
-}
-.sql-traces-box .btn-copy-runnable-sql:hover {
-    color: #0c4a6e;
-}
-
 /*
  * @version 4.5
- * @last-modified 2026-12-28
+ * @last-modified 2026-12-20
  */
 
 [data-bs-theme=dark] {
@@ -1995,23 +1460,6 @@ body:has(.dashboard-grid .maximized) {
         background-color: #111;
         border-color: #353b3e;
     }
-    .app-bar .app-controls .btn {
-        background: transparent;
-        border-color: #3b3f42;
-        color: #94a3b8;
-    }
-    .app-bar .app-controls .btn:hover {
-        background-color: rgba(255, 255, 255, .08);
-        color: #f8fafc;
-    }
-    .app-bar .app-controls .btn.on {
-        background-color: rgba(56, 189, 248, .15);
-        color: #38bdf8;
-    }
-    .app-bar .app-controls .btn.on:hover {
-        background-color: rgba(56, 189, 248, .25);
-        color: #7dd3fc;
-    }
 
     .metrics-bar .metric:hover {
         background-color: rgba(255, 255, 255, .06);
@@ -2019,9 +1467,6 @@ body:has(.dashboard-grid .maximized) {
     .metrics-bar .metric dl dt .name {
         background-color: #3d4b52;
         color: #ccc;
-    }
-    .metrics-bar .metric.metric-warn dl dd .value {
-        color: #f87171;
     }
     .node.metrics-bar {
         border-bottom: 1px solid #353b3e;
@@ -2112,10 +1557,6 @@ body:has(.dashboard-grid .maximized) {
     }
     :is(.metric-popover, .metric-detail-card) .popover-details strong {
         color: #bbc1d2;
-    }
-
-    .dashboard-grid {
-        box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
     }
 
     .control-bar {
@@ -2306,10 +1747,12 @@ body:has(.dashboard-grid .maximized) {
 
     .charts-box {
         background-color: #000;
+        box-shadow: 0 8px 10px -10px rgba(50, 50, 50, 0.33);
     }
     .charts-box .chart-box {
         background-color: #000;
         border-top: 1px solid #212426;
+        box-shadow: 0 6px 10px -10px rgba(50, 50, 50, 0.45);
     }
     .charts-box .chart-box .chart .chart-zoom-controls {
         background-color: rgba(30, 36, 40, 0.85);
@@ -2387,7 +1830,7 @@ body:has(.dashboard-grid .maximized) {
         background-color: #394a54;
     }
     .console-box .status-bar a {
-        color: #a2afc2;
+        color: #fff;
     }
     .console-box .status-bar a:hover {
         color: #d1b605;
@@ -2437,184 +1880,5 @@ body:has(.dashboard-grid .maximized) {
     }
     .console-box.maximized .console:hover {
         box-shadow: none;
-    }
-
-    .sql-traces-box {
-        background-color: #191c1d;
-        border-color: #33383b;
-    }
-    .sql-traces-box .sql-traces-header {
-        background-color: #25282a;
-        border-bottom-color: #33383b;
-    }
-    .sql-traces-box .sql-traces-title {
-        color: #e2e8f0;
-    }
-    .sql-traces-box .sql-trace-count {
-        background-color: #2e5469;
-        color: #f1f5f9;
-    }
-    .sql-traces-box .sql-trace-dropped {
-        color: #f87171;
-    }
-    .sql-traces-box .sql-traces-actions .btn {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-traces-actions .btn:hover {
-        color: #fff;
-        background-color: rgba(255, 255, 255, 0.1);
-    }
-    .sql-traces-box .sql-traces-actions .btn.on {
-        color: #38bdf8;
-        background-color: rgba(56, 189, 248, 0.15);
-    }
-    .sql-traces-box .sql-traces-detail-pane {
-        background-color: #141718;
-        border-color: #525554;
-    }
-    .sql-traces-box .sql-traces-empty,
-    .sql-traces-box .sql-traces-detail-empty {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-trace-item {
-        border-bottom-color: #2b3033;
-    }
-    .sql-traces-box .sql-trace-item:hover {
-        border-left-color: #353e42;
-    }
-    .sql-traces-box .sql-trace-item.selected {
-        background-color: rgba(0, 164, 110, 0.14);
-        border-left-color: #00a46e;
-    }
-    .sql-traces-box .sql-trace-summary:hover {
-        background-color: rgba(255, 255, 255, 0.04);
-    }
-    .sql-traces-box .sql-trace-time {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-trace-left .node-badge {
-        background-color: #2e5469;
-        color: #f1f5f9;
-    }
-    .sql-traces-box .sql-trace-request {
-        color: #f1f5f9;
-    }
-    .sql-traces-box .sql-reason-badge {
-        background-color: #334155;
-        color: #e2e8f0;
-    }
-    .sql-traces-box .sql-reason-badge.reason-n-plus-one {
-        background-color: rgba(245, 158, 11, 0.22);
-        color: #fbbf24;
-    }
-    .sql-traces-box .sql-reason-badge.reason-slow-sql,
-    .sql-traces-box .sql-reason-badge.reason-slow-activity {
-        background-color: rgba(249, 115, 22, 0.22);
-        color: #fb923c;
-    }
-    .sql-traces-box .sql-reason-badge.reason-pool-wait {
-        background-color: rgba(56, 189, 248, 0.2);
-        color: #38bdf8;
-    }
-    .sql-traces-box .sql-reason-badge.reason-excessive-sql {
-        background-color: rgba(168, 85, 247, 0.2);
-        color: #c084fc;
-    }
-    .sql-traces-box .sql-reason-badge.reason-sql-error {
-        background-color: rgba(239, 68, 68, 0.22);
-        color: #f87171;
-    }
-    .sql-traces-box .sql-reason-badge.reason-capture-all {
-        background-color: rgba(56, 189, 248, 0.2);
-        color: #38bdf8;
-    }
-    .sql-traces-box .sql-trace-stat {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-trace-stat.is-warn {
-        color: #fbbf24;
-    }
-    .sql-traces-box .sql-trace-total {
-        color: #e2e8f0;
-    }
-    .sql-traces-box .sql-trace-detail-header {
-        background-color: #1f2326;
-        border-bottom-color: #2b3033;
-    }
-    .sql-traces-box .sql-detail-label {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-detail-value {
-        color: #cbd5e1;
-    }
-    .sql-traces-box .sql-detail-stat {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-detail-stat.is-warn {
-        color: #fbbf24;
-    }
-    .sql-traces-box .sql-detail-stat.is-error {
-        color: #f87171;
-    }
-    .sql-traces-box .sql-trace-detail {
-        background-color: #141718;
-    }
-    .sql-traces-box .sql-statements-table th {
-        color: #94a3b8;
-        border-bottom-color: #2f3639;
-    }
-    .sql-traces-box .sql-statements-table td {
-        color: #cbd5e1;
-        border-bottom-color: #252a2c;
-    }
-    .sql-traces-box .sql-statements-table tr.has-error td {
-        background-color: rgba(239, 68, 68, 0.12);
-    }
-    .sql-traces-box .sql-type-badge.type-select { background-color: rgba(59, 130, 246, 0.22); color: #93c5fd; }
-    .sql-traces-box .sql-type-badge.type-insert { background-color: rgba(34, 197, 94, 0.22); color: #86efac; }
-    .sql-traces-box .sql-type-badge.type-update { background-color: rgba(245, 158, 11, 0.22); color: #fcd34d; }
-    .sql-traces-box .sql-type-badge.type-delete { background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; }
-    .sql-traces-box .sql-ratio-bar {
-        background-color: rgba(255, 255, 255, 0.1);
-    }
-    .sql-traces-box .sql-ratio-fill {
-        background-color: #00a46e;
-    }
-    .sql-traces-box .sql-text {
-        color: #e2e8f0;
-    }
-    .sql-traces-box .btn-copy-sql {
-        color: #94a3b8;
-    }
-    .sql-traces-box .btn-copy-sql:hover {
-        color: #fff;
-    }
-    .sql-traces-box .sql-statement-id {
-        color: #94a3b8;
-    }
-    .sql-traces-box .sql-connection-error {
-        background-color: rgba(239, 68, 68, 0.14);
-    }
-    .sql-traces-box .sql-error-badge {
-        background-color: rgba(239, 68, 68, 0.22);
-        color: #fca5a5;
-    }
-    .sql-traces-box .sql-error-message {
-        color: #fca5a5;
-    }
-    .sql-traces-box .sql-params-sample {
-        background-color: rgba(56, 189, 248, 0.12);
-    }
-    .sql-traces-box .sql-params-badge {
-        color: #7dd3fc;
-    }
-    .sql-traces-box .sql-params-values {
-        color: #e2e8f0;
-    }
-    .sql-traces-box .btn-copy-runnable-sql {
-        color: #7dd3fc;
-    }
-    .sql-traces-box .btn-copy-runnable-sql:hover {
-        color: #bae6fd;
     }
 }

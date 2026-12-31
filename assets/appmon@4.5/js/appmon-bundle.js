@@ -19,7 +19,7 @@
  * Provides common functionality for connection management and retries.
  *
  * @version 4.5
- * @last-modified 2026-12-29
+ * @last-modified 2026-11-21
  */
 class BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode) {
@@ -33,8 +33,6 @@ class BaseClient {
         this.onNodeJoined = null;
         this.onNodeStatusChanged = null;
         this.onNodeLeft = null;
-        this.onAppStateChanged = null;
-        this.onAppStatesSynced = null;
         this.onRequireRebuild = null;
         this.isGatewayMode = isGatewayMode;
         this.viewerResolver = null;
@@ -269,38 +267,6 @@ class BaseClient {
         ], nodeId);
     }
 
-    setSqlEnabled(appId, enabled, nodeId) {
-        this.sendCommand([
-            "command:setSqlEnabled",
-            "appId:" + appId,
-            "enabled:" + (!!enabled)
-        ], nodeId);
-    }
-
-    setSqlCaptureAll(appId, enabled, nodeId) {
-        this.sendCommand([
-            "command:setSqlCaptureAll",
-            "appId:" + appId,
-            "enabled:" + (!!enabled)
-        ], nodeId);
-    }
-
-    setSqlCaptureParams(appId, enabled, nodeId) {
-        this.sendCommand([
-            "command:setSqlCaptureParams",
-            "appId:" + appId,
-            "enabled:" + (!!enabled)
-        ], nodeId);
-    }
-
-    setLogEnabled(appId, enabled, nodeId) {
-        this.sendCommand([
-            "command:setLogEnabled",
-            "appId:" + appId,
-            "enabled:" + (!!enabled)
-        ], nodeId);
-    }
-
     /**
      * Sends a command with the specified options.
      * @param {string[]} [options] - Command options.
@@ -363,7 +329,7 @@ class BaseClient {
  * In Gateway Mode, it manages a single physical connection for the entire cluster.
  *
  * @version 4.5
- * @last-modified 2026-12-29
+ * @last-modified 2026-11-21
  */
 class WebsocketClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode) {
@@ -494,27 +460,6 @@ class WebsocketClient extends BaseClient {
                 }
                 const alive = message.endsWith(":alive");
                 this.establish(nodeId, alive);
-                return;
-            }
-
-            if (message.startsWith(":app:states:")) {
-                try {
-                    const states = JSON.parse(message.substring(12));
-                    if (this.onAppStatesSynced) {
-                        this.onAppStatesSynced(states);
-                    }
-                } catch (e) {
-                    console.error("Failed to parse app:states message:", message, e);
-                }
-                return;
-            }
-
-            if (message.startsWith(":app:")) {
-                const parts = message.split(":");
-                if (parts.length >= 5 && this.onAppStateChanged) {
-                    const expiresAt = (parts.length >= 6 && parts[5] ? Number(parts[5]) : 0);
-                    this.onAppStateChanged(parts[3], parts[2], parts[4] === "true", expiresAt);
-                }
                 return;
             }
 
@@ -712,7 +657,7 @@ class WebsocketClient extends BaseClient {
  * HTTP Polling implementation of the AppMon client.
  *
  * @version 4.5
- * @last-modified 2026-12-29
+ * @last-modified 2026-12-17
  */
 class PollingClient extends BaseClient {
     constructor(node, viewer, onSubscribed, onClosed, onFailed, isGatewayMode = false) {
@@ -787,7 +732,6 @@ class PollingClient extends BaseClient {
                 "Accept": "application/json"
             },
             body: params ? params.toString() : undefined,
-            credentials: "include",
             cache: "no-store",
             signal
         });
@@ -810,9 +754,6 @@ class PollingClient extends BaseClient {
             params.append("nodeId", nodeId);
         }
         params.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
-        if (this.node && this.node.endpoint && this.node.endpoint.token) {
-            params.append("token", this.node.endpoint.token);
-        }
         if (this.nodeToSubscribe !== undefined && this.nodeToSubscribe !== null) {
             params.append("nodeToSubscribe", this.nodeToSubscribe);
         }
@@ -841,10 +782,6 @@ class PollingClient extends BaseClient {
 
                     if (data.nodeId) {
                         this.setConnectedNodeId(data.nodeId);
-                    }
-
-                    if (data.appStates && this.onAppStatesSynced) {
-                        this.onAppStatesSynced(data.appStates);
                     }
 
                     if (this.isGatewayMode) {
@@ -957,27 +894,6 @@ class PollingClient extends BaseClient {
                 const nodeId = msg.substring(0, idx);
                 const message = msg.substring(idx + 1);
 
-                if (message.startsWith(":app:states:")) {
-                    try {
-                        const states = JSON.parse(message.substring(12));
-                        if (this.onAppStatesSynced) {
-                            this.onAppStatesSynced(states);
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse app:states message:", message, e);
-                    }
-                    return;
-                }
-
-                if (message.startsWith(":app:")) {
-                    const parts = message.split(":");
-                    if (parts.length >= 5 && this.onAppStateChanged) {
-                        const expiresAt = (parts.length >= 6 && parts[5] ? Number(parts[5]) : 0);
-                        this.onAppStateChanged(parts[3], parts[2], parts[4] === "true", expiresAt);
-                    }
-                    return;
-                }
-
                 if (this.isGatewayMode) {
                     if (message.startsWith(":node:joined:")) {
                         try {
@@ -1054,11 +970,7 @@ class PollingClient extends BaseClient {
             if (!this.pendingCommands.includes(cmd)) {
                 this.pendingCommands.push(cmd);
             }
-            if (cmd.startsWith("command:refresh;") ||
-                    cmd.startsWith("command:setSqlEnabled;") ||
-                    cmd.startsWith("command:setSqlCaptureAll;") ||
-                    cmd.startsWith("command:setSqlCaptureParams;") ||
-                    cmd.startsWith("command:setLogEnabled;")) {
+            if (cmd.startsWith("command:refresh;")) {
                 this.immediatePoll();
             }
         }
@@ -1159,9 +1071,6 @@ class TrafficPainter {
         const elapsedTime = data.elapsedTime || 0;
         const activityCount = data.activityCount || 0;
         const hasError = !!(data.error);
-        const sqlFlags = (data.sql && Array.isArray(data.sql.flags)) ? data.sql.flags : null;
-        const hasSqlAnomaly = !!(sqlFlags && sqlFlags.length > 0);
-        const sqlAnomalyColor = (sqlFlags && sqlFlags.includes("sql-error")) ? '#ff4d4f' : '#ff9f1c';
         const timeIntensity = Math.min(elapsedTime / 5000, 1);
         const activityIntensity = activityCount > 0
             ? Math.min(Math.log10(activityCount + 1) / TrafficPainter.LOG10_1001, 1)
@@ -1207,8 +1116,6 @@ class TrafficPainter {
             orbitAngle: 0,
             orbitRadius: 0,
             orbitSpeed: 0,
-            hasSqlAnomaly: hasSqlAnomaly,
-            sqlAnomalyColor: sqlAnomalyColor,
             onArriving: onArriving
         };
         this.bullets.push(bullet);
@@ -1483,14 +1390,6 @@ class TrafficPainter {
             this.ctx.beginPath();
             this.ctx.arc(b.x, b.y, drawSize, 0, Math.PI * 2);
             this.ctx.fill();
-
-            if (b.hasSqlAnomaly && (!hasBlackHole || b.bhStage >= 2)) {
-                this.ctx.strokeStyle = b.sqlAnomalyColor;
-                this.ctx.lineWidth = 1.4;
-                this.ctx.beginPath();
-                this.ctx.arc(b.x, b.y, drawSize + 1.2, 0, Math.PI * 2);
-                this.ctx.stroke();
-            }
 
             // 3. Activity Glow (Hot Core) - apply only after exiting the black hole
             const canShowActivity = !hasBlackHole || b.bhStage >= 2;
@@ -2738,7 +2637,7 @@ class DashboardChart {
  * Responsible for rendering monitoring data, including logs, metrics, and charts.
  *
  * @version 4.5
- * @last-modified 2026-12-26
+ * @last-modified 2026-12-25
  */
 class DashboardViewer {
     constructor(sampleInterval, options = {}) {
@@ -2775,7 +2674,6 @@ class DashboardViewer {
         this.rawSessionChartDataByApp = {};
 
         this.maxSessionCards = options.maxSessionCards || 500;
-        this.maxSqlTraces = options.maxSqlTraces || 100;
         this.maxConsoleBuffer = options.maxConsoleBuffer || 5000;
         this.maxConsoleDomLines = options.maxConsoleDomLines || 10000;
         this.maxConsoleDomTrimThreshold = this.maxConsoleDomLines + 500;
@@ -2800,9 +2698,6 @@ class DashboardViewer {
         this.samplingTimerStateByElement = new WeakMap();
         this.sessionTableAbortByBox = new WeakMap();
         this.formattedDateCache = new Map();
-        this.sqlTraceDisplays = {};
-        this.sqlTracesByKey = {};
-        this.dirtySqlTraces = new Set();
     }
 
     unwrapElement(target) {
@@ -2894,15 +2789,6 @@ class DashboardViewer {
                 this.painters[key] = new TrafficPainter(canvas);
             }
         }
-    }
-
-    putSqlTraceDisplay(appId, eventId, displayEl) {
-        const el = this.unwrapElement(displayEl);
-        if (!el) return;
-        const key = appId + ":event:" + eventId;
-        this.sqlTraceDisplays[key] = el;
-        this.dirtySqlTraces.add(key);
-        this.scheduleUiFlush();
     }
 
     putChart(appId, eventId, chartEl) {
@@ -3291,11 +3177,7 @@ class DashboardViewer {
                 }
                 if (messageContent.length) {
                     const eventData = JSON.parse(messageContent);
-                    if (subType === "trace") {
-                        this.processSqlTrace(nodeId, appId, exporterKey, eventData);
-                    } else {
-                        this.processEventData(nodeId, appId, exporterType, exporterName, exporterKey, eventData);
-                    }
+                    this.processEventData(nodeId, appId, exporterType, exporterName, exporterKey, eventData);
                 }
                 break;
             case "log":
@@ -3486,618 +3368,6 @@ class DashboardViewer {
                 state.dirtyCountEntries.clear();
             }
         }
-        if (this.dirtySqlTraces.size > 0) {
-            for (const key of this.dirtySqlTraces) {
-                this.renderSqlTraces(key);
-            }
-            this.dirtySqlTraces.clear();
-        }
-    }
-
-    getSqlTraceState(exporterKey) {
-        let state = this.sqlTracesByKey[exporterKey];
-        if (!state) {
-            state = {
-                items: [],
-                ids: new Set(),
-                selectedId: null,
-                dropped: 0,
-                anonSeq: 0
-            };
-            this.sqlTracesByKey[exporterKey] = state;
-        }
-        return state;
-    }
-
-    processSqlTrace(nodeId, appId, exporterKey, traceData) {
-        if (!traceData) return;
-        const state = this.getSqlTraceState(exporterKey);
-        const rawId = traceData.id ? String(traceData.id) : null;
-        if (rawId && state.ids.has(rawId)) {
-            return;
-        }
-        const traceId = rawId || ("anon-" + (++state.anonSeq));
-        if (rawId) {
-            state.ids.add(rawId);
-        }
-        state.items.unshift({
-            id: traceId,
-            rawId: rawId,
-            nodeId: nodeId ? String(nodeId) : "",
-            trace: traceData
-        });
-        if (state.items.length > this.maxSqlTraces) {
-            const removed = state.items.splice(this.maxSqlTraces);
-            for (let i = 0; i < removed.length; i++) {
-                if (removed[i].rawId) {
-                    state.ids.delete(removed[i].rawId);
-                }
-                if (state.selectedId === removed[i].id) {
-                    state.selectedId = null;
-                }
-            }
-        }
-        if (!state.selectedId && state.items.length > 0) {
-            state.selectedId = state.items[0].id;
-        }
-        if (typeof traceData.dropped === "number" && traceData.dropped > state.dropped) {
-            state.dropped = traceData.dropped;
-        }
-        this.dirtySqlTraces.add(exporterKey);
-        this.scheduleUiFlush();
-    }
-
-    clearSqlTraces(appId, eventId) {
-        const exporterKey = appId + ":event:" + (eventId || "activity");
-        const state = this.sqlTracesByKey[exporterKey];
-        if (state) {
-            state.items.length = 0;
-            state.ids.clear();
-            state.selectedId = null;
-            state.dropped = 0;
-        }
-        this.renderSqlTraces(exporterKey);
-    }
-
-    selectSqlTrace(appId, eventId, traceId) {
-        if (!traceId) return false;
-        const exporterKey = appId + ":event:" + (eventId || "activity");
-        const state = this.getSqlTraceState(exporterKey);
-        const targetId = String(traceId);
-        if (!state.items.some(item => item.id === targetId)) {
-            return false;
-        }
-        state.selectedId = targetId;
-        const boxEl = this.sqlTraceDisplays[exporterKey];
-        if (boxEl) {
-            const items = boxEl.querySelectorAll(".sql-trace-item");
-            for (let i = 0; i < items.length; i++) {
-                const el = items[i];
-                el.classList.toggle("selected", el.getAttribute("data-trace-id") === targetId);
-            }
-            this.renderSqlTraceDetail(boxEl, state);
-        }
-        return true;
-    }
-
-    formatSqlTraceTime(timestamp) {
-        if (!timestamp) return "-";
-        if (typeof dayjs === "function") {
-            return dayjs(timestamp).format("HH:mm:ss.SSS");
-        }
-        const d = new Date(timestamp);
-        return d.toTimeString().slice(0, 8);
-    }
-
-    formatSqlReasonLabel(reason) {
-        switch (reason) {
-            case "slow-activity": return "SLOW";
-            case "slow-sql": return "SLOW SQL";
-            case "pool-wait": return "POOL WAIT";
-            case "n-plus-one": return "N+1";
-            case "excessive-sql": return "MANY";
-            case "sql-error": return "ERROR";
-            case "capture-all": return "ALL";
-            default: return String(reason || "").toUpperCase();
-        }
-    }
-
-    formatSqlWithParams(sql, params) {
-        if (!sql || !Array.isArray(params) || params.length === 0) {
-            return sql || "";
-        }
-        let out = "";
-        let paramIdx = 0;
-        const len = sql.length;
-        for (let i = 0; i < len; i++) {
-            const ch = sql[i];
-            if (ch === "'" || ch === '"') {
-                const quote = ch;
-                out += ch;
-                i++;
-                while (i < len) {
-                    const qc = sql[i];
-                    out += qc;
-                    if (qc === "\\" && i + 1 < len) {
-                        out += sql[i + 1];
-                        i += 2;
-                    } else if (qc === quote) {
-                        if (i + 1 < len && sql[i + 1] === quote) {
-                            out += quote;
-                            i += 2;
-                        } else {
-                            break;
-                        }
-                    } else {
-                        i++;
-                    }
-                }
-                continue;
-            }
-            if (ch === "-" && i + 1 < len && sql[i + 1] === "-") {
-                while (i < len && sql[i] !== "\n" && sql[i] !== "\r") {
-                    out += sql[i++];
-                }
-                if (i < len) out += sql[i];
-                continue;
-            }
-            if (ch === "/" && i + 1 < len && sql[i + 1] === "*") {
-                out += "/*";
-                i += 2;
-                while (i < len) {
-                    out += sql[i];
-                    if (sql[i] === "*" && i + 1 < len && sql[i + 1] === "/") {
-                        out += "/";
-                        i++;
-                        break;
-                    }
-                    i++;
-                }
-                continue;
-            }
-            if (ch === "?" && paramIdx < params.length) {
-                out += String(params[paramIdx++]);
-            } else {
-                out += ch;
-            }
-        }
-        return out;
-    }
-
-    formatSqlRequestLabel(trace) {
-        const req = (trace && trace.request) || {};
-        return [req.method, req.name || req.translet].filter(Boolean).join(" ") || "(activity)";
-    }
-
-    appendSqlReasonBadges(container, reasons) {
-        if (!Array.isArray(reasons)) return;
-        for (let r = 0; r < reasons.length; r++) {
-            const reason = reasons[r];
-            const badge = document.createElement("span");
-            badge.className = "sql-reason-badge reason-" + String(reason).replace(/[^a-z0-9-]/gi, "");
-            badge.textContent = this.formatSqlReasonLabel(reason);
-            container.appendChild(badge);
-        }
-    }
-
-    appendSqlStats(container, sql, elapsedTime) {
-        const s = sql || {};
-        const sqlCountEl = document.createElement("span");
-        sqlCountEl.className = "sql-trace-stat";
-        sqlCountEl.textContent = (s.count || 0) + " SQL";
-        container.appendChild(sqlCountEl);
-
-        if (s.timeMs !== undefined && s.timeMs !== null) {
-            const dbTimeEl = document.createElement("span");
-            dbTimeEl.className = "sql-trace-stat";
-            dbTimeEl.textContent = "DB " + s.timeMs + "ms";
-            container.appendChild(dbTimeEl);
-        }
-        if (s.poolWaitMs > 0) {
-            const waitEl = document.createElement("span");
-            waitEl.className = "sql-trace-stat is-warn";
-            waitEl.textContent = "wait " + s.poolWaitMs + "ms";
-            container.appendChild(waitEl);
-        }
-
-        const totalTimeEl = document.createElement("span");
-        totalTimeEl.className = "sql-trace-total";
-        totalTimeEl.textContent = (elapsedTime !== undefined && elapsedTime !== null ? elapsedTime : 0) + "ms";
-        container.appendChild(totalTimeEl);
-    }
-
-    renderSqlTraces(exporterKey) {
-        const boxEl = this.sqlTraceDisplays[exporterKey];
-        if (!boxEl) return;
-        const state = this.getSqlTraceState(exporterKey);
-
-        const countEl = boxEl.querySelector(".sql-trace-count");
-        if (countEl) {
-            countEl.textContent = String(state.items.length);
-        }
-        const droppedEl = boxEl.querySelector(".sql-trace-dropped");
-        if (droppedEl) {
-            if (state.dropped > 0) {
-                droppedEl.textContent = state.dropped + " dropped";
-                droppedEl.style.display = "";
-            } else {
-                droppedEl.textContent = "";
-                droppedEl.style.display = "none";
-            }
-        }
-
-        const emptyEl = boxEl.querySelector(".sql-traces-empty");
-        const listEl = boxEl.querySelector(".sql-traces-list");
-        if (!listEl) return;
-
-        if (state.items.length === 0) {
-            state.selectedId = null;
-            listEl.textContent = "";
-            if (emptyEl) emptyEl.style.display = "";
-            this.renderSqlTraceDetail(boxEl, state);
-            return;
-        }
-        if (emptyEl) emptyEl.style.display = "none";
-
-        if (!state.selectedId || !state.items.some(item => item.id === state.selectedId)) {
-            state.selectedId = state.items[0].id;
-        }
-
-        const frag = document.createDocumentFragment();
-        for (let i = 0; i < state.items.length; i++) {
-            const entry = state.items[i];
-            const t = entry.trace || {};
-
-            const itemEl = document.createElement("div");
-            itemEl.className = "sql-trace-item";
-            itemEl.setAttribute("data-trace-id", entry.id);
-            if (entry.id === state.selectedId) {
-                itemEl.classList.add("selected");
-            }
-
-            const summaryEl = document.createElement("div");
-            summaryEl.className = "sql-trace-summary";
-
-            const leftEl = document.createElement("div");
-            leftEl.className = "sql-trace-left";
-
-            const timeEl = document.createElement("span");
-            timeEl.className = "sql-trace-time";
-            timeEl.textContent = this.formatSqlTraceTime(t.timestamp);
-            leftEl.appendChild(timeEl);
-
-            if (this.isGroupView && entry.nodeId) {
-                const nodeBadge = document.createElement("span");
-                nodeBadge.className = "node-badge";
-                nodeBadge.textContent = entry.nodeId;
-                leftEl.appendChild(nodeBadge);
-            }
-
-            const reqEl = document.createElement("span");
-            reqEl.className = "sql-trace-request";
-            const reqLabel = this.formatSqlRequestLabel(t);
-            reqEl.textContent = reqLabel;
-            reqEl.title = reqLabel;
-            leftEl.appendChild(reqEl);
-
-            this.appendSqlReasonBadges(leftEl, t.reasons);
-
-            const rightEl = document.createElement("div");
-            rightEl.className = "sql-trace-right";
-            this.appendSqlStats(rightEl, t.sql, t.elapsedTime);
-
-            summaryEl.appendChild(leftEl);
-            summaryEl.appendChild(rightEl);
-            itemEl.appendChild(summaryEl);
-            frag.appendChild(itemEl);
-        }
-
-        listEl.textContent = "";
-        listEl.appendChild(frag);
-        this.renderSqlTraceDetail(boxEl, state);
-    }
-
-    renderSqlTraceDetail(boxEl, state) {
-        const detailEmptyEl = boxEl.querySelector(".sql-traces-detail-empty");
-        const detailContentEl = boxEl.querySelector(".sql-traces-detail-content");
-        if (!detailContentEl) return;
-
-        const entry = state.selectedId
-            ? state.items.find(item => item.id === state.selectedId)
-            : null;
-        if (!entry) {
-            detailContentEl.textContent = "";
-            detailContentEl.style.display = "none";
-            if (detailEmptyEl) detailEmptyEl.style.display = "";
-            return;
-        }
-        if (detailEmptyEl) detailEmptyEl.style.display = "none";
-        detailContentEl.style.display = "";
-
-        const t = entry.trace || {};
-        const sql = t.sql || {};
-        const statements = Array.isArray(t.statements) ? t.statements : [];
-        const totalSqlMs = (sql.timeMs && sql.timeMs > 0) ? sql.timeMs : 0;
-
-        const frag = document.createDocumentFragment();
-
-        const headerLines = [];
-        const addMetaRow = (label, value, title) => {
-            const row = document.createElement("div");
-            row.className = "sql-detail-meta-row";
-            const labelEl = document.createElement("span");
-            labelEl.className = "sql-detail-label";
-            labelEl.textContent = label;
-            const valEl = document.createElement("span");
-            valEl.className = "sql-detail-value";
-            valEl.textContent = value;
-            row.appendChild(labelEl);
-            row.appendChild(valEl);
-            row.title = title;
-            headerLines.push(row);
-            return row;
-        };
-
-        const req = t.request || {};
-        if (req.name) {
-            const reqText = [req.method, req.name].filter(Boolean).join(" ");
-            addMetaRow("request", reqText, "Request: " + reqText);
-            if (req.translet && req.translet !== req.name) {
-                addMetaRow("translet", req.translet, "Translet: " + req.translet);
-            }
-        } else if (req.translet) {
-            addMetaRow("translet", req.translet, "Translet: " + req.translet);
-        }
-        if (t.username) {
-            addMetaRow("user", t.username, "User: " + t.username);
-        }
-
-        const statsEl = document.createElement("div");
-        statsEl.className = "sql-trace-detail-stats";
-
-        const typeCounts = [];
-        if (sql.select > 0) typeCounts.push("SELECT " + sql.select);
-        if (sql.insert > 0) typeCounts.push("INSERT " + sql.insert);
-        if (sql.update > 0) typeCounts.push("UPDATE " + sql.update);
-        if (sql.delete > 0) typeCounts.push("DELETE " + sql.delete);
-        if (sql.other > 0) typeCounts.push("OTHER " + sql.other);
-        for (let i = 0; i < typeCounts.length; i++) {
-            const item = document.createElement("span");
-            item.className = "sql-detail-stat";
-            item.textContent = typeCounts[i];
-            statsEl.appendChild(item);
-        }
-
-        if (sql.maxMs !== undefined && sql.maxMs !== null) {
-            const maxEl = document.createElement("span");
-            maxEl.className = "sql-detail-stat";
-            maxEl.textContent = "max " + sql.maxMs + "ms";
-            statsEl.appendChild(maxEl);
-        }
-        if (sql.slow > 0) {
-            const slowEl = document.createElement("span");
-            slowEl.className = "sql-detail-stat is-warn";
-            slowEl.textContent = "slow " + sql.slow;
-            statsEl.appendChild(slowEl);
-        }
-        if (sql.failed > 0) {
-            const failEl = document.createElement("span");
-            failEl.className = "sql-detail-stat is-error";
-            failEl.textContent = "failed " + sql.failed;
-            statsEl.appendChild(failEl);
-        }
-
-        if (t.thread || statsEl.childNodes.length > 0) {
-            let metaRow;
-            if (t.thread) {
-                metaRow = addMetaRow("thread", t.thread, "Thread: " + t.thread);
-            } else {
-                metaRow = document.createElement("div");
-                metaRow.className = "sql-detail-meta-row";
-                headerLines.push(metaRow);
-            }
-            if (statsEl.childNodes.length > 0) {
-                metaRow.appendChild(statsEl);
-            }
-        }
-
-        if (headerLines.length > 0) {
-            const headerEl = document.createElement("div");
-            headerEl.className = "sql-trace-detail-header";
-            for (let i = 0; i < headerLines.length; i++) {
-                headerEl.appendChild(headerLines[i]);
-            }
-            frag.appendChild(headerEl);
-        }
-
-        const bodyEl = document.createElement("div");
-        bodyEl.className = "sql-trace-detail";
-
-        if (sql.connectionError) {
-            const connErrEl = document.createElement("div");
-            connErrEl.className = "sql-connection-error";
-            const errBadge = document.createElement("span");
-            errBadge.className = "sql-error-badge";
-            errBadge.textContent = "CONN ERROR";
-            connErrEl.appendChild(errBadge);
-            const errMsg = document.createElement("span");
-            errMsg.className = "sql-error-message";
-            errMsg.textContent = sql.connectionError;
-            connErrEl.appendChild(errMsg);
-            bodyEl.appendChild(connErrEl);
-        }
-
-        if (statements.length > 0 || (t.others && t.others.count > 0)) {
-            const table = document.createElement("table");
-            table.className = "sql-statements-table";
-            const thead = document.createElement("thead");
-            const headRow = document.createElement("tr");
-            ["Type", "Count", "Time / Max", "Statement"].forEach((title, idx) => {
-                const th = document.createElement("th");
-                if (idx === 1 || idx === 2) th.className = "text-end";
-                th.textContent = title;
-                headRow.appendChild(th);
-            });
-            thead.appendChild(headRow);
-            table.appendChild(thead);
-
-            const tbody = document.createElement("tbody");
-            for (let s = 0; s < statements.length; s++) {
-                const st = statements[s];
-                const metaTr = document.createElement("tr");
-                metaTr.className = "sql-meta-row" + (st.failed > 0 ? " has-error" : "");
-
-                const tdType = document.createElement("td");
-                const typeSpan = document.createElement("span");
-                typeSpan.className = "sql-type-badge type-" + String(st.type || "other");
-                typeSpan.textContent = String(st.type || "other").toUpperCase();
-                tdType.appendChild(typeSpan);
-                metaTr.appendChild(tdType);
-
-                const tdCount = document.createElement("td");
-                tdCount.className = "text-end";
-                tdCount.textContent = st.batchSize ? (st.count + " (batch " + st.batchSize + ")") : String(st.count || 0);
-                metaTr.appendChild(tdCount);
-
-                const tdTime = document.createElement("td");
-                tdTime.className = "text-end";
-                if (st.totalMs !== undefined && st.totalMs !== null) {
-                    const timeText = document.createElement("div");
-                    timeText.textContent = st.totalMs + "ms / " + (st.maxMs || 0) + "ms";
-                    tdTime.appendChild(timeText);
-                    if (totalSqlMs > 0) {
-                        const pct = Math.min(100, Math.round((st.totalMs / totalSqlMs) * 100));
-                        const bar = document.createElement("div");
-                        bar.className = "sql-ratio-bar";
-                        const fill = document.createElement("div");
-                        fill.className = "sql-ratio-fill";
-                        fill.style.width = pct + "%";
-                        bar.appendChild(fill);
-                        tdTime.appendChild(bar);
-                    }
-                } else {
-                    tdTime.textContent = "-";
-                }
-                metaTr.appendChild(tdTime);
-
-                const tdStatementId = document.createElement("td");
-                tdStatementId.className = "sql-statement-id-cell";
-                if (st.statementId) {
-                    const idEl = document.createElement("div");
-                    idEl.className = "sql-statement-id";
-                    idEl.textContent = st.statementId;
-                    idEl.title = st.statementId;
-                    tdStatementId.appendChild(idEl);
-                }
-                metaTr.appendChild(tdStatementId);
-                tbody.appendChild(metaTr);
-
-                const detailTr = document.createElement("tr");
-                detailTr.className = "sql-detail-row" + (st.failed > 0 ? " has-error" : "");
-
-                const tdSql = document.createElement("td");
-                tdSql.colSpan = 4;
-                tdSql.className = "sql-cell";
-                const sqlWrap = document.createElement("div");
-                sqlWrap.className = "sql-text-wrap";
-
-                const codeEl = document.createElement("code");
-                codeEl.className = "sql-text";
-                codeEl.textContent = st.sql || "(no sql text)";
-                codeEl.title = "Click to expand/collapse SQL";
-                sqlWrap.appendChild(codeEl);
-
-                if (st.sql) {
-                    const copyBtn = document.createElement("button");
-                    copyBtn.type = "button";
-                    copyBtn.className = "btn btn-copy-sql bi bi-clipboard";
-                    copyBtn.title = "Copy SQL";
-                    sqlWrap.appendChild(copyBtn);
-                }
-                tdSql.appendChild(sqlWrap);
-
-                if (Array.isArray(st.params) && st.params.length > 0) {
-                    const paramsBlock = document.createElement("div");
-                    paramsBlock.className = "sql-params-block";
-                    for (let p = 0; p < st.params.length; p++) {
-                        const paramSet = st.params[p];
-                        if (!Array.isArray(paramSet) || paramSet.length === 0) continue;
-                        const rowEl = document.createElement("div");
-                        rowEl.className = "sql-params-sample";
-                        const badgeEl = document.createElement("span");
-                        badgeEl.className = "sql-params-badge";
-                        badgeEl.textContent = (st.params.length > 1 ? ("#" + (p + 1) + " PARAMS") : "PARAMS");
-                        rowEl.appendChild(badgeEl);
-                        const valsEl = document.createElement("code");
-                        valsEl.className = "sql-params-values";
-                        valsEl.textContent = paramSet.join(", ");
-                        rowEl.appendChild(valsEl);
-                        if (st.sql) {
-                            const copyRunnableBtn = document.createElement("button");
-                            copyRunnableBtn.type = "button";
-                            copyRunnableBtn.className = "btn btn-copy-runnable-sql bi bi-clipboard";
-                            copyRunnableBtn.title = "Copy runnable SQL with parameters";
-                            copyRunnableBtn.dataset.runnableSql = this.formatSqlWithParams(st.sql, paramSet);
-                            rowEl.appendChild(copyRunnableBtn);
-                        }
-                        paramsBlock.appendChild(rowEl);
-                    }
-                    if (paramsBlock.childNodes.length > 0) {
-                        tdSql.appendChild(paramsBlock);
-                    }
-                }
-                if (st.failed > 0 || st.error) {
-                    const errEl = document.createElement("div");
-                    errEl.className = "sql-statement-error";
-                    const errBadge = document.createElement("span");
-                    errBadge.className = "sql-error-badge";
-                    errBadge.textContent = (st.failed > 1 ? "ERROR \u00d7" + st.failed : "ERROR");
-                    errEl.appendChild(errBadge);
-                    if (st.error) {
-                        const errMsg = document.createElement("span");
-                        errMsg.className = "sql-error-message";
-                        errMsg.textContent = st.error;
-                        errEl.appendChild(errMsg);
-                    }
-                    tdSql.appendChild(errEl);
-                }
-                detailTr.appendChild(tdSql);
-                tbody.appendChild(detailTr);
-            }
-
-            if (t.others && t.others.count > 0) {
-                const tr = document.createElement("tr");
-                tr.className = "sql-others-row";
-                const tdType = document.createElement("td");
-                tdType.textContent = "OTHER";
-                const tdCount = document.createElement("td");
-                tdCount.className = "text-end";
-                tdCount.textContent = String(t.others.count);
-                const tdTime = document.createElement("td");
-                tdTime.className = "text-end";
-                tdTime.textContent = (t.others.totalMs || 0) + "ms";
-                const tdDesc = document.createElement("td");
-                tdDesc.className = "text-muted fst-italic";
-                tdDesc.textContent = "Truncated or grouped overflow statements";
-                tr.appendChild(tdType);
-                tr.appendChild(tdCount);
-                tr.appendChild(tdTime);
-                tr.appendChild(tdDesc);
-                tbody.appendChild(tr);
-            }
-
-            table.appendChild(tbody);
-            bodyEl.appendChild(table);
-        } else {
-            const emptyStmtEl = document.createElement("div");
-            emptyStmtEl.className = "sql-traces-detail-empty";
-            emptyStmtEl.textContent = "No SQL statements recorded.";
-            bodyEl.appendChild(emptyStmtEl);
-        }
-
-        frag.appendChild(bodyEl);
-        detailContentEl.textContent = "";
-        detailContentEl.appendChild(frag);
     }
 
     enqueueOverflowArrival(key, delay, onArriving) {
@@ -5861,15 +5131,12 @@ class DashboardViewer {
         this.pendingActivityStatus = {};
         this.dirtyActivityStatus.clear();
         this.dirtyCurrentCounts.clear();
-        this.dirtySqlTraces.clear();
         this.pendingBlinkIndicators.clear();
         this.pendingOverflowArrivals = {};
         this.pendingSessionMetaDisplays.clear();
         this.activityStatusDomCache = {};
         this.activeSessionStates.clear();
         this.formattedDateCache.clear();
-        this.sqlTraceDisplays = {};
-        this.sqlTracesByKey = {};
         Object.values(this.painters).forEach((painter) => {
             if (painter && typeof painter.destroy === "function") {
                 painter.destroy();
@@ -6070,10 +5337,6 @@ class MetricsViewer {
                 entry.lastText = formatted;
                 entry.valEl.textContent = formatted;
             }
-            if (entry.el && metricData.data) {
-                const hasWarn = (Number(metricData.data.slow) > 0 || Number(metricData.data.errors) > 0);
-                entry.el.classList.toggle("metric-warn", hasWarn);
-            }
             entry.lastData = metricData.data;
             entry.titleDirty = true;
 
@@ -6131,11 +5394,6 @@ class MetricsViewer {
             val2 = (typeof data.total === "number" ? data.total : (typeof data.max === "number" ? data.max : null));
             label1 = "Used Connections";
             label2 = "Total Connections";
-        } else if (metricId.endsWith("-sql") || metricId === "sql") {
-            val1 = (typeof data.qps === "number" ? data.qps : 0);
-            val2 = (typeof data.avgMs === "number" ? data.avgMs : (typeof data.maxMs === "number" ? data.maxMs : null));
-            label1 = "QPS";
-            label2 = (typeof data.avgMs === "number" ? "Avg Latency (ms)" : "Max Latency (ms)");
         } else {
             // Determine primary and secondary values from format string if available
             const formatKeys = [];
@@ -6923,7 +6181,7 @@ class MetricsViewer {
  * Responsible for assembling the dashboard UI based on configuration data.
  *
  * @version 4.5
- * @last-modified 2026-12-30
+ * @last-modified 2026-12-19
  */
 class DashboardBuilder {
     constructor(options = {}) {
@@ -6931,12 +6189,9 @@ class DashboardBuilder {
         this.options.onRenderUptime = (el, startTime) => this.renderUptime(el, startTime);
         this.uptimeMode = "uptime";
         this.uptimeTimer = null;
-        this.sqlCaptureTimer = null;
         this.settings = {};
         this.clusterMode = "direct";
         this.isGatewayMode = false;
-        this.isDemo = false;
-        this.appStates = {};
         this.counterPersistInterval = 5;
         this.groups = [];
         this.nodes = [];
@@ -6950,8 +6205,6 @@ class DashboardBuilder {
         this.selectedNodeIdByGroup = {};
         this.metricsExpandedByGroup = {};
         this.currentFetchController = null;
-        this.reconnectConfigSyncController = null;
-        this.appStateMutationSeq = 0;
         this.eventsAbortController = null;
         this.nodeJoinedTimer = null;
         this.refreshTimer = null;
@@ -6976,16 +6229,10 @@ class DashboardBuilder {
         this.currentPeriod = "live";
         this.currentBaseDate = dayjs();
         this.consoleWideMode = false;
-        this.isDemo = false;
-        this.appStates = {};
 
         if (this.currentFetchController) {
             this.currentFetchController.abort();
             this.currentFetchController = null;
-        }
-        if (this.reconnectConfigSyncController) {
-            this.reconnectConfigSyncController.abort();
-            this.reconnectConfigSyncController = null;
         }
 
         this.suspendMonitoring();
@@ -7040,8 +6287,6 @@ class DashboardBuilder {
                 this.clusterMode = this.settings.clusterMode || "direct";
                 this.isGatewayMode = (this.settings.clusterMode === "gateway");
                 this.counterPersistInterval = this.settings.counterPersistInterval || 5;
-                this.isDemo = Boolean(data.demo);
-                this.appStates = data.appStates ? JSON.parse(JSON.stringify(data.appStates)) : {};
                 this.groups = [];
                 this.nodes = [];
                 this.apps = [];
@@ -7143,26 +6388,16 @@ class DashboardBuilder {
                 }
 
                 if (this.nodes.length) {
-                    console.log("cluster mode:", this.clusterMode);
-                    if (this.isGatewayMode) {
-                        let initialNodeIndex = -1;
-                        if (data.myNodeId) {
-                            initialNodeIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
+                    let initialNodeIndex = 0;
+                    if (this.isGatewayMode && data.myNodeId) {
+                        const myIndex = this.nodes.findIndex(n => n.id === data.myNodeId);
+                        if (myIndex !== -1) {
+                            initialNodeIndex = myIndex;
                         }
-                        if (initialNodeIndex === -1) {
-                            initialNodeIndex = this.nodes.findIndex(n => n.alive);
-                        }
-                        if (initialNodeIndex === -1) {
-                            initialNodeIndex = 0;
-                        }
-                        console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
-                        this.connect(initialNodeIndex);
-                    } else {
-                        this.nodes.forEach((node) => {
-                            console.log("endpoint mode:", node.endpoint.mode);
-                            this.connect(node.index);
-                        });
                     }
+                    console.log("cluster mode:", this.clusterMode);
+                    console.log("endpoint mode:", this.nodes[initialNodeIndex].endpoint.mode);
+                    this.connect(initialNodeIndex);
                 }
             })
             .catch((error) => {
@@ -7242,7 +6477,7 @@ class DashboardBuilder {
             if (activeApp) {
                 this.updateVisibility(activeApp.id);
                 const client = this.clients[node.index];
-                if (client && client.focus && node.alive) {
+                if (client && client.focus) {
                     client.focus(activeApp.id, node.id);
                 }
                 const groupId = this.currentGroupId;
@@ -7251,17 +6486,17 @@ class DashboardBuilder {
                 const selectedNodeId = isSingleNodeGroup ? (nodesInGroup[0] ? nodesInGroup[0].id : null) : this.selectedNodeIdByGroup[groupId];
                 const isGroupView = !isSingleNodeGroup && !selectedNodeId;
 
-                const shouldRefresh = node.alive && (
-                    (isGroupView && (!node.group || node.group === groupId)) ||
+                const shouldRefresh = (isGroupView && (!node.group || node.group === groupId)) ||
                     (!isGroupView && node.id === selectedNodeId) ||
-                    (this.nodes.length === 1)
-                );
+                    (this.nodes.length === 1);
                 if (shouldRefresh) {
                     this.refreshData(activeApp.id, true);
                 }
             }
-            if (node.subscribeAttempts > 1 && (primary || this.nodes.length === 1)) {
-                this.syncConfigOnReconnect();
+            if (!this.isGatewayMode && node.subscribeAttempts === 1 && node.index + 1 < this.nodes.length) {
+                const nextNodeIndex = node.index + 1;
+                console.log("connecting next node:", nextNodeIndex);
+                this.connect(nextNodeIndex);
             }
         };
 
@@ -7277,7 +6512,6 @@ class DashboardBuilder {
         };
 
         const onFailed = (node) => {
-            node.alive = false;
             this.changeNodeState(node, true);
             if (node.endpoint.mode === "polling" && node.subscribeAttempts < 1) {
                 const currentClient = this.clients[node.index];
@@ -7294,9 +6528,6 @@ class DashboardBuilder {
                     const viewer = this.viewers[node.index];
                     const client = new PollingClient(node, viewer, onSubscribed, onClosed, onFailed, this.isGatewayMode);
                     client.setMetricsViewer(this.metricsViewer);
-                    client.onAppStateChanged = (appId, feature, enabled, expiresAt) =>
-                        this.handleAppStateChanged(appId, feature, enabled, expiresAt);
-                    client.onAppStatesSynced = (states) => this.syncAppStates(states);
                     this.configureViewerResolver(client);
                     if (this.isGatewayMode) {
                         this.nodes.forEach(n => {
@@ -7341,20 +6572,7 @@ class DashboardBuilder {
             const existing = this.nodes.find(n => n.id === node.id);
             if (existing) {
                 existing.status = node.status;
-                const isOffline = (node.status && node.status.toLowerCase() === "offline");
-                existing.alive = !isOffline;
                 this.changeNodeState(existing);
-                if (existing.alive) {
-                    this.viewers[existing.index].setEnable(true);
-                    if (existing.group && this.groupViewers[existing.group]) {
-                        this.groupViewers[existing.group].setEnable(true);
-                    }
-                } else {
-                    this.viewers[existing.index].setEnable(false);
-                    if (existing.group && this.groupViewers[existing.group]) {
-                        this.groupViewers[existing.group].onNodeLeft(existing.id);
-                    }
-                }
             }
         };
 
@@ -7392,9 +6610,6 @@ class DashboardBuilder {
             client = new WebsocketClient(node, viewer, onSubscribed, onClosed, onFailed, this.isGatewayMode);
         }
         client.setMetricsViewer(this.metricsViewer);
-        client.onAppStateChanged = (appId, feature, enabled, expiresAt) =>
-            this.handleAppStateChanged(appId, feature, enabled, expiresAt);
-        client.onAppStatesSynced = (states) => this.syncAppStates(states);
         this.configureViewerResolver(client);
         if (this.isGatewayMode) {
             this.nodes.forEach(n => {
@@ -7532,24 +6747,22 @@ class DashboardBuilder {
 
         // Control Group-view DOM
         if (isGroupView) {
-            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .sql-traces-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
-            this.hideAll(`.sql-traces-box.group-view${groupSelector}[data-sql-disabled="true"], .console-box.group-view${groupSelector}[data-log-disabled="true"]`);
-            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .sql-traces-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
+            this.showAll(`.event-box.group-view${groupSelector}, .charts-box.group-view${groupSelector}, .console-box.group-view${groupSelector}`);
+            this.hideAll(`.event-box.group-view:not(${groupSelector}), .charts-box.group-view:not(${groupSelector}), .console-box.group-view:not(${groupSelector})`);
 
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(true);
                 const groupConsoles = document.querySelectorAll(`.console-box.group-view${groupSelector} .console`);
                 for (let i = 0; i < groupConsoles.length; i++) {
                     const consoleEl = groupConsoles[i];
-                    const consoleBox = consoleEl.closest(".console-box");
-                    if (consoleEl.dataset.pause !== "true" && (!consoleBox || consoleBox.dataset.logDisabled !== "true")) {
+                    if (consoleEl.dataset.pause !== "true") {
                         this.groupViewers[groupId].refreshConsole(consoleEl);
                     }
                 }
                 this.groupViewers[groupId].updateCanvasWidth();
             }
         } else {
-            this.hideAll(".event-box.group-view, .charts-box.group-view, .sql-traces-box.group-view, .console-box.group-view");
+            this.hideAll(".event-box.group-view, .charts-box.group-view, .console-box.group-view");
             if (this.groupViewers[groupId]) {
                 this.groupViewers[groupId].setVisible(false);
             }
@@ -7561,12 +6774,11 @@ class DashboardBuilder {
             const nodeSelector = `[data-node-index="${node.index}"][data-app-id="${escApp}"]`;
             const otherAppSelector = `[data-node-index="${node.index}"]:not([data-app-id="${escApp}"])`;
 
-            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .sql-traces-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
+            this.hideAll(`.event-box:not(.group-view)${otherAppSelector}, .charts-box:not(.group-view)${otherAppSelector}, .console-box:not(.group-view)${otherAppSelector}`);
             if (isNodeVisible) {
-                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .sql-traces-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
-                this.hideAll(`.sql-traces-box:not(.group-view)${nodeSelector}[data-sql-disabled="true"], .console-box:not(.group-view)${nodeSelector}[data-log-disabled="true"]`);
+                this.showAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
             } else {
-                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .sql-traces-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
+                this.hideAll(`.event-box:not(.group-view)${nodeSelector}, .charts-box:not(.group-view)${nodeSelector}, .console-box:not(.group-view)${nodeSelector}`);
             }
 
             this.viewers[node.index].setVisible(isNodeVisible);
@@ -7575,8 +6787,7 @@ class DashboardBuilder {
                 const nodeConsoles = document.querySelectorAll(`.console-box:not(.group-view)${nodeSelector} .console`);
                 for (let i = 0; i < nodeConsoles.length; i++) {
                     const consoleEl = nodeConsoles[i];
-                    const consoleBox = consoleEl.closest(".console-box");
-                    if (consoleEl.dataset.pause !== "true" && (!consoleBox || consoleBox.dataset.logDisabled !== "true")) {
+                    if (consoleEl.dataset.pause !== "true") {
                         this.viewers[node.index].refreshConsole(consoleEl);
                     }
                 }
@@ -7585,7 +6796,6 @@ class DashboardBuilder {
         });
 
         this.updateMetricsVisibility(appId);
-        this.updateAppControls(appId);
     }
 
     isMetricsExpanded(groupId) {
@@ -7798,8 +7008,7 @@ class DashboardBuilder {
                     this.scrollTabIntoView(tabTitle);
                 }
                 exists = true;
-                const activeNode = this.nodes.find(n => n.primary && n.alive) ||
-                    this.nodes.find(n => n.alive && n.subscribed);
+                const activeNode = this.nodes.find(n => n.primary) || this.nodes.find(n => n.subscribed);
                 if (activeNode) {
                     const client = this.clients[activeNode.index];
                     if (client && client.focus) {
@@ -7894,20 +7103,6 @@ class DashboardBuilder {
         onAll(".app.tabs .tabs-title.available a", "click", (e) => {
             const tab = e.currentTarget.closest(".tabs-title");
             if (tab) this.changeApp(tab.dataset.appId);
-        });
-        onAll(".app-bar .app-controls .sql-toggle", "click", () => {
-            if (this.isDemo) return;
-            const activeApp = this.apps.find(a => a.active);
-            if (!activeApp) return;
-            const nextEnabled = !this.isAppSqlEnabled(activeApp.id);
-            this.sendAppToggleCommand(activeApp.id, "sql", nextEnabled);
-        });
-        onAll(".app-bar .app-controls .log-toggle", "click", () => {
-            if (this.isDemo) return;
-            const activeApp = this.apps.find(a => a.active);
-            if (!activeApp) return;
-            const nextEnabled = !this.isAppLogEnabled(activeApp.id);
-            this.sendAppToggleCommand(activeApp.id, "log", nextEnabled);
         });
         onAll(".date-unit-options .btn", "click", (e) => {
             const btn = e.currentTarget;
@@ -8077,15 +7272,6 @@ class DashboardBuilder {
         });
 
         // Delegated clicks on document
-        document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape") {
-                const maximizedSqlBoxes = document.querySelectorAll(".sql-traces-box.maximized");
-                for (let i = 0; i < maximizedSqlBoxes.length; i++) {
-                    this.setSqlTracesMaximized(maximizedSqlBoxes[i], false);
-                }
-            }
-        }, { signal });
-
         document.addEventListener("click", (e) => {
             const target = e.target;
             if (!target || typeof target.closest !== "function") return;
@@ -8178,134 +7364,6 @@ class DashboardBuilder {
             const sessionLi = target.closest(".session-box ul.sessions li");
             if (sessionLi) {
                 sessionLi.classList.toggle("designated");
-                return;
-            }
-
-            const sqlCaptureAllBtn = target.closest(".sql-traces-box .btn-sql-capture-all");
-            if (sqlCaptureAllBtn) {
-                e.stopPropagation();
-                if (this.isDemo) return;
-                const sqlTracesBox = sqlCaptureAllBtn.closest(".sql-traces-box");
-                const appId = sqlTracesBox ? sqlTracesBox.dataset.appId : null;
-                if (appId) {
-                    this.sendAppToggleCommand(appId, "sqlAll", !this.isAppSqlCaptureAll(appId));
-                }
-                return;
-            }
-
-            const sqlCaptureParamsBtn = target.closest(".sql-traces-box .btn-sql-capture-params");
-            if (sqlCaptureParamsBtn) {
-                e.stopPropagation();
-                if (this.isDemo) return;
-                const sqlTracesBox = sqlCaptureParamsBtn.closest(".sql-traces-box");
-                const appId = sqlTracesBox ? sqlTracesBox.dataset.appId : null;
-                if (appId) {
-                    this.sendAppToggleCommand(appId, "sqlParams", !this.isAppSqlCaptureParams(appId));
-                }
-                return;
-            }
-
-            const expandSqlTracesBtn = target.closest(".sql-traces-box .btn-expand-sql-traces");
-            if (expandSqlTracesBtn) {
-                e.stopPropagation();
-                const sqlTracesBox = expandSqlTracesBtn.closest(".sql-traces-box");
-                if (sqlTracesBox) {
-                    const maximized = !sqlTracesBox.classList.contains("maximized");
-                    this.setSqlTracesMaximized(sqlTracesBox, maximized);
-                }
-                return;
-            }
-
-            const sqlTracesToggleBtn = target.closest(".sql-traces-box .btn-toggle-sql-traces, .sql-traces-box .sql-traces-header");
-            if (sqlTracesToggleBtn && !target.closest(".btn-sql-capture-all, .btn-sql-capture-params, .btn-clear-sql-traces, .btn-expand-sql-traces")) {
-                const sqlTracesBox = sqlTracesToggleBtn.closest(".sql-traces-box");
-                if (sqlTracesBox && !sqlTracesBox.classList.contains("maximized")) {
-                    const collapsed = sqlTracesBox.classList.toggle("collapsed");
-                    const iconBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
-                    if (iconBtn) {
-                        iconBtn.classList.toggle("bi-chevron-down", collapsed);
-                        iconBtn.classList.toggle("bi-chevron-up", !collapsed);
-                    }
-                }
-                return;
-            }
-
-            const clearSqlTracesBtn = target.closest(".sql-traces-box .btn-clear-sql-traces");
-            if (clearSqlTracesBtn) {
-                e.stopPropagation();
-                const sqlTracesBox = clearSqlTracesBtn.closest(".sql-traces-box");
-                if (sqlTracesBox) {
-                    const groupId = sqlTracesBox.dataset.groupId;
-                    const nodeIndex = sqlTracesBox.dataset.nodeIndex;
-                    const appId = sqlTracesBox.dataset.appId;
-                    const eventId = sqlTracesBox.dataset.eventId || "activity";
-                    const viewer = (groupId && this.groupViewers[groupId]) ||
-                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                    if (viewer && typeof viewer.clearSqlTraces === "function") {
-                        viewer.clearSqlTraces(appId, eventId);
-                    }
-                }
-                return;
-            }
-
-            const copyRunnableBtn = target.closest(".sql-traces-box .btn-copy-runnable-sql");
-            if (copyRunnableBtn) {
-                e.stopPropagation();
-                const runnableSql = copyRunnableBtn.dataset.runnableSql || "";
-                if (runnableSql && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-                    navigator.clipboard.writeText(runnableSql).then(() => {
-                        copyRunnableBtn.classList.remove("bi-clipboard");
-                        copyRunnableBtn.classList.add("bi-check2");
-                        setTimeout(() => {
-                            copyRunnableBtn.classList.remove("bi-check2");
-                            copyRunnableBtn.classList.add("bi-clipboard");
-                        }, 1200);
-                    }).catch(() => {});
-                }
-                return;
-            }
-
-            const copySqlBtn = target.closest(".sql-traces-box .btn-copy-sql");
-            if (copySqlBtn) {
-                e.stopPropagation();
-                const wrap = copySqlBtn.closest(".sql-text-wrap");
-                const codeEl = wrap ? wrap.querySelector(".sql-text") : null;
-                if (codeEl && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-                    navigator.clipboard.writeText(codeEl.textContent || "").then(() => {
-                        copySqlBtn.classList.remove("bi-clipboard");
-                        copySqlBtn.classList.add("bi-check2");
-                        setTimeout(() => {
-                            copySqlBtn.classList.remove("bi-check2");
-                            copySqlBtn.classList.add("bi-clipboard");
-                        }, 1200);
-                    }).catch(() => {});
-                }
-                return;
-            }
-
-            const sqlTextEl = target.closest(".sql-traces-box .sql-text");
-            if (sqlTextEl) {
-                e.stopPropagation();
-                sqlTextEl.classList.toggle("wrapped");
-                return;
-            }
-
-            const sqlTraceSummary = target.closest(".sql-traces-box .sql-trace-summary");
-            if (sqlTraceSummary) {
-                const itemEl = sqlTraceSummary.closest(".sql-trace-item");
-                const sqlTracesBox = sqlTraceSummary.closest(".sql-traces-box");
-                if (itemEl && sqlTracesBox) {
-                    const traceId = itemEl.getAttribute("data-trace-id");
-                    const groupId = sqlTracesBox.dataset.groupId;
-                    const nodeIndex = sqlTracesBox.dataset.nodeIndex;
-                    const appId = sqlTracesBox.dataset.appId;
-                    const eventId = sqlTracesBox.dataset.eventId || "activity";
-                    const viewer = (groupId && this.groupViewers[groupId]) ||
-                        (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                    if (viewer && traceId && typeof viewer.selectSqlTrace === "function") {
-                        viewer.selectSqlTrace(appId, eventId, traceId);
-                    }
-                }
                 return;
             }
 
@@ -8402,11 +7460,40 @@ class DashboardBuilder {
 
         onAll(".console-box .expand-switch", "click", (e) => {
             const btn = e.currentTarget;
+            const icon = btn.querySelector(".icon");
             const consoleBox = btn.closest(".console-box");
             if (!consoleBox) return;
 
             const isMaximized = consoleBox.classList.contains("maximized");
-            this.setConsoleMaximized(consoleBox, !isMaximized);
+            const newMaximizedState = !isMaximized;
+
+            consoleBox.classList.toggle("maximized", newMaximizedState);
+            btn.classList.toggle("on", newMaximizedState);
+
+            const wideSwitch = consoleBox.querySelector(".wide-switch");
+            if (newMaximizedState) {
+                btn.setAttribute("title", btn.dataset.titleCompress || "");
+                if (icon) {
+                    if (icon.dataset.iconExpand) icon.classList.remove(icon.dataset.iconExpand);
+                    if (icon.dataset.iconCompress) icon.classList.add(icon.dataset.iconCompress);
+                }
+                if (wideSwitch) {
+                    wideSwitch.classList.remove("d-lg-inline-block");
+                    wideSwitch.style.display = "none";
+                }
+                document.body.style.overflow = "hidden";
+            } else {
+                btn.setAttribute("title", btn.dataset.titleExpand || "");
+                if (icon) {
+                    if (icon.dataset.iconCompress) icon.classList.remove(icon.dataset.iconCompress);
+                    if (icon.dataset.iconExpand) icon.classList.add(icon.dataset.iconExpand);
+                }
+                if (wideSwitch) {
+                    wideSwitch.classList.add("d-lg-inline-block");
+                    wideSwitch.style.display = "";
+                }
+                document.body.style.overflow = "";
+            }
         });
 
         onAll(".console-box .clear-screen", "click", (e) => {
@@ -8660,30 +7747,25 @@ class DashboardBuilder {
 
             if (isGroupView) {
                 const groupViewer = this.groupViewers[groupId];
-                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && n.alive && n.subscribed);
+                if (groupViewer) groupViewer.setLoading(appId, true);
+
+                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && (n.alive || n.subscribed));
                 if (aliveNodesInGroup.length > 0) {
-                    if (groupViewer) groupViewer.setLoading(appId, true);
                     const repNode = aliveNodesInGroup.find(n => n.primary) || aliveNodesInGroup[0];
                     const chartOptions = [...options];
                     const repClient = this.clients[repNode.index];
                     if (repClient) {
                         repClient.refresh(chartOptions, repNode.id, "group");
-                    } else if (groupViewer) {
-                        groupViewer.setLoading(appId, false);
                     }
-                } else if (groupViewer) {
-                    groupViewer.setLoading(appId, false);
                 }
             } else {
                 const selectedNode = this.nodes.find(n => n.id === selectedNodeId);
-                if (selectedNode && this.viewers[selectedNode.index]) {
+                if (selectedNode) {
+                    this.viewers[selectedNode.index].setLoading(appId, true);
+                    const nodeOptions = [...options];
                     const client = this.clients[selectedNode.index];
-                    if (client && selectedNode.alive && selectedNode.subscribed) {
-                        this.viewers[selectedNode.index].setLoading(appId, true);
-                        const nodeOptions = [...options];
+                    if (client) {
                         client.refresh(nodeOptions, selectedNode.id);
-                    } else {
-                        this.viewers[selectedNode.index].setLoading(appId, false);
                     }
                 }
             }
@@ -8747,20 +7829,18 @@ class DashboardBuilder {
 
             if (isGroupView) {
                 const groupViewer = this.groupViewers[groupId];
+                if (groupViewer) groupViewer.setLoading(appId, true);
                 if (refreshWithLogs && groupViewer) {
                     groupViewer.clearAllConsoles();
                 }
 
-                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && n.alive && n.subscribed);
+                const aliveNodesInGroup = this.nodes.filter(n => n.group === groupId && (n.alive || n.subscribed));
                 if (aliveNodesInGroup.length > 0) {
-                    if (groupViewer) groupViewer.setLoading(appId, true);
                     const repNode = aliveNodesInGroup.find(n => n.primary) || aliveNodesInGroup[0];
                     const chartOptions = [...options];
                     const repClient = this.clients[repNode.index];
                     if (repClient) {
                         repClient.refresh(chartOptions, repNode.id, "group");
-                    } else if (groupViewer) {
-                        groupViewer.setLoading(appId, false);
                     }
                     aliveNodesInGroup.forEach(node => {
                         if (node.id !== repNode.id) {
@@ -8771,21 +7851,17 @@ class DashboardBuilder {
                             }
                         }
                     });
-                } else if (groupViewer) {
-                    groupViewer.setLoading(appId, false);
                 }
             } else {
                 const selectedNode = this.nodes.find(n => n.id === selectedNodeId);
                 if (selectedNode && this.viewers[selectedNode.index]) {
+                    this.viewers[selectedNode.index].setLoading(appId, true);
                     if (refreshWithLogs) this.clearConsole(selectedNode.index);
+                    const nodeOptions = [...options];
+                    if (refreshWithLogs) nodeOptions.push("withLogs:true");
                     const client = this.clients[selectedNode.index];
-                    if (client && selectedNode.alive && selectedNode.subscribed) {
-                        this.viewers[selectedNode.index].setLoading(appId, true);
-                        const nodeOptions = [...options];
-                        if (refreshWithLogs) nodeOptions.push("withLogs:true");
+                    if (client) {
                         client.refresh(nodeOptions, selectedNode.id);
-                    } else {
-                        this.viewers[selectedNode.index].setLoading(appId, false);
                     }
                 }
             }
@@ -8855,23 +7931,15 @@ class DashboardBuilder {
         this.hideEl(document.getElementById("appmon-loading-message"));
         this.hideEl(document.getElementById("appmon-empty-message"));
         this.hideEl(document.getElementById("appmon-popup-message"));
-        const maximizedSqlBoxes = document.querySelectorAll(".sql-traces-box.maximized");
-        for (let i = 0; i < maximizedSqlBoxes.length; i++) {
-            this.setSqlTracesMaximized(maximizedSqlBoxes[i], false);
-        }
-        const maximizedConsoleBoxes = document.querySelectorAll(".console-box.maximized");
-        for (let i = 0; i < maximizedConsoleBoxes.length; i++) {
-            this.setConsoleMaximized(maximizedConsoleBoxes[i], false);
-        }
-        this.hideAll(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .app-bar .app-controls, .dashboard-grid");
+        this.hideAll(".group-bar, .node-bar, .node.metrics-bar, .app-bar, .app.tabs, .dashboard-grid");
         this.removeAll(
             ".group.tabs .tabs-title.available, .node.tabs .tabs-title.available, .app.tabs .tabs-title.available, " +
             ".node.metrics-bar.available, .node.metrics-bar .metric.available, " +
-            ".event-box.available, .charts-box.available, .chart-box.available, .sql-traces-box.available, .console-box.available"
+            ".event-box.available, .charts-box.available, .chart-box.available, .console-box.available"
         );
         this.hideAll(
             ".group.tabs .tabs-title:not(.available), .node.tabs .tabs-title:not(.available), .app.tabs .tabs-title:not(.available), " +
-            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .sql-traces-box:not(.available), .console-box:not(.available)"
+            ".node.metrics-bar:not(.available), .event-box:not(.available), .charts-box:not(.available), .console-box:not(.available)"
         );
     }
 
@@ -8992,22 +8060,10 @@ class DashboardBuilder {
                                     groupViewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                                 }
                             });
-                            app.events.forEach(event => {
-                                if (event.id === "activity" && event.profiling && event.profiling.sql) {
-                                    const sqlBox = this.addGroupSqlTracesBox(group, app, event);
-                                    if (sqlBox) {
-                                        sqlBox.dataset.sqlDisabled = (!this.isAppSqlEnabled(app.id) ? "true" : "false");
-                                    }
-                                    groupViewer.putSqlTraceDisplay(app.id, event.id, sqlBox);
-                                }
-                            });
                         }
                         if (app.logs) {
                             app.logs.forEach(logInfo => {
                                 const groupConsoleBox = this.addGroupConsoleBox(group, app, logInfo);
-                                if (groupConsoleBox) {
-                                    groupConsoleBox.dataset.logDisabled = (!this.isLogItemEnabled(app.id, logInfo) ? "true" : "false");
-                                }
                                 const consoleEl = groupConsoleBox.querySelector(".console");
                                 if (consoleEl) consoleEl.dataset.tailing = "true";
                                 const tailingStatus = groupConsoleBox.querySelector(".tailing-status");
@@ -9056,22 +8112,10 @@ class DashboardBuilder {
                                 viewer.putChart(app.id, event.id, chartBox.querySelector(".chart"));
                             }
                         });
-                        app.events.forEach(event => {
-                            if (event.id === "activity" && event.profiling && event.profiling.sql) {
-                                const sqlBox = this.addSqlTracesBox(node, app, event);
-                                if (sqlBox) {
-                                    sqlBox.dataset.sqlDisabled = (!this.isAppSqlEnabled(app.id) ? "true" : "false");
-                                }
-                                viewer.putSqlTraceDisplay(app.id, event.id, sqlBox);
-                            }
-                        });
                     }
                     if (app.logs) {
                         app.logs.forEach(logInfo => {
                             const consoleBox = this.addConsoleBox(node, app, logInfo);
-                            if (consoleBox) {
-                                consoleBox.dataset.logDisabled = (!this.isLogItemEnabled(app.id, logInfo) ? "true" : "false");
-                            }
                             const consoleEl = consoleBox.querySelector(".console");
                             if (consoleEl) consoleEl.dataset.tailing = "true";
                             const tailingStatus = consoleBox.querySelector(".tailing-status");
@@ -9313,18 +8357,6 @@ class DashboardBuilder {
         return newSession;
     }
 
-    addGroupSqlTracesBox(groupInfo, appInfo, eventInfo) {
-        const box = this.cloneTemplate(".sql-traces-box");
-        if (!box) return null;
-        box.classList.add("available", "group-view");
-        this.setAttrs(box, {
-            "data-group-id": groupInfo.id,
-            "data-app-id": appInfo.id,
-            "data-event-id": eventInfo.id
-        });
-        return this.insertBefore(box, document.querySelector(".console-box"));
-    }
-
     addGroupChartsBox(groupInfo, appInfo) {
         const box = this.cloneTemplate(".charts-box");
         if (!box) return null;
@@ -9413,18 +8445,6 @@ class DashboardBuilder {
         return newSession;
     }
 
-    addSqlTracesBox(nodeInfo, appInfo, eventInfo) {
-        const box = this.cloneTemplate(".sql-traces-box");
-        if (!box) return null;
-        box.classList.add("available");
-        this.setAttrs(box, {
-            "data-node-index": nodeInfo.index,
-            "data-app-id": appInfo.id,
-            "data-event-id": eventInfo.id
-        });
-        return this.insertBefore(box, document.querySelector(".console-box"));
-    }
-
     addChartsBox(nodeInfo, appInfo) {
         const box = this.cloneTemplate(".charts-box");
         if (!box) return null;
@@ -9483,17 +8503,9 @@ class DashboardBuilder {
             this.currentFetchController.abort();
             this.currentFetchController = null;
         }
-        if (this.reconnectConfigSyncController) {
-            this.reconnectConfigSyncController.abort();
-            this.reconnectConfigSyncController = null;
-        }
         if (this.uptimeTimer) {
             clearInterval(this.uptimeTimer);
             this.uptimeTimer = null;
-        }
-        if (this.sqlCaptureTimer) {
-            clearInterval(this.sqlCaptureTimer);
-            this.sqlCaptureTimer = null;
         }
         this.suspendMonitoring();
         this.viewers.forEach((viewer) => {
@@ -9521,585 +8533,19 @@ class DashboardBuilder {
         this.clearView();
     }
 
-    isAppSqlEnabled(appId) {
-        const st = this.appStates[appId];
-        if (st && st.sqlEnabled !== undefined) {
-            return !!st.sqlEnabled;
-        }
-        const app = this.apps.find(a => a.id === appId);
-        if (app && Array.isArray(app.events)) {
-            return app.events.some(ev => ev.profiling && ev.profiling.sql && ev.profiling.sql.enabled);
-        }
-        return false;
-    }
-
-    isAppLogEnabled(appId) {
-        const st = this.appStates[appId];
-        if (st && st.logEnabled !== undefined) {
-            return !!st.logEnabled;
-        }
-        const app = this.apps.find(a => a.id === appId);
-        if (app && Array.isArray(app.logs)) {
-            return app.logs.some(logInfo => logInfo.enabled !== false);
-        }
-        return false;
-    }
-
-    isLogItemEnabled(appId, logInfo) {
-        const st = this.appStates[appId];
-        if (st && st.logOverridden) {
-            return !!st.logEnabled;
-        }
-        if (st && st.logEnabled === false) {
-            return false;
-        }
-        return !logInfo || logInfo.enabled !== false;
-    }
-
-    updateAppControls(appId) {
-        const controlsEl = document.querySelector(".app-bar .app-controls");
-        if (controlsEl) {
-            if (this.isDemo || !appId) {
-                controlsEl.style.display = "none";
-            } else {
-                const app = this.apps.find(a => a.id === appId);
-                const st = this.appStates[appId] || {};
-                const sqlBtn = controlsEl.querySelector(".sql-toggle");
-                const logBtn = controlsEl.querySelector(".log-toggle");
-
-                const hasSql = (st.sqlEnabled !== undefined) ||
-                    !!(app && Array.isArray(app.events) && app.events.some(ev => ev.profiling && ev.profiling.sql));
-                if (sqlBtn) {
-                    if (hasSql) {
-                        const sqlOn = this.isAppSqlEnabled(appId);
-                        sqlBtn.style.display = "";
-                        sqlBtn.classList.toggle("on", sqlOn);
-                        sqlBtn.setAttribute("title", sqlOn ? "Disable SQL profiling" : "Enable SQL profiling");
-                        sqlBtn.setAttribute("aria-pressed", sqlOn ? "true" : "false");
-                    } else {
-                        sqlBtn.style.display = "none";
-                    }
-                }
-
-                const hasLog = (st.logEnabled !== undefined) ||
-                    !!(app && Array.isArray(app.logs) && app.logs.length > 0);
-                if (logBtn) {
-                    if (hasLog) {
-                        const logOn = this.isAppLogEnabled(appId);
-                        logBtn.style.display = "";
-                        logBtn.classList.toggle("on", logOn);
-                        logBtn.setAttribute("title", logOn ? "Disable log output" : "Enable log output");
-                        logBtn.setAttribute("aria-pressed", logOn ? "true" : "false");
-                    } else {
-                        logBtn.style.display = "none";
-                    }
-                }
-
-                controlsEl.style.display = (hasSql || hasLog) ? "flex" : "none";
-            }
-        }
-        if (appId) {
-            this.updateSqlCaptureControls(appId);
-        }
-    }
-
-    isAppSqlCaptureAll(appId) {
-        const st = this.appStates[appId];
-        if (!st || !st.sqlCaptureAll) return false;
-        if (st.sqlCaptureAllExpiresAt && Date.now() >= st.sqlCaptureAllExpiresAt) {
-            st.sqlCaptureAll = false;
-            st.sqlCaptureAllExpiresAt = 0;
-            return false;
-        }
-        return true;
-    }
-
-    isAppSqlCaptureParams(appId) {
-        const st = this.appStates[appId];
-        if (!st || !st.sqlCaptureParams) return false;
-        if (st.sqlCaptureParamsExpiresAt && Date.now() >= st.sqlCaptureParamsExpiresAt) {
-            st.sqlCaptureParams = false;
-            st.sqlCaptureParamsExpiresAt = 0;
-            return false;
-        }
-        return true;
-    }
-
-    formatRemainingCountdown(expiresAt) {
-        if (!expiresAt || expiresAt <= Date.now()) return "";
-        const secs = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-        const m = Math.floor(secs / 60);
-        const s = secs % 60;
-        return m + ":" + String(s).padStart(2, "0");
-    }
-
-    updateSqlCaptureControls(appId) {
-        if (!appId) return;
-        const escApp = this.esc(appId);
-        const boxes = document.querySelectorAll(`.sql-traces-box.available[data-app-id="${escApp}"]`);
-        const st = this.appStates[appId] || {};
-        const allOn = !this.isDemo && this.isAppSqlCaptureAll(appId);
-        const paramsOn = !this.isDemo && this.isAppSqlCaptureParams(appId);
-        const allCountdown = allOn ? this.formatRemainingCountdown(st.sqlCaptureAllExpiresAt) : "";
-        const paramsCountdown = paramsOn ? this.formatRemainingCountdown(st.sqlCaptureParamsExpiresAt) : "";
-
-        for (let i = 0; i < boxes.length; i++) {
-            const box = boxes[i];
-            const allBtn = box.querySelector(".btn-sql-capture-all");
-            if (allBtn) {
-                if (this.isDemo) {
-                    allBtn.style.display = "none";
-                } else {
-                    allBtn.style.display = "";
-                    allBtn.classList.toggle("on", allOn);
-                    allBtn.setAttribute("aria-pressed", allOn ? "true" : "false");
-                    const labelEl = allBtn.querySelector(".btn-label");
-                    if (labelEl) {
-                        labelEl.textContent = allCountdown ? ("All SQL " + allCountdown) : "All SQL";
-                    }
-                }
-            }
-            const paramsBtn = box.querySelector(".btn-sql-capture-params");
-            if (paramsBtn) {
-                if (this.isDemo) {
-                    paramsBtn.style.display = "none";
-                } else {
-                    paramsBtn.style.display = "";
-                    paramsBtn.classList.toggle("on", paramsOn);
-                    paramsBtn.setAttribute("aria-pressed", paramsOn ? "true" : "false");
-                    const labelEl = paramsBtn.querySelector(".btn-label");
-                    if (labelEl) {
-                        labelEl.textContent = paramsCountdown ? ("Params " + paramsCountdown) : "Params";
-                    }
-                }
-            }
-        }
-        this.syncSqlCaptureTimer();
-    }
-
-    syncSqlCaptureTimer() {
-        let hasActiveExpiry = false;
-        if (!this.isDemo && this.appStates) {
-            const now = Date.now();
-            for (const appId of Object.keys(this.appStates)) {
-                const st = this.appStates[appId];
-                if ((st.sqlCaptureAll && st.sqlCaptureAllExpiresAt > now) ||
-                        (st.sqlCaptureParams && st.sqlCaptureParamsExpiresAt > now)) {
-                    hasActiveExpiry = true;
-                    break;
-                }
-            }
-        }
-        if (hasActiveExpiry && !this.sqlCaptureTimer) {
-            this.sqlCaptureTimer = setInterval(() => {
-                if (this.destroyed) return;
-                const activeApp = this.apps.find(a => a.active);
-                if (activeApp) {
-                    this.updateSqlCaptureControls(activeApp.id);
-                } else {
-                    this.syncSqlCaptureTimer();
-                }
-            }, 1000);
-        } else if (!hasActiveExpiry && this.sqlCaptureTimer) {
-            clearInterval(this.sqlCaptureTimer);
-            this.sqlCaptureTimer = null;
-        }
-    }
-
-    sendAppToggleCommand(appId, feature, enabled) {
-        const uniqueClients = [...new Set(this.clients)].filter(Boolean);
-        let sent = false;
-        for (let i = 0; i < uniqueClients.length; i++) {
-            const client = uniqueClients[i];
-            if (feature === "sql" && typeof client.setSqlEnabled === "function") {
-                client.setSqlEnabled(appId, enabled);
-                sent = true;
-            } else if (feature === "sqlAll" && typeof client.setSqlCaptureAll === "function") {
-                client.setSqlCaptureAll(appId, enabled);
-                sent = true;
-            } else if (feature === "sqlParams" && typeof client.setSqlCaptureParams === "function") {
-                client.setSqlCaptureParams(appId, enabled);
-                sent = true;
-            } else if (feature === "log" && typeof client.setLogEnabled === "function") {
-                client.setLogEnabled(appId, enabled);
-                sent = true;
-            }
-            if (sent && this.isGatewayMode) {
-                break;
-            }
-        }
-        if (sent) {
-            this.handleAppStateChanged(appId, feature, enabled);
-        }
-    }
-
-    syncSqlBoxes(appId, enabled) {
-        const escApp = this.esc(appId);
-        const boxes = document.querySelectorAll(`.sql-traces-box.available[data-app-id="${escApp}"]`);
-        for (let i = 0; i < boxes.length; i++) {
-            const box = boxes[i];
-            box.dataset.sqlDisabled = (!enabled ? "true" : "false");
-            if (!enabled) {
-                const groupId = box.dataset.groupId;
-                const nodeIndex = box.dataset.nodeIndex;
-                const eventId = box.dataset.eventId || "activity";
-                const viewer = (groupId && this.groupViewers[groupId]) ||
-                    (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                if (viewer && typeof viewer.clearSqlTraces === "function") {
-                    viewer.clearSqlTraces(appId, eventId);
-                }
-                if (box.classList.contains("maximized")) {
-                    this.setSqlTracesMaximized(box, false);
-                }
-            }
-        }
-    }
-
-    syncConsoleBoxes(appId, resolveEnabled) {
-        const escApp = this.esc(appId);
-        const boxes = document.querySelectorAll(`.console-box.available[data-app-id="${escApp}"]`);
-        for (let i = 0; i < boxes.length; i++) {
-            const box = boxes[i];
-            const itemEnabled = resolveEnabled(box);
-            box.dataset.logDisabled = (!itemEnabled ? "true" : "false");
-            if (!itemEnabled) {
-                const consoleEl = box.querySelector(".console");
-                const groupId = box.dataset.groupId;
-                const nodeIndex = box.dataset.nodeIndex;
-                const viewer = (groupId && this.groupViewers[groupId]) ||
-                    (nodeIndex !== undefined && this.viewers[Number(nodeIndex)]);
-                if (consoleEl) {
-                    if (viewer && typeof viewer.clearConsole === "function") {
-                        viewer.clearConsole(consoleEl);
-                    } else {
-                        consoleEl.textContent = "";
-                    }
-                }
-            }
-        }
-    }
-
-    syncAppStates(newAppStates) {
-        if (!newAppStates || typeof newAppStates !== "object" || this.destroyed) {
-            return;
-        }
-        const activeApp = this.apps.find(a => a.active);
-        const activeAppId = activeApp ? activeApp.id : null;
-
-        this.apps.forEach(app => {
-            const appId = app.id;
-            const prevSqlEnabled = this.isAppSqlEnabled(appId);
-            const prevLogEnabled = this.isAppLogEnabled(appId);
-
-            const nextRaw = newAppStates[appId];
-            if (nextRaw && typeof nextRaw === "object") {
-                this.appStates[appId] = JSON.parse(JSON.stringify(nextRaw));
-            } else {
-                delete this.appStates[appId];
-            }
-
-            const nextSqlEnabled = this.isAppSqlEnabled(appId);
-            const nextLogEnabled = this.isAppLogEnabled(appId);
-            const st = this.appStates[appId];
-            const forceAllLogsOn = !!(st && st.logEnabled === true && !st.logOverridden &&
-                Array.isArray(app.logs) && app.logs.length > 0 &&
-                app.logs.every(l => l.enabled === false));
-
-            this.syncSqlBoxes(appId, nextSqlEnabled);
-            this.syncConsoleBoxes(appId, (box) => {
-                if (forceAllLogsOn) return true;
-                const logId = box.dataset.logId;
-                const logInfo = (app.logs && logId) ? app.logs.find(l => l.id === logId) : null;
-                return this.isLogItemEnabled(appId, logInfo);
-            });
-
-            if (appId === activeAppId) {
-                if (prevSqlEnabled !== nextSqlEnabled || prevLogEnabled !== nextLogEnabled) {
-                    this.updateVisibility(appId);
-                    if (nextLogEnabled && !prevLogEnabled) {
-                        setTimeout(() => {
-                            if (!this.destroyed) {
-                                this.refreshData(appId, true);
-                            }
-                        }, 50);
-                    }
-                } else {
-                    this.updateAppControls(appId);
-                }
-            }
-        });
-        this.syncSqlCaptureTimer();
-    }
-
-    hasStructuralConfigChange(data) {
-        if (this.isDemo !== Boolean(data.demo)) {
-            return true;
-        }
-        const rawNodes = Array.isArray(data.nodes)
-            ? data.nodes.filter(n => !this.nodeToSubscribe || n.id === this.nodeToSubscribe)
-            : [];
-        if (rawNodes.length !== this.nodes.length) {
-            return true;
-        }
-        for (let i = 0; i < rawNodes.length; i++) {
-            if (!this.nodes.some(n => n.id === rawNodes[i].id)) {
-                return true;
-            }
-        }
-        const rawApps = Array.isArray(data.apps) ? data.apps : [];
-        if (rawApps.length !== this.apps.length) {
-            return true;
-        }
-        const hasSqlProfiling = (app) => !!(app && Array.isArray(app.events) &&
-            app.events.some(ev => ev.id === "activity" && ev.profiling && ev.profiling.sql));
-        const getLogIdsKey = (app) => (app && Array.isArray(app.logs))
-            ? app.logs.map(l => l.id).join(",")
-            : "";
-        for (let i = 0; i < rawApps.length; i++) {
-            const freshApp = rawApps[i];
-            const existing = this.apps.find(a => a.id === freshApp.id);
-            if (!existing) {
-                return true;
-            }
-            if (hasSqlProfiling(existing) !== hasSqlProfiling(freshApp)) {
-                return true;
-            }
-            if (getLogIdsKey(existing) !== getLogIdsKey(freshApp)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    syncConfigOnReconnect() {
-        if (this.destroyed || !this.baseUrl) {
-            return;
-        }
-        if (this.reconnectConfigSyncController) {
-            this.reconnectConfigSyncController.abort();
-        }
-        const abortController = new AbortController();
-        this.reconnectConfigSyncController = abortController;
-        const startSeq = this.appStateMutationSeq;
-
-        const params = new URLSearchParams();
-        if (this.nodeToSubscribe) {
-            params.append("nodeToSubscribe", this.nodeToSubscribe);
-        }
-        if (this.appsToSubscribe) {
-            params.append("appsToSubscribe", this.appsToSubscribe);
-        }
-        const qs = params.toString();
-        const url = this.baseUrl + "/appmon/config/data" + (qs ? "?" + qs : "");
-
-        fetch(url, {
-            method: "GET",
-            headers: { "Accept": "application/json" },
-            signal: abortController.signal
-        })
-            .then(async (response) => {
-                if (response.status === 403) {
-                    alert("Authentication has expired. You will be redirected to the main page.");
-                    window.location.href = this.baseUrl;
-                    return null;
-                }
-                if (!response.ok) {
-                    throw new Error("HTTP " + response.status);
-                }
-                const text = await response.text();
-                return text ? JSON.parse(text) : null;
-            })
-            .then((data) => {
-                if (this.reconnectConfigSyncController === abortController) {
-                    this.reconnectConfigSyncController = null;
-                }
-                if (this.destroyed || !data) {
-                    return;
-                }
-                if (this.hasStructuralConfigChange(data)) {
-                    this.rebuild();
-                    return;
-                }
-                if (data.token) {
-                    this.nodes.forEach(node => {
-                        if (node.endpoint) {
-                            node.endpoint.token = data.token;
-                        }
-                    });
-                }
-                if (Array.isArray(data.apps)) {
-                    data.apps.forEach(freshApp => {
-                        const existing = this.apps.find(a => a.id === freshApp.id);
-                        if (existing) {
-                            existing.events = freshApp.events;
-                            existing.logs = freshApp.logs;
-                        }
-                    });
-                }
-                if (this.appStateMutationSeq === startSeq) {
-                    this.syncAppStates(data.appStates || {});
-                }
-            })
-            .catch((error) => {
-                if (this.reconnectConfigSyncController === abortController) {
-                    this.reconnectConfigSyncController = null;
-                }
-                if (error && error.name === "AbortError") {
-                    return;
-                }
-                console.warn("Failed to sync AppMon config data after reconnect:", error);
-            });
-    }
-
-    handleAppStateChanged(appId, feature, enabled, expiresAt) {
-        if (!appId) return;
-        this.appStateMutationSeq++;
-        if (!this.appStates[appId]) {
-            this.appStates[appId] = {};
-        }
-        const activeApp = this.apps.find(a => a.active);
-        const isActiveApp = !!(activeApp && activeApp.id === appId);
-
-        if (feature === "sql") {
-            const prev = this.appStates[appId].sqlEnabled;
-            this.appStates[appId].sqlEnabled = !!enabled;
-            if (!enabled) {
-                this.appStates[appId].sqlCaptureAll = false;
-                this.appStates[appId].sqlCaptureAllExpiresAt = 0;
-                this.appStates[appId].sqlCaptureParams = false;
-                this.appStates[appId].sqlCaptureParamsExpiresAt = 0;
-            }
-            this.syncSqlBoxes(appId, !!enabled);
-            if (isActiveApp && prev !== !!enabled) {
-                this.updateVisibility(appId);
-            } else if (isActiveApp) {
-                this.updateAppControls(appId);
-            }
-        } else if (feature === "sqlAll") {
-            if (this.isDemo) return;
-            this.appStates[appId].sqlCaptureAll = !!enabled;
-            this.appStates[appId].sqlCaptureAllExpiresAt = (enabled && expiresAt > 0 ? expiresAt : (enabled ? (this.appStates[appId].sqlCaptureAllExpiresAt || 0) : 0));
-            this.updateSqlCaptureControls(appId);
-        } else if (feature === "sqlParams") {
-            if (this.isDemo) return;
-            this.appStates[appId].sqlCaptureParams = !!enabled;
-            this.appStates[appId].sqlCaptureParamsExpiresAt = (enabled && expiresAt > 0 ? expiresAt : (enabled ? (this.appStates[appId].sqlCaptureParamsExpiresAt || 0) : 0));
-            this.updateSqlCaptureControls(appId);
-        } else if (feature === "log") {
-            const prev = this.appStates[appId].logEnabled;
-            this.appStates[appId].logEnabled = !!enabled;
-            this.appStates[appId].logOverridden = true;
-            this.syncConsoleBoxes(appId, () => !!enabled);
-            if (isActiveApp) {
-                this.updateVisibility(appId);
-                if (enabled && prev === false) {
-                    setTimeout(() => {
-                        if (!this.destroyed) {
-                            this.refreshData(appId, true);
-                        }
-                    }, 50);
-                }
-            }
-        }
-    }
-
-    syncPageScrollLock() {
-        if (typeof document === "undefined") return;
-        const hasMaximized = !!document.querySelector(".dashboard-grid .maximized");
-        const overflowValue = hasMaximized ? "hidden" : "";
-        if (document.documentElement && document.documentElement.style) {
-            document.documentElement.style.overflow = overflowValue;
-        }
-        if (document.body && document.body.style) {
-            document.body.style.overflow = overflowValue;
-        }
-    }
-
-    setConsoleMaximized(consoleBox, maximized) {
-        if (!consoleBox) return;
-        const isMaximized = !!maximized;
-        consoleBox.classList.toggle("maximized", isMaximized);
-
-        const btn = consoleBox.querySelector(".expand-switch");
-        if (btn) {
-            btn.classList.toggle("on", isMaximized);
-            const icon = btn.querySelector(".icon");
-            if (isMaximized) {
-                btn.setAttribute("title", btn.dataset.titleCompress || "");
-                if (icon) {
-                    if (icon.dataset.iconExpand) icon.classList.remove(icon.dataset.iconExpand);
-                    if (icon.dataset.iconCompress) icon.classList.add(icon.dataset.iconCompress);
-                }
-            } else {
-                btn.setAttribute("title", btn.dataset.titleExpand || "");
-                if (icon) {
-                    if (icon.dataset.iconCompress) icon.classList.remove(icon.dataset.iconCompress);
-                    if (icon.dataset.iconExpand) icon.classList.add(icon.dataset.iconExpand);
-                }
-            }
-        }
-
-        const wideSwitch = consoleBox.querySelector(".wide-switch");
-        if (wideSwitch) {
-            if (isMaximized) {
-                wideSwitch.classList.remove("d-lg-inline-block");
-                wideSwitch.style.display = "none";
-            } else {
-                wideSwitch.classList.add("d-lg-inline-block");
-                wideSwitch.style.display = "";
-            }
-        }
-        this.syncPageScrollLock();
-    }
-
-    setSqlTracesMaximized(sqlTracesBox, maximized) {
-        if (!sqlTracesBox) return;
-        sqlTracesBox.classList.toggle("maximized", !!maximized);
-        if (maximized && sqlTracesBox.classList.contains("collapsed")) {
-            sqlTracesBox.classList.remove("collapsed");
-            const toggleBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
-            if (toggleBtn) {
-                toggleBtn.classList.remove("bi-chevron-down");
-                toggleBtn.classList.add("bi-chevron-up");
-            }
-        }
-        const expandBtn = sqlTracesBox.querySelector(".btn-expand-sql-traces");
-        if (expandBtn) {
-            expandBtn.classList.toggle("on", !!maximized);
-            expandBtn.classList.toggle("bi-arrows-fullscreen", !maximized);
-            expandBtn.classList.toggle("bi-fullscreen-exit", !!maximized);
-            expandBtn.setAttribute("title", maximized
-                ? (expandBtn.dataset.titleCompress || "Compress")
-                : (expandBtn.dataset.titleExpand || "Expand"));
-        }
-        const collapseBtn = sqlTracesBox.querySelector(".btn-toggle-sql-traces");
-        if (collapseBtn) {
-            collapseBtn.style.display = maximized ? "none" : "";
-        }
-        this.syncPageScrollLock();
-    }
-
     showEl(el, display = "") {
         if (!el) return;
         el.style.display = display;
         if (!display) {
             const computed = el.isConnected ? getComputedStyle(el).display : "";
-            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box") || el.classList.contains("sql-traces-box")))) {
+            if (computed === "none" || (!el.isConnected && (el.classList.contains("session-box") || el.classList.contains("charts-box")))) {
                 el.style.display = "block";
             }
         }
     }
 
     hideEl(el) {
-        if (el) {
-            if (el.classList && el.classList.contains("sql-traces-box") && el.classList.contains("maximized")) {
-                this.setSqlTracesMaximized(el, false);
-            }
-            if (el.classList && el.classList.contains("console-box") && el.classList.contains("maximized")) {
-                this.setConsoleMaximized(el, false);
-            }
-            el.style.display = "none";
-        }
+        if (el) el.style.display = "none";
     }
 
     showAll(selector, root = document, display = "") {
@@ -10112,7 +8558,7 @@ class DashboardBuilder {
     hideAll(selector, root = document) {
         const els = root.querySelectorAll(selector);
         for (let i = 0; i < els.length; i++) {
-            this.hideEl(els[i]);
+            els[i].style.display = "none";
         }
     }
 
