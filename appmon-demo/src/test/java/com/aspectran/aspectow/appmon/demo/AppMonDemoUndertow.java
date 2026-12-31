@@ -31,7 +31,7 @@ public class AppMonDemoUndertow {
     public static void main(String[] args) {
         try {
             File baseDir = new File(ResourceUtils.getResourceAsFile(""), "../../app");
-            System.setProperty(BASE_PATH_PROPERTY, baseDir.getCanonicalPath()); // for logback
+            System.setProperty(BASE_PATH_PROPERTY, baseDir.getCanonicalPath());
             System.setProperty("tow.server.listener.http.port", "8083");
             System.setProperty("tow.context.root.session.cookieName", "JSESSIONID_8083");
             System.setProperty("tow.context.appmon.session.cookieName", "JSESSIONID_8083");
