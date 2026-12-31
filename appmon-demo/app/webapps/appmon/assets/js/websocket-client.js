@@ -18,7 +18,7 @@
  * WebSocket implementation of the AppMon client.
  * In Gateway Mode, it manages a single physical connection for the entire cluster.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-29
  */
 class WebsocketClient extends BaseClient {

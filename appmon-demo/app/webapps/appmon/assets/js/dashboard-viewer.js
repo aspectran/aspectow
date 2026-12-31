@@ -18,7 +18,7 @@
  * The viewer component for the AppMon dashboard.
  * Responsible for rendering monitoring data, including logs, metrics, and charts.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-26
  */
 class DashboardViewer {

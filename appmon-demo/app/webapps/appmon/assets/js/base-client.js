@@ -18,7 +18,7 @@
  * The base class for AppMon communication clients.
  * Provides common functionality for connection management and retries.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-29
  */
 class BaseClient {

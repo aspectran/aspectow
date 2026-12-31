@@ -18,7 +18,7 @@
  * The chart component for the AppMon dashboard.
  * Responsible for rendering and updating individual charts using Chart.js.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-17
  */
 class DashboardChart {

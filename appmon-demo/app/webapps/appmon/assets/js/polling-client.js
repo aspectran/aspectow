@@ -17,7 +17,7 @@
 /**
  * HTTP Polling implementation of the AppMon client.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-30
  */
 class PollingClient extends BaseClient {

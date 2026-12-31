@@ -18,7 +18,7 @@
  * Advanced Canvas-based particle engine for AppMon traffic visualization.
  * Handles tab visibility to prevent "bullet bursts" when returning to the tab.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-17
  */
 class TrafficPainter {

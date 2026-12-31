@@ -17,7 +17,7 @@
 /**
  * Aspectow Console Notification & Web Push Client
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-11
  */
 const NotificationClient = (function () {

@@ -18,7 +18,7 @@
  * ConsoleClient provides a unified interface for real-time communication with Console activities,
  * automatically falling back to HTTP long-polling if WebSockets are unavailable.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-11-21
  */
 class ConsoleClient {

@@ -18,7 +18,7 @@
  * The builder component for the AppMon dashboard.
  * Responsible for assembling the dashboard UI based on configuration data.
  *
- * @version 4.5
+ * @version 4.6
  * @last-modified 2026-12-30
  */
 class DashboardBuilder {
