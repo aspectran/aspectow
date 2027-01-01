@@ -513,7 +513,7 @@ body:has(.dashboard-grid .maximized) {
     height: 29px;
     background-color: #677278;
     color: #eee;
-    box-shadow: 0 6px 10px -10px rgba(50, 50, 50, 0.45);
+    box-shadow: 16px -24px 16px -13px #5b646b inset;
     text-align: right;
 }
 .control-bar .options > .bi {
@@ -533,8 +533,9 @@ body:has(.dashboard-grid .maximized) {
     border: 0;
     border-radius: 0;
     font-size: .9em;
-    background-color: #314959;
+    background-color: #3e5362;
     color: #e6e6e6;
+    box-shadow: inset 0 0 3px #0003;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1205,6 +1206,7 @@ body:has(.dashboard-grid .maximized) {
     height: 188px;
     background-color: #fff;
     border-top: 1px solid #ddd;
+    box-shadow: inset 0 0 6px #0000001a;
 }
 .charts-box .chart-box .chart {
     width: 100%;
@@ -1387,12 +1389,12 @@ body:has(.dashboard-grid .maximized) {
     align-items: center;
     background-color: #677278;
     color: #eee;
-    padding: 0 8px;
+    padding: 0 6px 0 8px;
     height: 29px;
-    box-shadow: -20px 20px 20px -20px #42494e inset;
+    box-shadow: 16px -24px 16px -13px #5b646b inset;
 }
 .console-box .status-bar.on {
-    background-color: #6b8682;
+    background-color: #5b646b;
 }
 .console-box .status-bar h4 {
     flex: 1;
@@ -2119,15 +2121,15 @@ body:has(.dashboard-grid .maximized) {
     }
 
     .control-bar {
-        background-color: #3b3f42;
+        background-color: #353b3e;
         color: #eee;
-        box-shadow: 0 6px 10px -10px rgba(50, 50, 50, 0.45);
+        box-shadow: 16px -24px 16px -13px #2c2f31 inset;
     }
     .control-bar .options > .bi {
         color: #808b91;
     }
     .control-bar .options .btn-group .btn {
-        background-color: #243640;
+        background-color: #25323e;
         color: #cfcfcf;
     }
     .control-bar .options .btn-group .btn + .btn {
@@ -2310,6 +2312,7 @@ body:has(.dashboard-grid .maximized) {
     .charts-box .chart-box {
         background-color: #000;
         border-top: 1px solid #212426;
+        box-shadow: none;
     }
     .charts-box .chart-box .chart .chart-zoom-controls {
         background-color: rgba(30, 36, 40, 0.85);
@@ -2366,7 +2369,7 @@ body:has(.dashboard-grid .maximized) {
         background-color: rgba(255, 255, 255, 0.15);
     }
     .charts-box .chart-box .chart .reset-zoom {
-        background-color: #3d4b52;
+        background-color: #3a3e42;
         color: #fff;
         border-radius: 3px 0 0 3px;
         z-index: 1;
@@ -2379,12 +2382,12 @@ body:has(.dashboard-grid .maximized) {
     }
 
     .console-box .status-bar {
-        background-color: #3b3f42;
+        background-color: #353b3e;
         color: #eee;
-        box-shadow: -20px 20px 20px -25px #2e3234 inset;
+        box-shadow: 16px -24px 16px -13px #2c2f31 inset;
     }
     .console-box .status-bar.on {
-        background-color: #394a54;
+        background-color: #2c2f31;
     }
     .console-box .status-bar a {
         color: #a2afc2;
