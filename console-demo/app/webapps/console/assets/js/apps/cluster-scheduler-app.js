@@ -1085,14 +1085,16 @@ export function mount(container, routeContext) {
                             <div class="btn-group btn-group-sm" role="group">
                                 <button type="button"
                                         id="btn-view-dashboard"
-                                        class="btn btn-outline-primary"
+                                        class="btn"
+                                        :class="viewMode === 'dashboard' ? 'btn-primary' : 'btn-outline-secondary'"
                                         :class="{ active: viewMode === 'dashboard' }"
                                         @click="switchToDashboardView">
                                     <i class="bi bi-grid-3x3-gap-fill me-1"></i> Dashboard
                                 </button>
                                 <button type="button"
                                         id="btn-view-detail"
-                                        class="btn btn-outline-primary"
+                                        class="btn"
+                                        :class="viewMode === 'detail' ? 'btn-primary' : 'btn-outline-secondary'"
                                         :class="{ active: viewMode === 'detail' }"
                                         @click="switchToDetailView(currentNodeId)">
                                     <i class="bi bi-card-text me-1"></i> Detail View

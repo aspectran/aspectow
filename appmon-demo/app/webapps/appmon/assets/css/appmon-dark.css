@@ -16,16 +16,16 @@
 
 /*
  * @version 4.6
- * @last-modified 2026-12-28
+ * @last-modified 2027-01-02
  */
 
 [data-bs-theme=dark] {
     .node-bar {
-        background-color: #111;
+        background-color: #1b1b1b;
         border-color: #353b3e;
     }
     .app-bar {
-        background-color: #111;
+        background-color: #1b1b1b;
         border-color: #353b3e;
     }
     .app-bar .app-controls .btn {
@@ -159,15 +159,19 @@
     .control-bar .options > .bi {
         color: #808b91;
     }
+    .control-bar .options .btn-group {
+        border-left: 1px solid #232729;
+        border-right: 1px solid #232729;
+    }
     .control-bar .options .btn-group .btn {
         background-color: #25323e;
         color: #cfcfcf;
     }
     .control-bar .options .btn-group .btn + .btn {
-        border-left: 1px solid #374753;
+        border-left: 1px solid #232729;
     }
     .control-bar .options .btn-group .btn:hover {
-        background-color: #294556;
+        background-color: #264050;
         color: #fff;
     }
     .control-bar .options .btn-group .btn.on {

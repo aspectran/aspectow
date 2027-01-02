@@ -16,7 +16,7 @@
 
 /*
  * @version 4.6
- * @last-modified 2026-12-28
+ * @last-modified 2027-01-02
  */
 
 /* For console-integrated & standalone page-content */
@@ -525,6 +525,9 @@ body:has(.dashboard-grid .maximized) {
     flex-wrap: nowrap;
     vertical-align: middle;
     margin: 0;
+    border-left: 1px solid #2e434f;
+    border-right: 1px solid #2e434f;
+    border-radius: 0;
 }
 .control-bar .options .btn-group .btn {
     height: 29px;
@@ -533,19 +536,19 @@ body:has(.dashboard-grid .maximized) {
     border: 0;
     border-radius: 0;
     font-size: .9em;
-    background-color: #3e5362;
+    background-color: #385264;
     color: #e6e6e6;
-    box-shadow: inset 0 0 3px #0003;
+    box-shadow: inset 0 0 3px #64636333;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     white-space: nowrap;
 }
 .control-bar .options .btn-group .btn + .btn {
-    border-left: 1px solid #486271;
+    border-left: 1px solid #2e434f;
 }
 .control-bar .options .btn-group .btn:hover {
-    background-color: #335a73;
+    background-color: #355e77;
     color: #fff;
 }
 .control-bar .options .btn-group .btn.on {
@@ -557,6 +560,14 @@ body:has(.dashboard-grid .maximized) {
 .control-bar .options .date-navigator .btn-date {
     position: relative;
     overflow: hidden;
+    padding-left: 4px;
+    padding-right: 4px;
+    font-size: 0.74rem;
+}
+.control-bar .options .date-navigator .btn-today {
+    padding-left: 4px;
+    padding-right: 4px;
+    font-size: 0.74rem;
 }
 .control-bar .options .date-navigator .date-picker-input {
     position: absolute;
@@ -570,7 +581,6 @@ body:has(.dashboard-grid .maximized) {
     margin: 0;
     outline: none;
     cursor: pointer;
-    font-size: 16px;
     -webkit-appearance: none;
     appearance: none;
 }
@@ -598,11 +608,6 @@ body:has(.dashboard-grid .maximized) {
 @media screen and (max-width: 576px) {
     .control-bar .options > .bi {
         display: none;
-    }
-    .control-bar .options .date-unit-options.btn-group .btn, .control-bar .options .date-navigator.btn-group .btn {
-        font-size: .8em;
-        padding-left: 5px;
-        padding-right: 5px;
     }
 }
 
@@ -1985,16 +1990,16 @@ body:has(.dashboard-grid .maximized) {
 
 /*
  * @version 4.6
- * @last-modified 2026-12-28
+ * @last-modified 2027-01-02
  */
 
 [data-bs-theme=dark] {
     .node-bar {
-        background-color: #111;
+        background-color: #1b1b1b;
         border-color: #353b3e;
     }
     .app-bar {
-        background-color: #111;
+        background-color: #1b1b1b;
         border-color: #353b3e;
     }
     .app-bar .app-controls .btn {
@@ -2128,15 +2133,19 @@ body:has(.dashboard-grid .maximized) {
     .control-bar .options > .bi {
         color: #808b91;
     }
+    .control-bar .options .btn-group {
+        border-left: 1px solid #232729;
+        border-right: 1px solid #232729;
+    }
     .control-bar .options .btn-group .btn {
         background-color: #25323e;
         color: #cfcfcf;
     }
     .control-bar .options .btn-group .btn + .btn {
-        border-left: 1px solid #374753;
+        border-left: 1px solid #232729;
     }
     .control-bar .options .btn-group .btn:hover {
-        background-color: #294556;
+        background-color: #264050;
         color: #fff;
     }
     .control-bar .options .btn-group .btn.on {
