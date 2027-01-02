@@ -88,9 +88,7 @@ public class WebsocketNodeBridge extends SimplifiedEndpoint implements NodeBridg
      */
     @Override
     protected void registerMessageHandlers(@NonNull Session session) {
-        if (session.getMessageHandlers().isEmpty()) {
-            session.addMessageHandler(String.class, message -> handleMessage(session, message));
-        }
+        addMessageHandler(session, String.class, message -> handleMessage(session, message));
     }
 
     /**

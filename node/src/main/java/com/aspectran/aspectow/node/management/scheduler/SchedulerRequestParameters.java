@@ -19,6 +19,7 @@ import com.aspectran.utils.apon.AponRenderStyle;
 import com.aspectran.utils.apon.DefaultParameters;
 import com.aspectran.utils.apon.ParameterKey;
 import com.aspectran.utils.apon.ValueType;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Represents a structured request for scheduler management.
@@ -215,8 +216,11 @@ public class SchedulerRequestParameters extends DefaultParameters {
      * Sets the logging group.
      * @param loggingGroup the logging group to set
      */
-    public void setLoggingGroup(String loggingGroup) {
-        putValue(SchedulerRequestParameters.loggingGroup, loggingGroup);
+    public void setLoggingGroup(@Nullable String loggingGroup) {
+        removeValue(SchedulerRequestParameters.loggingGroup);
+        if (loggingGroup != null) {
+            putValue(SchedulerRequestParameters.loggingGroup, loggingGroup);
+        }
     }
 
     /**

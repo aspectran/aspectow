@@ -24,6 +24,7 @@ import com.aspectran.core.component.bean.ablility.InitializableFactoryBean;
 import com.aspectran.core.component.bean.aware.ActivityContextAware;
 import com.aspectran.core.context.ActivityContext;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 /**
  * FactoryBean that creates and initializes a {@link NodeManager} instance.
@@ -63,7 +64,7 @@ public class NodeManagerFactoryBean implements ActivityContextAware, Initializab
      * Sets the logging group name for node manager logs.
      * @param loggingGroup the logging group name
      */
-    public void setLoggingGroup(String loggingGroup) {
+    public void setLoggingGroup(@Nullable String loggingGroup) {
         this.loggingGroup = loggingGroup;
     }
 

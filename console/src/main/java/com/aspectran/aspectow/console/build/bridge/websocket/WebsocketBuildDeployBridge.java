@@ -102,12 +102,7 @@ public class WebsocketBuildDeployBridge extends SimplifiedEndpoint implements Bu
 
     @Override
     protected void registerMessageHandlers(@NonNull Session session) {
-        if (session.getMessageHandlers().isEmpty()) {
-            session.addMessageHandler(String.class, message -> {
-                setLoggingGroup();
-                handleMessage(session, message);
-            });
-        }
+        addMessageHandler(session, String.class, message -> handleMessage(session, message));
     }
 
     private void handleMessage(Session session, String message) {

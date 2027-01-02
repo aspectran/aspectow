@@ -31,6 +31,7 @@ import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -221,8 +222,7 @@ public class MonitoringAlertEvaluator extends NotificationSupport
         }
     }
 
-    @SuppressWarnings("resource")
-    private LoggingGroupHelper.Scope scopeFallbackLoggingGroup() {
+    private LoggingGroupHelper.@Nullable Scope scopeFallbackLoggingGroup() {
         if (LoggingGroupHelper.get() != null) {
             return null;
         }
